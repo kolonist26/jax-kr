@@ -15,32 +15,22 @@ kernelspec:
 ```{code-cell}
 :tags: [remove-cell]
 
-# This ensures that code cell tracebacks appearing below will be concise.
+# 아래 코드 셀에 나타나는 트레이스백을 간결하게 만듭니다.
 %xmode minimal
 ```
 
 (jax-101-pytrees)=
-# Pytrees
+# Pytree
 
 <!--* freshness: { reviewed: '2026-09-14' } *-->
 
-JAX functions and transformations operate on arrays, but programs pass
-around richer structures: a neural network's parameters might live in a
-dictionary of arrays with meaningful names, a dataset might be a list of
-dicts, and so on. JAX has built-in support for such nested
-structures, which it calls **pytrees**. This page explains the pytree
-abstraction, the utilities for working with pytrees, and some common gotchas
-and patterns.
+JAX의 함수와 변환은 배열을 대상으로 동작하지만, 프로그램은 더 풍부한 구조를 주고받습니다. 신경망의 파라미터는 의미 있는 이름이 붙은 배열의 딕셔너리일 수 있고, 데이터셋은 딕셔너리의 리스트일 수 있습니다. JAX는 이런 중첩 구조를 기본으로 지원하며, 이를 **pytree**라고 부릅니다. 이 페이지에서는 pytree라는 추상화와 pytree를 다루는 유틸리티, 그리고 자주 만나는 함정과 패턴을 설명합니다.
 
-## What is a pytree?
+## Pytree란?
 
-A pytree is a recursive structure: either a *leaf*, or a container (a
-*node*) whose children are pytrees. Containers can be lists, tuples, and
-dicts, nested arbitrarily. A leaf is anything that's not a container, like an
-array.
+Pytree는 재귀적인 구조입니다. *리프*(leaf)이거나, 자식이 pytree인 컨테이너, 즉 *노드*(node)입니다. 컨테이너는 리스트, 튜플, 딕셔너리일 수 있고 얼마든지 중첩할 수 있습니다. 배열처럼 컨테이너가 아닌 것은 모두 리프입니다.
 
-Here are some example pytrees, using {func}`jax.tree.leaves` to extract the
-flattened leaves from each:
+다음은 몇 가지 pytree의 예입니다. {func}`jax.tree.leaves`를 사용해 각 pytree를 평탄화한 리프를 추출합니다:
 
 ```{code-cell}
 import jax
@@ -54,22 +44,15 @@ example_trees = [
     jnp.array([1, 2, 3]),
 ]
 
-# Print how many leaves the pytrees have.
+# 각 pytree의 리프 개수를 출력합니다.
 for pytree in example_trees:
   leaves = jax.tree.leaves(pytree)
   print(f"{repr(pytree):<45} has {len(leaves)} leaves: {leaves}")
 ```
 
-Which types count as containers is determined by the *pytree registry*, which
-by default includes lists, tuples, and dicts (plus a few relatives like
-`namedtuple` and `OrderedDict`). Any object whose type is not in the registry
-is treated as a leaf. The registry can be extended with user-defined classes;
-that's how libraries like Flax and Equinox make entire models into pytrees
-({ref}`jax-101-custom-pytrees`).
+어떤 타입이 컨테이너로 취급되는지는 *pytree 레지스트리*가 결정합니다. 레지스트리에는 기본적으로 리스트, 튜플, 딕셔너리(그리고 `namedtuple`이나 `OrderedDict` 같은 몇몇 친척)가 들어 있습니다. 레지스트리에 없는 타입의 객체는 모두 리프로 취급됩니다. 레지스트리는 사용자 정의 클래스로 확장할 수 있으며, Flax와 Equinox 같은 라이브러리는 이 방법으로 모델 전체를 pytree로 만듭니다({ref}`jax-101-custom-pytrees`).
 
-Conceptually, any pytree can be split into two parts: its **leaves** (the
-data) and its **treedef** (the structure). {func}`jax.tree.flatten` performs
-the split, and {func}`jax.tree.unflatten` reassembles:
+개념적으로 모든 pytree는 **리프**(데이터)와 **treedef**(구조)라는 두 부분으로 나눌 수 있습니다. {func}`jax.tree.flatten`은 둘로 나누고, {func}`jax.tree.unflatten`은 다시 조립합니다:
 
 ```{code-cell}
 params = {'W': jnp.zeros((2, 3)), 'b': jnp.zeros(3)}
@@ -80,17 +63,11 @@ print(treedef)
 print(jax.tree.unflatten(treedef, leaves))
 ```
 
-This flatten/unflatten decomposition is how JAX transformations support
-pytrees: internally they operate on the flat list of arrays, then reassemble
-your structure around the results. Pytrees really are trees, not DAGs or
-general graphs: if the same object appears in two places, JAX treats the two
-occurrences as independent, and a pytree can't contain reference cycles.
+JAX 변환은 이러한 평탄화와 복원을 통해 pytree를 지원합니다. 내부적으로는 배열의 평평한 리스트를 대상으로 동작한 다음, 그 결과를 원래 구조로 다시 조립합니다. Pytree는 DAG나 일반 그래프가 아니라 진짜 트리입니다. 같은 객체가 두 곳에 나타나면 JAX는 둘을 서로 독립적인 것으로 취급하며, pytree에는 순환 참조가 있을 수 없습니다.
 
-## Common pytree functions
+## 자주 쓰는 pytree 함수
 
-The pytree utilities live in {mod}`jax.tree` (with lower-level versions in
-{mod}`jax.tree_util`). The one you'll use most is {func}`jax.tree.map`, which
-works like Python's `map` but operates over entire pytrees:
+Pytree 유틸리티는 {mod}`jax.tree`에 있습니다(더 저수준인 버전은 {mod}`jax.tree_util`에 있습니다). 가장 많이 쓰게 될 함수는 {func}`jax.tree.map`으로, Python의 `map`처럼 동작하지만 pytree 전체를 대상으로 합니다:
 
 ```{code-cell}
 list_of_lists = [
@@ -102,24 +79,18 @@ list_of_lists = [
 jax.tree.map(lambda x: x * 2, list_of_lists)
 ```
 
-{func}`jax.tree.map` also supports mapping a function over multiple pytrees at
-once. The structures must match exactly: lists with the same lengths, dicts
-with the same keys:
+{func}`jax.tree.map`으로 여러 pytree에 함수를 한꺼번에 매핑할 수도 있습니다. 이때 구조가 정확히 일치해야 합니다. 즉 리스트는 길이가 같아야 하고, 딕셔너리는 키가 같아야 합니다:
 
 ```{code-cell}
 another_list_of_lists = list_of_lists
 jax.tree.map(lambda x, y: x + y, list_of_lists, another_list_of_lists)
 ```
 
-Other useful functions include {func}`jax.tree.reduce` for reductions over
-leaves and {func}`jax.tree.structure` for extracting a treedef; see the
-{mod}`jax.tree` documentation for the full set.
+그 밖에 유용한 함수로는 리프에 대해 리덕션(reduction)를 수행하는 {func}`jax.tree.reduce`와 treedef를 추출하는 {func}`jax.tree.structure`가 있습니다. 전체 목록은 {mod}`jax.tree` 문서를 참고하세요.
 
-## Pytrees and JAX transformations
+## Pytree와 JAX 변환
 
-All JAX transformations accept functions whose inputs and outputs are pytrees
-of arrays. Differentiating with respect to a dictionary of parameters just
-works, and the gradient comes back as a dictionary with the same structure:
+모든 JAX 변환은 입력과 출력이 배열의 pytree인 함수를 받습니다. 파라미터 딕셔너리에 대한 미분도 그대로 동작하며, 기울기는 같은 구조의 딕셔너리로 반환됩니다:
 
 ```{code-cell}
 def loss(params, x):
@@ -133,10 +104,7 @@ x = jnp.array([[1., 2., 3.],
 jax.grad(loss)(params, x)
 ```
 
-This is the pattern that makes JAX practical for machine learning: parameters
-go in a pytree, `jax.grad` produces a matching pytree of gradients, and
-`jax.tree.map` applies the update. Here's a complete example, training a small
-multi-layer perceptron:
+이 패턴 덕분에 JAX를 머신러닝에 실용적으로 쓸 수 있습니다. 파라미터를 pytree에 넣으면 `jax.grad`가 그에 대응하는 기울기 pytree를 만들고, `jax.tree.map`이 업데이트를 적용합니다. 다음은 작은 다층 퍼셉트론을 학습시키는 완전한 예제입니다:
 
 ```{code-cell}
 import numpy as np
@@ -153,13 +121,13 @@ def init_mlp_params(layer_widths):
 params = init_mlp_params([1, 128, 128, 1])
 ```
 
-We can use `jax.tree.map` to check the shapes of what we built:
+`jax.tree.map`을 사용해 만든 파라미터의 형태(shape)를 확인할 수 있습니다:
 
 ```{code-cell}
 jax.tree.map(lambda x: x.shape, params)
 ```
 
-Then define the forward pass, the loss, and the update step:
+이제 순방향 패스, 손실, 업데이트 스텝을 정의합니다:
 
 ```{code-cell}
 def forward(params, x):
@@ -174,9 +142,9 @@ def loss_fn(params, x, y):
 LEARNING_RATE = 0.0001
 
 def update(params, x, y):
-  # `grads` is a pytree with the same structure as `params`.
+  # `grads`는 `params`와 구조가 같은 pytree입니다.
   grads = jax.grad(loss_fn)(params, x, y)
-  # The SGD update is one tree.map over the two matching pytrees.
+  # SGD 업데이트는 대응하는 두 pytree에 대한 tree.map 한 번입니다.
   return jax.tree.map(
       lambda p, g: p - LEARNING_RATE * g, params, grads
   )
@@ -192,38 +160,28 @@ for _ in range(100):
 print(loss_fn(params, x, y))
 ```
 
-(In a real training loop you'd wrap `update` in `jax.jit` to make it fast; see
-{ref}`jax-201-jit`.)
+(실제 학습 루프에서는 `update`를 `jax.jit`으로 감싸 빠르게 만듭니다. {ref}`jax-201-jit`을 참고하세요.)
 
-### Transformation parameters can be pytrees too
+### 변환의 매개변수도 pytree일 수 있습니다
 
-Some transformation parameters that refer to inputs, like `in_axes` and
-`out_axes` for {func}`jax.vmap`, can themselves be pytrees, matched up
-against the argument structure. For example, with a function whose second
-argument is a dict:
+{func}`jax.vmap`의 `in_axes`와 `out_axes`처럼 입력을 가리키는 일부 변환 매개변수는 그 자체가 pytree일 수 있으며, 인자의 구조와 대응됩니다. 예를 들어 두 번째 인자가 딕셔너리인 함수에 다음과 같이 쓰면:
 
 ```python
 vmap(f, in_axes=(0, {"k1": 0, "k2": None}))
 ```
 
-maps over the leading axis of the first argument and of `k1`, while
-broadcasting `k2`. These parameter pytrees may also be *prefixes* of the
-argument structure, in which case a single value applies to the whole subtree:
+첫 번째 인자와 `k1`은 맨 앞 축에 대해 매핑하고 `k2`는 브로드캐스팅합니다. 이러한 매개변수 pytree는 인자 구조의 *접두부*(prefix)일 수도 있습니다. 이 경우 값 하나가 하위 트리 전체에 적용됩니다:
 
 ```python
-vmap(f, in_axes=(0, 0))   # equivalent to (0, {"k1": 0, "k2": 0})
-vmap(f, in_axes=0)        # equivalent to (0, {"k1": 0, "k2": 0}) as well
+vmap(f, in_axes=(0, 0))   # 다음과 같음: (0, {"k1": 0, "k2": 0})
+vmap(f, in_axes=0)        # 이것도 같음: (0, {"k1": 0, "k2": 0})
 ```
 
-The single-leaf spec `in_axes=0` is the familiar default: map everything along
-its leading axis.
+리프 하나로 된 지정인 `in_axes=0`이 바로 익숙한 기본값으로, 모든 것을 맨 앞 축에 대해 매핑하라는 뜻입니다.
 
-## Explicit key paths
+## 명시적인 키 경로
 
-Each leaf in a pytree has a *key path*: the sequence of keys you'd follow to
-reach it from the root. This is useful for debugging and for anything that
-needs leaf names, like per-parameter logging. The key-path utilities live in
-{mod}`jax.tree_util`:
+Pytree의 각 리프에는 *키 경로*(key path)가 있습니다. 루트에서 그 리프에 도달하기까지 따라가는 키의 시퀀스입니다. 디버깅을 하거나, 파라미터별 로깅처럼 리프의 이름이 필요한 작업을 할 때 유용합니다. 키 경로 유틸리티는 {mod}`jax.tree_util`에 있습니다:
 
 ```{code-cell}
 import collections
@@ -237,14 +195,12 @@ for key_path, value in flattened:
   print(f'Value of tree{jax.tree_util.keystr(key_path)}: {value}')
 ```
 
-{func}`jax.tree_util.tree_map_with_path` similarly works like
-{func}`jax.tree.map` with the key path passed as an extra argument.
+마찬가지로 {func}`jax.tree_util.tree_map_with_path`는 {func}`jax.tree.map`처럼 동작하면서 키 경로를 추가 인자로 전달합니다.
 
 (jax-101-custom-pytrees)=
-## Custom pytree nodes
+## 커스텀 pytree 노드
 
-By default, any type not in the pytree registry is treated as a leaf, even if
-it's a container-like class holding arrays inside:
+기본적으로 pytree 레지스트리에 없는 타입은, 내부에 배열을 담고 있는 컨테이너 같은 클래스라 하더라도 모두 리프로 취급됩니다:
 
 ```{code-cell}
 class Special:
@@ -256,8 +212,7 @@ class Special:
 jax.tree.leaves([Special('a', 0, 1), Special('b', 2, 4)])
 ```
 
-The two `Special` objects themselves are the leaves. So mapping over what you
-*meant* to be the contents fails:
+두 `Special` 객체 자체가 리프입니다. 따라서 *의도했던* 내용물에 매핑하려고 하면 실패합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -265,11 +220,7 @@ The two `Special` objects themselves are the leaves. So mapping over what you
 jax.tree.map(lambda x: x + 1, [Special('a', 0, 1), Special('b', 2, 4)])
 ```
 
-To make your own class act as a container, register it with
-{func}`jax.tree_util.register_pytree_node`, supplying a pair of functions: one
-that *flattens* an instance into `(children, aux_data)`, and one that
-*unflattens* those pieces back into an instance. The `name` is static
-metadata rather than array data, so it goes in `aux_data`:
+직접 만든 클래스가 컨테이너로 동작하게 하려면 {func}`jax.tree_util.register_pytree_node`로 등록하면서 함수 한 쌍을 제공하세요. 하나는 인스턴스를 `(children, aux_data)`로 *평탄화*하는 함수이고, 다른 하나는 그 조각들을 다시 인스턴스로 *복원*하는 함수입니다. `name`은 배열 데이터가 아니라 정적 메타데이터이므로 `aux_data`에 넣습니다:
 
 ```{code-cell}
 from jax.tree_util import register_pytree_node
@@ -279,8 +230,8 @@ class RegisteredSpecial(Special):
     return f"RegisteredSpecial({self.name!r}, x={self.x}, y={self.y})"
 
 def special_flatten(v):
-  children = (v.x, v.y)  # the dynamic contents, traversed recursively
-  aux_data = v.name      # static metadata, stored in the treedef
+  children = (v.x, v.y)  # 재귀적으로 순회하는 동적 내용물
+  aux_data = v.name      # treedef에 저장되는 정적 메타데이터
   return children, aux_data
 
 def special_unflatten(aux_data, children):
@@ -292,24 +243,15 @@ jax.tree.map(lambda x: x + 1,
              [RegisteredSpecial('a', 0, 1), RegisteredSpecial('b', 2, 4)])
 ```
 
-The division of labor matters: `children` should hold the *dynamic* values
-(arrays and sub-pytrees), while `aux_data` holds any *static* metadata.
-Auxiliary data becomes part of the treedef, which JAX compares and hashes (for
-example, when deciding whether two pytrees have the same structure), so it
-must support meaningful equality and hashing.
+이 역할 분담은 중요합니다. `children`에는 *동적* 값(배열과 하위 pytree)을, `aux_data`에는 *정적* 메타데이터를 담아야 합니다. 보조 데이터는 treedef의 일부가 되고, JAX는 (예를 들어 두 pytree의 구조가 같은지 판단할 때) treedef를 비교하고 해시합니다. 따라서 보조 데이터는 의미 있는 동등 비교와 해싱을 지원해야 합니다.
 
-Once registered, your type works with everything pytrees work with,
-including transformations. Here's `jax.grad` differentiating with respect to
-a `RegisteredSpecial` input, returning a matching `RegisteredSpecial` of
-gradients:
+일단 등록하고 나면, 변환을 포함해 pytree를 지원하는 모든 기능에서 이 타입을 쓸 수 있습니다. 다음은 `jax.grad`로 `RegisteredSpecial` 입력에 대해 미분하고, 그에 대응하는 `RegisteredSpecial` 형태로 기울기를 반환받는 예입니다:
 
 ```{code-cell}
 jax.grad(lambda s: s.x ** 2 + s.y)(RegisteredSpecial('a', 3.0, 4.0))
 ```
 
-Alternatively, you can define appropriate `tree_flatten` and `tree_unflatten`
-methods on your class and decorate it with
-{func}`~jax.tree_util.register_pytree_node_class`:
+다른 방법으로, 클래스에 적절한 `tree_flatten`과 `tree_unflatten` 메서드를 정의하고 {func}`~jax.tree_util.register_pytree_node_class`로 데코레이트할 수도 있습니다:
 
 ```{code-cell}
 from jax.tree_util import register_pytree_node_class
@@ -332,9 +274,7 @@ jax.tree.map(lambda x: x + 1,
              [RegisteredSpecial2('a', 0, 1), RegisteredSpecial2('b', 2, 4)])
 ```
 
-Some standard Python containers come pre-registered. A `NamedTuple` subclass,
-for example, works with no registration at all. But *every* field becomes a
-child, including ones you may have meant as metadata:
+일부 표준 Python 컨테이너는 미리 등록되어 있습니다. 예를 들어 `NamedTuple` 하위 클래스는 등록하지 않아도 동작합니다. 하지만 메타데이터로 의도했던 필드까지 포함해 *모든* 필드가 자식이 됩니다:
 
 ```{code-cell}
 from typing import NamedTuple, Any
@@ -348,16 +288,11 @@ jax.tree.leaves([MyOtherContainer('Alice', 1, 2),
                  MyOtherContainer('Bob', 4, 5)])
 ```
 
-The names `'Alice'` and `'Bob'` show up as leaves, which becomes a problem as
-soon as a transformation tries to treat them as array data.
+이름인 `'Alice'`와 `'Bob'`이 리프로 나타납니다. 변환이 이를 배열 데이터로 다루려고 하는 순간 문제가 됩니다.
 
-### Registering dataclasses
+### 데이터클래스 등록하기
 
-Unlike `NamedTuple` subclasses, classes decorated with `@dataclass` are *not*
-automatically pytree nodes. But they're easy to register with
-{func}`jax.tree_util.register_dataclass`, which also fixes the metadata
-problem above by letting you say explicitly which fields are data and which
-are static metadata:
+`NamedTuple` 하위 클래스와 달리 `@dataclass`로 데코레이트한 클래스는 자동으로 pytree 노드가 되지 *않습니다*. 하지만 {func}`jax.tree_util.register_dataclass`로 쉽게 등록할 수 있습니다. 이 함수는 어떤 필드가 데이터이고 어떤 필드가 정적 메타데이터인지 명시적으로 지정할 수 있게 해 주므로, 앞서 본 메타데이터 문제도 해결합니다:
 
 ```{code-cell}
 from dataclasses import dataclass
@@ -378,25 +313,19 @@ jax.tree.leaves([
 ])
 ```
 
-The `name` field doesn't appear among the leaves: as a `meta_field`, it's
-carried in the treedef, like `aux_data` above (and so it must be hashable).
-This distinction matters again with `jax.jit`, which treats meta fields like
-static arguments ({ref}`jax-201-jit-static-arguments`). So a
-`MyDataclassContainer` can be passed straight into a jitted function:
+`name` 필드는 리프에 나타나지 않습니다. `meta_field`이므로 앞의 `aux_data`처럼 treedef에 담깁니다(따라서 해시 가능해야 합니다). 이 구분은 메타 필드를 정적 인자처럼 다루는 `jax.jit`에서 다시 중요해집니다({ref}`jax-201-jit-static-arguments`). 그래서 `MyDataclassContainer`는 JIT 컴파일된 함수에 바로 전달할 수 있습니다:
 
 ```{code-cell}
 @jax.jit
 def f(x: MyDataclassContainer | MyOtherContainer):
   return x.a + x.b
 
-# Works fine! `mdc.name` is static.
+# 잘 동작합니다! `mdc.name`은 정적입니다.
 mdc = MyDataclassContainer('mdc', 1, 2)
 y = f(mdc)
 ```
 
-Contrast this with `MyOtherContainer`, the `NamedTuple` subclass. Since its
-`name` field is a pytree leaf, `jit` expects it to be convertible to a
-{class}`jax.Array`, and the following raises an error:
+이를 `NamedTuple` 하위 클래스인 `MyOtherContainer`와 비교해 보세요. `name` 필드가 pytree 리프이므로 `jit`은 이를 {class}`jax.Array`로 변환할 수 있다고 기대하고, 다음 코드는 오류를 일으킵니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -405,12 +334,9 @@ moc = MyOtherContainer('moc', 1, 2)
 y = f(moc)
 ```
 
-### Initialization with unexpected values
+### 예상치 못한 값으로 초기화되는 경우
 
-One caution when writing custom pytree nodes: JAX transformations sometimes
-build instances of your type with placeholder objects standing in for the
-real contents, so `__init__` and your unflatten function should avoid input
-validation or array conversion. For example:
+커스텀 pytree 노드를 작성할 때 주의할 점이 하나 있습니다. JAX 변환은 때때로 실제 내용물 대신 자리 표시자 객체를 넣어 여러분이 만든 타입의 인스턴스를 생성합니다. 따라서 `__init__`과 복원 함수에서는 입력 검증이나 배열 변환을 피해야 합니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -424,16 +350,12 @@ register_pytree_node(MyTree, lambda tree: ((tree.a,), None),
 
 tree = MyTree(jnp.arange(5.0))
 
-jax.jacobian(lambda x: x)(tree)  # Error: a placeholder is passed to `MyTree`.
+jax.jacobian(lambda x: x)(tree)  # 오류: `MyTree`에 자리 표시자가 전달됩니다.
 ```
 
-Here the Jacobian of a function mapping a tree to a tree is defined as a tree
-of trees, and JAX's internals build that structure by calling the unflattening
-recipe with placeholder values, which reach `MyTree.__init__`.
+여기서 트리를 트리로 매핑하는 함수의 야코비안은 트리의 트리로 정의됩니다. JAX 내부에서는 자리 표시자 값으로 복원 함수를 호출해 이 구조를 만드는데, 이 값이 `MyTree.__init__`에 전달됩니다.
 
-There are two ways to avoid this. First, the `__init__` and `__new__`
-methods of custom pytree classes can skip array conversion and other input
-validation, or else anticipate and handle placeholder values:
+이를 피하는 방법은 두 가지입니다. 첫째, 커스텀 pytree 클래스의 `__init__`과 `__new__` 메서드에서 배열 변환과 그 밖의 입력 검증을 생략하거나, 자리 표시자 값을 예상하고 처리하도록 합니다:
 
 ```{code-cell}
 class MyTree:
@@ -443,61 +365,53 @@ class MyTree:
     self.a = a
 ```
 
-Second, your `tree_unflatten` function can avoid calling `__init__`
-altogether. If you choose this route, make sure `tree_unflatten` stays in
-sync with `__init__` as the code changes:
+둘째, `tree_unflatten` 함수에서 `__init__`을 아예 호출하지 않는 방법이 있습니다. 이 방법을 택한다면 코드가 바뀔 때 `tree_unflatten`이 `__init__`과 계속 일치하도록 관리하세요:
 
 ```{code-cell}
 def tree_unflatten(aux_data, children):
-  del aux_data  # Unused in this class.
+  del aux_data  # 이 클래스에서는 사용하지 않습니다.
   obj = object.__new__(MyTree)
   obj.a = children[0]
   return obj
 ```
 
-## Common pytree gotchas
+## 자주 만나는 pytree 함정
 
-### Mistaking pytree nodes for leaves
+### pytree 노드를 리프로 착각하기
 
-Watch out for accidentally treating *nodes* as *leaves*. For example, an
-array's `.shape` is a tuple, which is a pytree node, not a leaf:
+실수로 *노드*를 *리프*처럼 다루지 않도록 조심하세요. 예를 들어 배열의 `.shape`는 튜플이며, 튜플은 리프가 아니라 pytree 노드입니다:
 
 ```{code-cell}
 a_tree = [jnp.zeros((2, 3)), jnp.zeros((3, 4))]
 
-# Try to make another pytree with ones instead of zeros.
+# 0 대신 1로 채운 pytree를 새로 만들어 봅니다.
 shapes = jax.tree.map(lambda x: x.shape, a_tree)
 jax.tree.map(jnp.ones, shapes)
 ```
 
-Instead of calling `jnp.ones` on `(2, 3)`, this called it on `2` and `3`
-separately, because the tuples became part of the tree structure. The fix
-depends on the goal: avoid the intermediate `tree.map`, or tell `tree.map` to
-treat tuples as leaves with its `is_leaf` argument:
+이 코드는 `jnp.ones`를 `(2, 3)`에 호출하지 않고 `2`와 `3`에 따로 호출했습니다. 튜플이 트리 구조의 일부가 되었기 때문입니다. 해결 방법은 목적에 따라 다릅니다. 중간의 `tree.map`을 피하거나, `is_leaf` 인자로 `tree.map`에 튜플을 리프로 다루도록 알려 주세요:
 
 ```{code-cell}
 jax.tree.map(jnp.ones, shapes, is_leaf=lambda x: isinstance(x, tuple))
 ```
 
-### `None` is an empty node, not a leaf
+### `None`은 리프가 아니라 빈 노드입니다
 
-`jax.tree` functions treat `None` as an empty node, i.e. it has no leaves:
+`jax.tree` 함수는 `None`을 빈 노드로 취급합니다. 즉 리프가 없습니다:
 
 ```{code-cell}
 jax.tree.leaves([None, None, None])
 ```
 
-To treat `None` values as leaves, use `is_leaf` again:
+`None` 값을 리프로 다루려면 이번에도 `is_leaf`를 사용하세요:
 
 ```{code-cell}
 jax.tree.leaves([None, None, None], is_leaf=lambda x: x is None)
 ```
 
-### Dictionary keys must be sortable
+### 딕셔너리 키는 정렬할 수 있어야 합니다
 
-Dictionaries are flattened by *sorted* key order, so that pytree structure
-depends only on the set of keys and not insertion order. That means mixing key
-types with no ordering between them, like `int` and `str`, is an error:
+딕셔너리는 키를 *정렬한* 순서로 평탄화됩니다. 따라서 pytree 구조는 삽입 순서가 아니라 키의 집합에만 의존합니다. 그러므로 `int`와 `str`처럼 서로 순서를 비교할 수 없는 키 타입을 섞으면 오류가 발생합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -505,31 +419,26 @@ types with no ordering between them, like `int` and `str`, is an error:
 jax.tree.map(lambda x: x + 1, {1: 7, "y": 42})
 ```
 
-If your keys can't be sorted, use `collections.OrderedDict`, which flattens
-in insertion order, or register a custom node type.
+키를 정렬할 수 없다면 삽입 순서대로 평탄화되는 `collections.OrderedDict`를 사용하거나 커스텀 노드 타입을 등록하세요.
 
-## Common pytree patterns
+## 자주 쓰는 pytree 패턴
 
-### Transposing a list of trees into a tree of lists
+### 트리의 리스트를 리스트의 트리로 전치하기
 
-To turn a list of trees into a tree of lists, the idiom is `jax.tree.map`
-with a variadic function:
+트리의 리스트를 리스트의 트리로 바꾸는 관용적인 방법은 가변 인자 함수와 함께 `jax.tree.map`을 사용하는 것입니다:
 
 ```{code-cell}
 def tree_transpose(list_of_trees):
   """Converts a list of trees of identical structure into a single tree of lists."""
   return jax.tree.map(lambda *xs: list(xs), *list_of_trees)
 
-# Convert a dataset from row-major to column-major.
+# 데이터셋을 행 우선에서 열 우선으로 변환합니다.
 episode_steps = [dict(t=1, obs=3), dict(t=2, obs=4)]
 tree_transpose(episode_steps)
 ```
 
-For more complex transposes, {func}`jax.tree.transpose` lets you specify the
-inner and outer structure explicitly.
+더 복잡한 전치에는 안쪽과 바깥쪽 구조를 명시적으로 지정할 수 있는 {func}`jax.tree.transpose`를 사용하세요.
 
-## Next steps
+## 다음 단계
 
-With arrays, transformations, and pytrees, you can express most pure
-computations in JAX. Two topics remain: pseudorandom numbers
-({ref}`jax-101-random`) and stateful computations ({ref}`jax-101-state`).
+배열, 변환, pytree만으로도 JAX에서 대부분의 순수 계산을 표현할 수 있습니다. 남은 주제는 두 가지, 의사 난수({ref}`jax-101-random`)와 상태를 가진 계산({ref}`jax-101-state`)입니다.
