@@ -7,45 +7,31 @@
     <script src="../_static/fault_tolerance/fault_tolerance.js"></script>
 
 
-Fault-tolerant distributed JAX
-==============================
+내결함성을 갖춘 분산 JAX
+========================
 
-Recall that :doc:`multi-controller JAX <multiprocess>` allows you to run a JAX program distributed
-across multiple machines. By default, if *any* of these machines fail, then
-*every* machine will fail. That is, multi-controller JAX is not
-**fault-tolerant** by default.
+:doc:`멀티 컨트롤러 JAX <multiprocess>`\ 를 사용하면 JAX 프로그램 하나를 여러 머신에 분산해 실행할 수 있습니다. 기본적으로는 이 머신 중 *하나라도* 장애가 발생하면 *모든* 머신이 함께 실패합니다. 즉, 멀티 컨트롤러 JAX는 기본적으로 **내결함성(fault tolerance)**\ 이 없습니다.
 
-This article has three parts. In the first part, we'll explain the basics of
-how to write fault-tolerant multi-controller JAX programs. In the second part,
-we'll show some example fault-tolerant multi-controller JAX programs. In the
-third part, we'll look at how multi-controller JAX implements fault
-tolerance.
+이 글은 세 부분으로 이루어져 있습니다. 1부에서는 내결함성을 갖춘 멀티 컨트롤러 JAX 프로그램을 작성하는 기본 방법을 설명합니다. 2부에서는 내결함성을 갖춘 멀티 컨트롤러 JAX 프로그램의 예를 몇 가지 보여 줍니다. 3부에서는 멀티 컨트롤러 JAX가 내결함성을 어떻게 구현하는지 살펴봅니다.
 
 .. warning::
 
-    JAX's support for fault tolerance is still experimental. It currently only
-    works fully on GPUs. It has rough edges, is probably buggy, and is subject
-    to change. Use at your own risk.
+    JAX의 내결함성 지원은 아직 실험적입니다. 현재 GPU에서만 완전하게 동작합니다. 아직 다듬어지지 않은 부분이 있고, 아마 버그도 있을 것이며, 언제든 바뀔 수 있습니다. 사용에 따르는 위험은 직접 감수해야 합니다.
 
 .. note::
 
-    If you're looking for an alternative to fault-tolerant multi-controller JAX
-    on TPU, consider `Pathways`_.
+    TPU에서 내결함성을 갖춘 멀티 컨트롤러 JAX의 대안을 찾고 있다면 `Pathways`_ 사용을 고려해 보세요.
 
 
 .. _jax-501-ft-part1:
 
-Part 1: Fault tolerance basics
-------------------------------
+1부: 내결함성의 기초
+--------------------
 
-Fault intolerant by default
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+기본적으로는 내결함성이 없음
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-By default, multi-controller JAX programs are not fault tolerant. If *any*
-process crashes, then *all* other processes will also intentionally crash. To
-make this concrete, consider the following trivial script, ``example.py``, that
-initializes multi-controller JAX by calling ``jax.distributed.initialize`` and
-then enters an infinite loop.
+기본적으로 멀티 컨트롤러 JAX 프로그램은 내결함성이 없습니다. *어느* 프로세스 하나라도 크래시되면 나머지 *모든* 프로세스도 의도적으로 크래시됩니다. 구체적으로 확인하기 위해 다음의 아주 간단한 스크립트 ``example.py``\ 를 살펴봅시다. 이 스크립트는 ``jax.distributed.initialize``\ 를 호출해 멀티 컨트롤러 JAX를 초기화한 다음 무한 루프에 들어갑니다.
 
 .. literalinclude:: ../_static/fault_tolerance/while_loop.py
     :language: python
@@ -54,24 +40,16 @@ then enters an infinite loop.
     :linenos:
     :caption: ``example.py``
 
-Run ``example.py`` across four processes on a VM with four GPUs by running
-the following four commands, each in a different terminal. The
-``local_device_ids`` argument to ``jax.distributed.initialize`` ensures each
-process is assigned only one of the four GPUs. We'll explain the
-``heartbeat_timeout_seconds`` argument shortly.
+GPU가 네 개인 VM에서 다음 네 명령을 각각 다른 터미널에서 실행하여, ``example.py``\ 를 프로세스 네 개로 실행하세요. ``jax.distributed.initialize``\ 의 ``local_device_ids`` 인자는 각 프로세스에 GPU 네 개 중 하나만 할당되도록 합니다. ``heartbeat_timeout_seconds`` 인자는 잠시 뒤에 설명하겠습니다.
 
 .. code-block:: shell
 
-    python example.py --i=0 --n=4  # in terminal 1
-    python example.py --i=1 --n=4  # in terminal 2
-    python example.py --i=2 --n=4  # in terminal 3
-    python example.py --i=3 --n=4  # in terminal 4
+    python example.py --i=0 --n=4  # 터미널 1에서
+    python example.py --i=1 --n=4  # 터미널 2에서
+    python example.py --i=2 --n=4  # 터미널 3에서
+    python example.py --i=3 --n=4  # 터미널 4에서
 
-When you run these commands, you'll see the processes printing out
-the current time every second. Next, fail the fourth process: ``pkill -9 -f
-'python example.py --i=3 --n=4'``. After about ten seconds, the other
-processes will also terminate and print error messages that look something
-like this:
+이 명령을 실행하면 각 프로세스가 매초 현재 시각을 출력하는 것을 볼 수 있습니다. 이제 네 번째 프로세스에 장애를 일으켜 보세요: ``pkill -9 -f 'python example.py --i=3 --n=4'``. 약 10초 뒤에 다른 프로세스들도 종료되면서 다음과 비슷한 오류 메시지를 출력합니다:
 
 .. code-block::
 
@@ -82,21 +60,12 @@ like this:
 
    RPC: /tensorflow.CoordinationService/PollForError [type.googleapis.com/tensorflow.CoordinationServiceError='']
 
-When a process in a multi-controller JAX program notices that a peer process
-has crashed, it decides to crash as well. The processes `share fate`_. The
-``heartbeat_timeout_seconds`` argument to ``jax.distributed.initialize``
-determines how long a process waits before concluding a peer process has died.
-The first three processes crash about ten seconds after you kill the fourth
-because we passed ``heartbeat_timeout_seconds=10`` as an argument to
-``jax.distributed.initialize``.
+멀티 컨트롤러 JAX 프로그램의 프로세스는 동료 프로세스가 크래시된 것을 알아차리면 자신도 크래시되기로 합니다. 프로세스들이 `운명을 공유하는(share fate) <share fate_>`__ 것입니다. ``jax.distributed.initialize``\ 의 ``heartbeat_timeout_seconds`` 인자는 프로세스가 얼마나 기다린 뒤에 동료 프로세스가 죽었다고 결론 내릴지를 정합니다. 네 번째 프로세스를 종료하고 약 10초 뒤에 처음 세 프로세스가 크래시된 이유는 ``jax.distributed.initialize``\ 에 ``heartbeat_timeout_seconds=10``\ 을 인자로 전달했기 때문입니다.
 
-Surviving faults
-^^^^^^^^^^^^^^^^
+장애에서 살아남기
+^^^^^^^^^^^^^^^^^
 
-We can disable fate-sharing by adding the
-``--xla_gpu_nccl_terminate_on_error=false`` flag and the
-``jax_enable_recoverability`` configuration option to ``example.py``, as shown
-below:
+아래와 같이 ``example.py``\ 에 ``--xla_gpu_nccl_terminate_on_error=false`` 플래그와 ``jax_enable_recoverability`` 설정 옵션을 추가하면 운명 공유(fate-sharing)를 비활성화할 수 있습니다:
 
 .. literalinclude:: ../_static/fault_tolerance/dont_fail.py
     :language: python
@@ -104,11 +73,9 @@ below:
     :linenos:
     :lines: 15-
 
-Again run the script across four processes and then kill the fourth. Notice
-that now, the other three processes happily continue executing.
+스크립트를 다시 네 개의 프로세스로 실행한 다음 네 번째 프로세스를 종료하세요. 이번에는 나머지 세 프로세스가 아무렇지 않게 계속 실행됩니다.
 
-Next try failing process 0. Notice that all four processes terminate with
-error messages that look something like the following:
+다음으로 프로세스 0에 장애를 일으켜 보세요. 네 프로세스가 모두 종료되면서 다음과 비슷한 오류 메시지가 나타납니다:
 
 .. code-block::
 
@@ -117,21 +84,12 @@ error messages that look something like the following:
    Additional GRPC error information from remote target coordination_service while calling /tensorflow.CoordinationService/PollForError:
    :UNKNOWN:Error received from peer  {grpc_message:"Socket closed", grpc_status:14}
 
-Process 0 is special. If process 0 fails, every process will fail, even with
-fate-sharing disabled. This is because process 0 runs an RPC service called
-the coordination service that all processes use to coordinate with each other.
-If the coordination service fails, all other processes have no choice but to
-fail.
-See :ref:`jax-501-ft-part3` for more details.
+프로세스 0은 특별합니다. 프로세스 0에 장애가 발생하면 운명 공유를 비활성화했더라도 모든 프로세스가 실패합니다. 모든 프로세스가 서로 조율하는 데 사용하는 코디네이션 서비스(coordination service)라는 RPC 서비스를 프로세스 0이 실행하기 때문입니다. 코디네이션 서비스에 장애가 발생하면 다른 모든 프로세스도 실패할 수밖에 없습니다. 자세한 내용은 :ref:`jax-501-ft-part3`\ 을 참고하세요.
 
-Getting stuck in collectives
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+집합 연산에서 멈추는 문제
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``example.py`` is now able to survive faults, but the processes do not
-communicate with each other at all. Any realistic multi-controller JAX program
-would involve communication between the processes (otherwise, what's the point
-of using multi-controller JAX?). Let's edit ``example.py`` so that the
-processes perform a collective ``jnp.sum`` in every iteration of the loop.
+이제 ``example.py``\ 는 장애에서 살아남을 수 있지만, 프로세스끼리 전혀 통신하지 않습니다. 현실적인 멀티 컨트롤러 JAX 프로그램이라면 프로세스 간 통신이 있기 마련입니다(그렇지 않다면 멀티 컨트롤러 JAX를 쓸 이유가 있을까요?). 루프의 매 반복에서 프로세스들이 집합 연산(collective)인 ``jnp.sum``\ 을 수행하도록 ``example.py``\ 를 수정해 봅시다.
 
 .. literalinclude:: ../_static/fault_tolerance/collectives.py
     :language: python
@@ -139,22 +97,14 @@ processes perform a collective ``jnp.sum`` in every iteration of the loop.
     :linenos:
     :lines: 15-
 
-In the highlighted code above, the processes create an array ``x`` sharded
-across the four processes and then perform a distributed ``jnp.sum``. Again run
-the program and fail the fourth process. You'll notice that the first three
-processes do not crash, but they do get *stuck*. By default, if a process fails
-while participating in a distributed computation (like ``jnp.sum``), then the
-rest of the processes participating in the computation will get stuck
-*forever*.
+위의 강조된 코드에서 프로세스들은 네 프로세스에 걸쳐 샤딩된 배열 ``x``\ 를 만든 다음 분산 ``jnp.sum``\ 을 수행합니다. 다시 프로그램을 실행하고 네 번째 프로세스에 장애를 일으켜 보세요. 처음 세 프로세스는 크래시되지는 않지만 *멈춰* 버립니다. 기본적으로 (``jnp.sum`` 같은) 분산 계산에 참여하던 프로세스에 장애가 발생하면, 그 계산에 참여한 나머지 프로세스는 *영원히* 멈춥니다.
 
 .. _`jax-501-ft-canceling-collectives`:
 
-Cancelling collectives
-^^^^^^^^^^^^^^^^^^^^^^
+집합 연산 취소하기
+^^^^^^^^^^^^^^^^^^
 
-We can avoid getting stuck by cancelling collectives with a failed participant.
-We can enable collective cancelling by providing a few more flags and
-environment variables, highlighted below.
+장애가 발생한 참여자가 있는 집합 연산을 취소하면 멈추는 문제를 피할 수 있습니다. 아래에 강조된 것처럼 플래그와 환경 변수를 몇 개 더 지정하면 집합 연산 취소를 활성화할 수 있습니다.
 
 .. literalinclude:: ../_static/fault_tolerance/cancel_collectives.py
     :language: python
@@ -162,30 +112,19 @@ environment variables, highlighted below.
     :linenos:
     :lines: 15-
 
-We also need to insert a call to
-``jax.experimental.multihost_utils._live_devices`` to make the script work. You
-should normally not do this. You should instead use the ``live_devices`` API
-that we'll introduce momentarily. For now, ``_live_devices`` is a hack to get
-the script working before we explain the proper API.
+스크립트가 동작하려면 ``jax.experimental.multihost_utils._live_devices`` 호출도 넣어야 합니다. 보통은 이렇게 하면 안 됩니다. 대신 곧 소개할 ``live_devices`` API를 사용해야 합니다. 지금 단계에서 ``_live_devices``\ 는 올바른 API를 설명하기 전에 스크립트를 동작시키기 위한 임시방편입니다.
 
-Again run the script and fail the fourth process. The first three processes
-will be stuck in their call to ``jnp.sum``, but after about ten seconds, the
-call will be cancelled and ``jnp.sum`` will raise an exception that looks
-something like this:
+다시 스크립트를 실행하고 네 번째 프로세스에 장애를 일으켜 보세요. 처음 세 프로세스는 ``jnp.sum`` 호출에서 멈추지만, 약 10초 뒤에 호출이 취소되고 ``jnp.sum``\ 이 다음과 비슷한 예외를 발생시킵니다:
 
 .. code-block::
 
     jaxlib._jax.XlaRuntimeError: FAILED_PRECONDITION: Task with incarnation id 3446767950926952685 is not connected
 
 
-Knowing who's alive
-^^^^^^^^^^^^^^^^^^^
+누가 살아 있는지 알아내기
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
-After a process dies, the remaining *alive* processes need to learn who is dead
-and who is alive. For this, we can use the core JAX fault tolerance API:
-``live_devices``. ``live_devices`` is a context manager that takes a list of
-devices as an argument and yields the subset of these devices that are alive.
-Below, we edit ``example.py`` to call ``live_devices``.
+어떤 프로세스가 죽고 나면, *살아 있는* 나머지 프로세스들은 누가 죽었고 누가 살아 있는지 알아야 합니다. 이때 JAX 내결함성의 핵심 API인 ``live_devices``\ 를 사용합니다. ``live_devices``\ 는 장치 목록을 인자로 받아 그중 살아 있는 장치의 부분집합을 내어 주는 컨텍스트 관리자입니다. 아래에서는 ``live_devices``\ 를 호출하도록 ``example.py``\ 를 수정합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/live_devices.py
     :language: python
@@ -193,105 +132,49 @@ Below, we edit ``example.py`` to call ``live_devices``.
     :linenos:
     :lines: 15-
 
-In the highlighted code above, we call ``live_devices`` with all devices
-(``jax.devices()``) to get the set ``devices`` of live devices. We then shard
-array ``x`` over these devices and perform a ``jnp.sum``. If a process fails
-while executing the ``jnp.sum``, then ``jnp.sum`` will be cancelled and raise
-an exception on the remaining live devices. Technically, the collective is not
-guaranteed to fail. We'll revisit this in :ref:`jax-501-ft-atomicity`. For now, assume it
-will fail.
+위의 강조된 코드에서는 모든 장치(``jax.devices()``)로 ``live_devices``\ 를 호출하여 살아 있는 장치의 집합 ``devices``\ 를 얻습니다. 그런 다음 배열 ``x``\ 를 이 장치들에 샤딩하고 ``jnp.sum``\ 을 수행합니다. ``jnp.sum``\ 을 실행하는 동안 프로세스에 장애가 발생하면 ``jnp.sum``\ 이 취소되고, 살아 있는 나머지 장치에서 예외가 발생합니다. 엄밀히 말하면 집합 연산이 반드시 실패한다는 보장은 없습니다. 이 점은 :ref:`jax-501-ft-atomicity`\ 에서 다시 다루겠습니다. 일단은 실패한다고 가정합시다.
 
 .. note::
 
-    ``jax.devices()`` always returns the set of *all* devices, even if some of
-    these devices are on failed processes. Use
-    ``jax.experimental.multihost_utils.live_devices`` to learn which of these
-    devices are live.
+    ``jax.devices()``\ 는 일부 장치가 장애가 발생한 프로세스에 있더라도 항상 *모든* 장치의 집합을 반환합니다. 이 중 어떤 장치가 살아 있는지 알아내려면 ``jax.experimental.multihost_utils.live_devices``\ 를 사용하세요.
 
-Again run the script and fail the fourth process. Notice that the remaining
-three alive processes catch the exception raised by ``jnp.sum`` and continue to
-the next iteration of the while loop. In this next iteration, ``devices`` does
-not include the device on the failed fourth process. The three alive processes
-continue to execute correctly even though the fourth process is dead.
+다시 스크립트를 실행하고 네 번째 프로세스에 장애를 일으켜 보세요. 살아 있는 나머지 세 프로세스가 ``jnp.sum``\ 이 발생시킨 예외를 잡고 while 루프의 다음 반복으로 넘어갑니다. 이 다음 반복에서는 장애가 발생한 네 번째 프로세스의 장치가 ``devices``\ 에 포함되지 않습니다. 네 번째 프로세스가 죽었는데도 살아 있는 세 프로세스는 계속 올바르게 실행됩니다.
 
-Next, restart the fourth process. Notice that after the fourth process
-restarts, its device is again included in the set of alive devices returned by
-``live_devices``. All four processes then continue executing normally.
+이제 네 번째 프로세스를 다시 시작하세요. 네 번째 프로세스가 재시작되면 ``live_devices``\ 가 반환하는 살아 있는 장치의 집합에 그 장치가 다시 포함됩니다. 이후 네 프로세스는 모두 정상적으로 계속 실행됩니다.
 
-At first blush, ``live_devices`` seems trivial. You give it a list of devices,
-and it returns the ones that are alive. How complicated can that be?
-Unfortunately, as with `many things in distributed systems`_, there are a lot
-of subtleties to iron out. Next, we explain the **barrier** semantics and
-**atomicity** properties of ``live_devices``.
+``live_devices``\ 는 언뜻 보면 아주 단순해 보입니다. 장치 목록을 주면 살아 있는 장치를 돌려줍니다. 복잡해 봐야 얼마나 복잡하겠습니까? 아쉽게도 `분산 시스템의 많은 일들 <many things in distributed systems_>`__\ 이 그렇듯, 풀어야 할 미묘한 문제가 많습니다. 다음으로 ``live_devices``\ 의 **배리어(barrier)** 시맨틱과 **원자성(atomicity)** 속성을 설명합니다.
 
-Barrier semantics
-^^^^^^^^^^^^^^^^^
+배리어 시맨틱
+^^^^^^^^^^^^^
 
-Recall that every process in a :doc:`multi-controller JAX <multiprocess>` program should run in
-lockstep. The processes should execute the same instructions in the same order.
-Failing to do so will *almost certainly* lead to deadlocks, crashes, or
-anomalous behavior.
+:doc:`멀티 컨트롤러 JAX <multiprocess>` 프로그램의 모든 프로세스는 보조를 맞춰 실행되어야 합니다. 즉, 같은 명령을 같은 순서로 실행해야 합니다. 그렇게 하지 않으면 *거의 틀림없이* 교착 상태(deadlock), 크래시, 이상 동작이 일어납니다.
 
-In the context of ``live_devices``, we need to ensure that every process agrees
-on which processes are currently alive. This is difficult to ensure because
-every process is executing independently at potentially different speeds and
-processes can fail at any time. Consider again the ``example.py`` script from
-above running on four processes. Imagine processes 0 and 1 call
-``live_devices``, then process 3 fails, and then process 2 calls
-``live_devices``. Processes 0 and 1 might think process 3 is alive while
-process 2 thinks it is dead.
+``live_devices``\ 의 경우에는 현재 어떤 프로세스가 살아 있는지에 대해 모든 프로세스의 의견이 일치해야 합니다. 이는 보장하기 어렵습니다. 모든 프로세스가 서로 다를 수 있는 속도로 독립적으로 실행되고, 언제든지 장애가 발생할 수 있기 때문입니다. 위의 ``example.py`` 스크립트를 네 개의 프로세스로 실행하는 경우를 다시 생각해 봅시다. 프로세스 0과 1이 ``live_devices``\ 를 호출한 뒤 프로세스 3에 장애가 발생하고, 그다음 프로세스 2가 ``live_devices``\ 를 호출한다고 합시다. 프로세스 0과 1은 프로세스 3이 살아 있다고 생각하는데 프로세스 2는 죽었다고 생각할 수도 있습니다.
 
-To avoid situations like these, ``live_devices`` guarantees that it returns the
-same set of live devices to every process. It accomplishes this using a
-barrier. A call to ``live_devices(devices)`` blocks until every live process
-hosting a device in ``devices`` has also called ``live_devices``. Once every
-live process is in the ``live_devices`` barrier, ``live_devices`` returns the
-same set of live devices to every process.
+이런 상황을 피하기 위해 ``live_devices``\ 는 모든 프로세스에 똑같은 살아 있는 장치 집합을 반환하도록 보장합니다. 이를 위해 배리어를 사용합니다. ``live_devices(devices)`` 호출은 ``devices``\ 에 있는 장치를 가진 살아 있는 모든 프로세스가 ``live_devices``\ 를 호출할 때까지 블록됩니다. 살아 있는 모든 프로세스가 ``live_devices`` 배리어에 들어오면 ``live_devices``\ 는 모든 프로세스에 똑같은 살아 있는 장치 집합을 반환합니다.
 
 .. important::
 
-    ``live_devices`` uses a barrier to ensure that it will *always* return the
-    same set of live devices to every live process.
+    ``live_devices``\ 는 배리어를 사용하여 살아 있는 모든 프로세스에 *항상* 똑같은 살아 있는 장치 집합을 반환합니다.
 
-Because ``live_devices`` implements a barrier, it is susceptible to deadlock if
-used improperly. We recommend only having a single ``with live_devices`` block
-in a program. Multiple calls to ``live_devices`` are hard to reason about and
-can lead to deadlock.
+``live_devices``\ 는 배리어를 구현하므로 잘못 사용하면 교착 상태에 빠지기 쉽습니다. 프로그램에 ``with live_devices`` 블록을 하나만 두기를 권장합니다. ``live_devices``\ 를 여러 번 호출하면 동작을 파악하기 어렵고 교착 상태가 일어날 수 있습니다.
 
-See :ref:`jax-501-ft-part3` for details on how the ``live_devices`` barrier is implemented
-as well as a formal semantics based on `linearizability`_.
+``live_devices`` 배리어의 구현 방법과 `선형화 가능성(linearizability) <linearizability_>`__\ 에 기반한 형식 시맨틱에 대한 자세한 내용은 :ref:`jax-501-ft-part3`\ 을 참고하세요.
 
 .. _jax-501-ft-atomicity:
 
-Atomicity
-^^^^^^^^^
+원자성
+^^^^^^
 
-A distributed computation is **atomic** if every participant in the computation
-agrees on whether the operation succeeds or fails. In the ``example.py`` script
-above, we saw that when a process failed during the execution of a ``jnp.sum``,
-then ``jnp.sum`` would abort and raise an exception on the remaining live
-processes. So ``jnp.sum`` is atomic?
+계산에 참여하는 모든 프로세스가 연산의 성공 여부에 대해 의견이 일치할 때, 그 분산 계산을 **원자적(atomic)**\ 이라고 합니다. 위의 ``example.py`` 스크립트에서는 ``jnp.sum``\ 을 실행하는 동안 프로세스에 장애가 발생하면 ``jnp.sum``\ 이 중단되고 살아 있는 나머지 프로세스에서 예외가 발생했습니다. 그러면 ``jnp.sum``\ 은 원자적일까요?
 
-Unfortunately, it's not.
+아쉽게도 그렇지 않습니다.
 
-When a process fails during the execution of a collective operation (like
-``jnp.sum``), the remaining processes may cancel the operation and raise an
-exception or they may complete the operation successfully. Collective
-operations in JAX do not have any inherent atomicity properties.
+(``jnp.sum`` 같은) 집합 연산을 실행하는 동안 프로세스에 장애가 발생하면, 나머지 프로세스는 연산을 취소하고 예외를 발생시킬 수도 있고 연산을 성공적으로 마칠 수도 있습니다. JAX의 집합 연산에는 본래 원자성 속성이 전혀 없습니다.
 
-If collective operations are not atomic, however, then multi-controller JAX
-processes might diverge. For example, if a process fails during a training step
-of a machine learning model, some processes might detect the failure and roll
-the model back to a checkpoint while other processes might think the step
-succeeded and keep training.
+그런데 집합 연산이 원자적이지 않으면 멀티 컨트롤러 JAX 프로세스들이 갈라질(diverge) 수 있습니다. 예를 들어 머신러닝 모델의 학습 스텝 중에 프로세스에 장애가 발생하면, 어떤 프로세스는 장애를 감지하고 모델을 체크포인트로 되돌리는 반면 다른 프로세스는 스텝이 성공했다고 생각하고 계속 학습할 수도 있습니다.
 
-To avoid the complexities of non-atomic execution, ``live_devices`` provides
-its own atomicity guarantees despite the fact that collectives are not atomic.
-Specifically, the body of a ``with live_devices`` block is guaranteed to either
-complete successfully on all processes or raise an exception on all processes.
-More concretely, if we consider the code snippet below, either every process
-executes branch A or every process executes branch B. It is impossible for some
-processes to execute A while others execute B.
+비원자적 실행의 복잡함을 피할 수 있도록, ``live_devices``\ 는 집합 연산이 원자적이지 않은데도 자체적으로 원자성을 보장합니다. 구체적으로 말하면, ``with live_devices`` 블록의 본문은 모든 프로세스에서 성공적으로 완료되거나 모든 프로세스에서 예외를 발생시키거나 둘 중 하나임이 보장됩니다. 아래 코드 조각을 예로 들면, 모든 프로세스가 분기 A를 실행하거나 모든 프로세스가 분기 B를 실행합니다. 일부 프로세스는 A를, 나머지는 B를 실행하는 일은 있을 수 없습니다.
 
 .. code-block:: python
 
@@ -299,23 +182,15 @@ processes to execute A while others execute B.
       with live_devices(jax.devices()) as devices:
         ...
     except Exception as e:
-      ... # Branch A
+      ... # 분기 A
     else:
-      ... # Branch B
+      ... # 분기 B
 
 .. warning::
 
-    A ``with live_devices`` block does not guarantee atomicity if the code
-    block non-deterministically raises exceptions for reasons other than
-    collectives that fail because of a crashed process. For example, if one
-    process raises an exception because it runs out of memory, this exception
-    will not be propagated to the other processes.
+    크래시된 프로세스 때문에 집합 연산이 실패한 경우 외의 이유로 코드 블록이 비결정적으로 예외를 발생시키면, ``with live_devices`` 블록은 원자성을 보장하지 않습니다. 예를 들어 한 프로세스가 메모리 부족으로 예외를 발생시키면 이 예외는 다른 프로세스로 전파되지 않습니다.
 
-Recall that JAX uses :ref:`asynchronous dispatch <jax-201-async-dispatch>`. Operations like ``jnp.sum`` do
-not block until the operation is complete. Instead, they return ``jax.Array``
-objects that act as futures. This asynchrony can interact with
-``live_devices`` in unexpected ways. For example, consider the following code that performs a
-``jnp.sum``, assigns the result to ``y``, and then prints ``y``:
+JAX는 :ref:`비동기 디스패치 <jax-201-async-dispatch>`\ 를 사용한다는 점을 떠올려 보세요. ``jnp.sum`` 같은 연산은 완료될 때까지 블록되지 않습니다. 대신 퓨처(future) 역할을 하는 ``jax.Array`` 객체를 반환합니다. 이런 비동기성은 ``live_devices``\ 와 예상치 못한 방식으로 맞물릴 수 있습니다. 예를 들어 ``jnp.sum``\ 을 수행하고 결과를 ``y``\ 에 할당한 다음 ``y``\ 를 출력하는 다음 코드를 살펴봅시다:
 
 .. code-block:: python
 
@@ -325,24 +200,14 @@ objects that act as futures. This asynchrony can interact with
       with live_devices(jax.devices()) as devices:
         y = jnp.sum(x)
     except Exception as e:
-      ... # Branch A
+      ... # 분기 A
     else:
-      ... # Branch B
+      ... # 분기 B
     print(y)
 
-Imagine that the ``with live_devices`` block executes successfully on all
-processes. That is, all processes execute branch B. This only guarantees that
-every process successfully created a future and assigned it to ``y``. The
-actual computation of the ``jnp.sum`` may be delayed until outside the block.
-Thus, some processes might successfully complete the ``jnp.sum`` and print the
-value of ``y`` while other processes fail to complete the ``jnp.sum`` and raise
-an exception when trying to print ``y``.
+``with live_devices`` 블록이 모든 프로세스에서 성공적으로 실행되었다고 합시다. 즉, 모든 프로세스가 분기 B를 실행합니다. 이것이 보장하는 바는 모든 프로세스가 퓨처를 성공적으로 만들어 ``y``\ 에 할당했다는 것뿐입니다. ``jnp.sum``\ 의 실제 계산은 블록을 벗어난 뒤로 미뤄질 수 있습니다. 따라서 어떤 프로세스는 ``jnp.sum``\ 을 성공적으로 마치고 ``y``\ 의 값을 출력하는데, 다른 프로세스는 ``jnp.sum``\ 을 마치지 못하고 ``y``\ 를 출력하려 할 때 예외를 발생시킬 수도 있습니다.
 
-To avoid this, use ``jax.block_until_ready`` to ensure that computations are
-performed within the ``with live_devices`` block. The code snippet below, which
-now calls ``jax.block_until_ready`` when assigning to ``y``, guarantees that
-every process will successfully execute the ``jnp.sum`` or every process will
-raise an exception.
+이를 피하려면 ``jax.block_until_ready``\ 를 사용해 계산이 ``with live_devices`` 블록 안에서 수행되도록 하세요. 아래 코드 조각은 ``y``\ 에 할당할 때 ``jax.block_until_ready``\ 를 호출하므로, 모든 프로세스가 ``jnp.sum``\ 을 성공적으로 실행하거나 모든 프로세스가 예외를 발생시킨다는 것이 보장됩니다.
 
 .. code-block:: python
 
@@ -352,144 +217,101 @@ raise an exception.
       with live_devices(jax.devices()) as devices:
         y = jax.block_until_ready(jnp.sum(x))
     except Exception as e:
-      ... # Branch A
+      ... # 분기 A
     else:
-      ... # Branch B
+      ... # 분기 B
     print(y)
 
-See :ref:`jax-501-ft-part3` for details on how atomicity is implemented.
+원자성의 구현 방법에 대한 자세한 내용은 :ref:`jax-501-ft-part3`\ 을 참고하세요.
 
-Part 2: Examples
-----------------
+2부: 예제
+---------
 
-``live_devices`` does not by itself make multi-controller JAX programs fault
-tolerant. It is a tool for implementing fault tolerance yourself, in the way
-that is best for your application.
+``live_devices``\ 만 쓴다고 멀티 컨트롤러 JAX 프로그램이 내결함성을 갖추게 되는 것은 아닙니다. 이 API는 애플리케이션에 가장 알맞은 방식으로 내결함성을 직접 구현하기 위한 도구입니다.
 
-The exact details of how you implement fault tolerance will vary greatly based
-on the nature of your application. In this section, we present some examples of
-how to use ``live_devices``. The examples are meant to be illustrative but not
-prescriptive. There are many other ways to implement fault tolerance.
+내결함성을 구현하는 구체적인 방법은 애플리케이션의 성격에 따라 크게 달라집니다. 이 섹션에서는 ``live_devices``\ 를 사용하는 예제를 몇 가지 소개합니다. 이 예제들은 이해를 돕기 위한 것이지 반드시 따라야 하는 방법은 아닙니다. 내결함성을 구현하는 방법은 이 밖에도 많습니다.
 
-Example 1: Fault-tolerant data-parallel training
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+예제 1: 내결함성을 갖춘 데이터 병렬 학습
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-In this example, we train a trivial single-parameter linear model (:math:`y =
-\alpha x`) with data parallelism across four processes. The example is
-contrived---you would never train a model with a single parameter across four
-machines---but we intentionally keep the model simple to focus on fault
-tolerance.
+이 예제에서는 파라미터가 하나뿐인 아주 간단한 선형 모델(:math:`y = \alpha x`)을 네 개의 프로세스에서 데이터 병렬로 학습합니다. 억지로 만든 예제이기는 합니다(파라미터가 하나뿐인 모델을 머신 네 대로 학습할 일은 없을 테니까요). 하지만 내결함성에 집중하기 위해 일부러 모델을 단순하게 유지했습니다.
 
-Data parallelism makes implementing fault tolerance relatively straightforward.
-Because every process has a full copy of the model weights, if a process fails,
-we can ignore it and continue training. This example tolerates an
-arbitrary number of process failures (excluding process 0), but once a process
-fails, we assume it does not recover. The next example shows how to handle
-process recovery.
+데이터 병렬 방식에서는 내결함성을 비교적 쉽게 구현할 수 있습니다. 모든 프로세스가 모델 가중치의 전체 사본을 가지고 있으므로, 어떤 프로세스에 장애가 발생하면 무시하고 학습을 계속하면 됩니다. 이 예제는 임의의 개수의 프로세스 장애(프로세스 0 제외)를 견디지만, 한번 장애가 발생한 프로세스는 복구되지 않는다고 가정합니다. 다음 예제에서는 프로세스 복구를 처리하는 방법을 보여 줍니다.
 
-First, we set some flags to disable fate-sharing and enable collective
-cancelling. We also make the necessary imports and define some flags.
+먼저 운명 공유를 비활성화하고 집합 연산 취소를 활성화하는 플래그를 설정합니다. 필요한 임포트를 하고 플래그도 몇 개 정의합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 15-33
     :lineno-start: 1
 
-Next, we define a ``replicated`` function that returns an array replicated
-across a set of devices. Note that ``replicated`` doesn't actually move any
-data. It assumes the argument ``x`` already has equal value across all
-processes. It returns a new view of that data, in a process-spanning
-``jax.Array`` with a replicated sharding.
+다음으로 장치 집합에 복제된 배열을 반환하는 ``replicated`` 함수를 정의합니다. ``replicated``\ 가 실제로 데이터를 옮기지는 않습니다. 이 함수는 인자 ``x``\ 의 값이 이미 모든 프로세스에서 같다고 가정합니다. 그리고 여러 프로세스에 걸친, 복제 샤딩을 가진 ``jax.Array``\ 로 그 데이터의 새로운 뷰를 반환합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 35-49
     :lineno-start: 21
 
-We define a similar ``sharded`` function that returns an array sharded across a
-set of devices. Again, ``sharded`` is not actually moving any data between
-processes.
+비슷하게, 장치 집합에 샤딩된 배열을 반환하는 ``sharded`` 함수도 정의합니다. ``sharded`` 역시 프로세스 간에 실제로 데이터를 옮기지 않습니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 52-64
     :lineno-start: 38
 
-Now, we're ready to start writing our training loop. We begin by initializing
-multi-controller JAX by calling ``jax.distributed.initialize``.
+이제 학습 루프를 작성할 준비가 되었습니다. 먼저 ``jax.distributed.initialize``\ 를 호출해 멀티 컨트롤러 JAX를 초기화합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 67-76
     :lineno-start: 53
 
-Then, we define our simple linear model, generate some random training data,
-and initialize some basic hyperparameters.
+그런 다음 간단한 선형 모델을 정의하고, 무작위 학습 데이터를 생성하고, 기본적인 하이퍼파라미터를 초기화합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 78-97
     :lineno-start: 64
 
-Finally, we enter the main training loop.
+마지막으로 메인 학습 루프에 들어갑니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :lines: 99-125
     :lineno-start: 85
 
-- Every iteration of the loop, we call ``live_devices`` to learn which devices
-  are currently alive.
-- We then ensure that the model weights are replicated across these devices and
-  ensure that the training data is sharded across these devices. Note that this
-  doesn't actually move any data between the devices; it creates JAX arrays
-  with the appropriate replication and sharding metadata.
-- We call ``loss_and_grad`` to compute the gradient of the weights with respect
-  to the current batch of data and then compute the new weights. Notice that we
-  assign the new weights to ``new_weights`` rather than assigning to
-  ``weights`` in case the training step fails. We also call
-  ``jax.block_until_ready`` to ensure that every process has computed the new
-  weights when we exit the ``live_devices`` block.
-- If no processes failed during the execution of the training step, then the
-  ``else`` branch is taken. The step is incremented, and ``weights`` is
-  updated. Otherwise, an exception will be raised and the ``except`` branch is
-  taken. In this case, we do not update ``step`` or ``weights`` and retry the
-  step on the next iteration with the new set of live devices.
+- 루프의 매 반복에서 ``live_devices``\ 를 호출하여 현재 어떤 장치가 살아 있는지 알아냅니다.
+- 그런 다음 모델 가중치가 이 장치들에 복제되고 학습 데이터가 이 장치들에 샤딩되도록 합니다. 이때 장치 간에 실제로 데이터를 옮기지는 않으며, 알맞은 복제 및 샤딩 메타데이터를 가진 JAX 배열을 만들 뿐입니다.
+- ``loss_and_grad``\ 를 호출해 현재 데이터 배치에 대한 가중치의 기울기를 계산한 다음 새 가중치를 계산합니다. 학습 스텝이 실패할 경우에 대비해, 새 가중치를 ``weights``\ 에 할당하지 않고 ``new_weights``\ 에 할당한다는 점에 주목하세요. 또한 ``jax.block_until_ready``\ 를 호출하여, ``live_devices`` 블록을 벗어날 때는 모든 프로세스가 새 가중치를 계산한 상태가 되도록 합니다.
+- 학습 스텝을 실행하는 동안 장애가 발생한 프로세스가 없으면 ``else`` 분기로 갑니다. 스텝을 증가시키고 ``weights``\ 를 업데이트합니다. 장애가 발생했다면 예외가 발생하고 ``except`` 분기로 갑니다. 이 경우에는 ``step``\ 이나 ``weights``\ 를 업데이트하지 않고, 다음 반복에서 살아 있는 장치의 새로운 집합으로 스텝을 다시 시도합니다.
 
-Here is the full example:
+전체 예제는 다음과 같습니다:
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism.py
     :language: python
     :linenos:
     :lines: 15-
 
-Example 2: Fault-tolerant data-parallel training with recovery
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+예제 2: 복구 기능이 있는 내결함성 데이터 병렬 학습
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Now, we modify the example above to allow failed processes to recover. When a
-process recovers, it needs to receive the current step and model weights.
-Because we assume process 0 never fails---recall that if process 0 fails, every
-process will fail---we have process 0 send the current step and weights to
-recovering processes.
+이제 장애가 발생한 프로세스가 복구될 수 있도록 위 예제를 수정합니다. 프로세스가 복구되면 현재 스텝과 모델 가중치를 받아야 합니다. 프로세스 0에는 절대 장애가 발생하지 않는다고 가정하므로(프로세스 0에 장애가 발생하면 모든 프로세스가 실패한다는 점을 떠올려 보세요), 프로세스 0이 복구 중인 프로세스에 현재 스텝과 가중치를 보내도록 합니다.
 
-First, we define ``send`` and ``recv`` functions that use a ``shard_map`` to
-send data from one device to another. The sender calls ``send``, and the
-receiver calls ``recv``.
+먼저 ``shard_map``\ 을 사용해 한 장치에서 다른 장치로 데이터를 보내는 ``send``\ 와 ``recv`` 함수를 정의합니다. 보내는 쪽은 ``send``\ 를, 받는 쪽은 ``recv``\ 를 호출합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism_with_recovery.py
     :language: python
     :lines: 69-90
     :lineno-start: 55
 
-``allgather`` performs an AllGather of a single float across a set of devices.
+``allgather``\ 는 장치 집합에 걸쳐 float 값 하나의 AllGather를 수행합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism_with_recovery.py
     :language: python
     :lines: 93-100
     :lineno-start: 79
 
-Finally, we modify the training loop to handle recovering processes, as shown
-in the highlighted code below.
+마지막으로 아래의 강조된 코드처럼 복구 중인 프로세스를 처리하도록 학습 루프를 수정합니다.
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism_with_recovery.py
     :language: python
@@ -497,20 +319,12 @@ in the highlighted code below.
     :lineno-start: 121
     :emphasize-lines: 7-22
 
-Recovery is a two-step process. First, we need to detect which processes are
-recovering. Second, we need process 0 to send the step and weights to the
-recovering processes.
+복구는 두 단계로 이루어집니다. 첫째, 어떤 프로세스가 복구 중인지 감지해야 합니다. 둘째, 프로세스 0이 복구 중인 프로세스에 스텝과 가중치를 보내야 합니다.
 
-1. To detect which processes are recovering, we perform an AllGather on all
-   live processes' steps. When a failed process recovers, its ``step`` will be
-   ``0``, while the ``step`` on process ``0`` will be some positive number, so
-   if a process's step is not equal to process 0's step, then it is recovering.
-2. Then, we call the ``send`` and ``recv`` functions we defined above to
-   transfer the current step and model weights from process 0 to the recovering
-   processes. After receiving the step counter, we convert its local value to a
-   Python integer.
+1. 어떤 프로세스가 복구 중인지 감지하기 위해, 살아 있는 모든 프로세스의 스텝에 대해 AllGather를 수행합니다. 장애가 발생했던 프로세스가 복구되면 그 프로세스의 ``step``\ 은 ``0``\ 이고 프로세스 ``0``\ 의 ``step``\ 은 어떤 양수입니다. 따라서 어떤 프로세스의 스텝이 프로세스 0의 스텝과 다르면 그 프로세스는 복구 중입니다.
+2. 그런 다음 위에서 정의한 ``send``\ 와 ``recv`` 함수를 호출하여 현재 스텝과 모델 가중치를 프로세스 0에서 복구 중인 프로세스로 전송합니다. 스텝 카운터를 받은 뒤에는 그 로컬 값을 Python 정수로 변환합니다.
 
-Here is the full example:
+전체 예제는 다음과 같습니다:
 
 .. literalinclude:: ../_static/fault_tolerance/data_parallelism_with_recovery.py
     :language: python
@@ -520,46 +334,21 @@ Here is the full example:
 .. _jax-501-ft-part3:
 
 
-Part 3: Implementation details
-------------------------------
+3부: 구현 세부 사항
+-------------------
 
-This part covers the architecture of multi-controller JAX and the semantics
-and implementation of ``live_devices`` in detail. If you're only interested in
-writing fault-tolerant multi-controller JAX programs, the first two parts of
-this article suffice.
+3부에서는 멀티 컨트롤러 JAX의 아키텍처와 ``live_devices``\ 의 시맨틱 및 구현을 자세히 다룹니다. 내결함성을 갖춘 멀티 컨트롤러 JAX 프로그램을 작성하는 데만 관심이 있다면 앞의 1부와 2부로 충분합니다.
 
-The coordination service
-^^^^^^^^^^^^^^^^^^^^^^^^
+코디네이션 서비스
+^^^^^^^^^^^^^^^^^
 
-When you launch a multi-controller JAX program, the first process (i.e. process
-0) runs a standalone RPC server called the **coordination service**. Moreover,
-all processes (including process 0) create an RPC client to the coordination
-service. Concretely, the ``coordinator_address`` argument of
-:func:`jax.distributed.initialize` is the address of the coordination service.
-This argument lets process 0 know on what address to run the server, and it
-lets all processes know which address to connect to.
+멀티 컨트롤러 JAX 프로그램을 시작하면 첫 번째 프로세스(즉, 프로세스 0)가 **코디네이션 서비스(coordination service)**\ 라는 독립형 RPC 서버를 실행합니다. 또한 (프로세스 0을 포함한) 모든 프로세스가 코디네이션 서비스에 연결하는 RPC 클라이언트를 만듭니다. 구체적으로 :func:`jax.distributed.initialize`\ 의 ``coordinator_address`` 인자가 코디네이션 서비스의 주소입니다. 이 인자를 통해 프로세스 0은 어느 주소에서 서버를 실행할지 알고, 모든 프로세스는 어느 주소로 연결할지 압니다.
 
-The coordination service implements the multi-controller JAX **control plane**.
-For example, it can perform a distributed barrier across all processes, and it
-implements a key-value store that processes can use to exchange small amounts
-of metadata. Note, however, that the **data plane** (e.g., all collective
-operations on program data) is implemented directly between the processes and
-does not involve the coordination service.
+코디네이션 서비스는 멀티 컨트롤러 JAX의 **컨트롤 플레인(control plane)**\ 을 구현합니다. 예를 들어 모든 프로세스에 걸친 분산 배리어를 수행할 수 있고, 프로세스들이 적은 양의 메타데이터를 주고받는 데 쓸 수 있는 키-값 저장소를 구현합니다. 단, **데이터 플레인(data plane)**\ (예: 프로그램 데이터에 대한 모든 집합 연산)은 프로세스 사이에 직접 구현되며 코디네이션 서비스를 거치지 않습니다.
 
-One of the most important functionalities of the coordination service is health
-checking. Every process periodically sends a heartbeat to the coordination
-service. If a process fails, it stops sending heartbeats. If the coordination
-service hasn't received a heartbeat from a process for a while, it assumes the
-process has failed.
+코디네이션 서비스의 가장 중요한 기능 중 하나는 상태 확인(health checking)입니다. 모든 프로세스는 주기적으로 코디네이션 서비스에 하트비트(heartbeat)를 보냅니다. 프로세스에 장애가 발생하면 하트비트를 보내지 않게 됩니다. 코디네이션 서비스는 한동안 어떤 프로세스에서 하트비트를 받지 못하면 그 프로세스에 장애가 발생했다고 가정합니다.
 
-This is shown in the interactive visualization below. The coordination service
-is shown at the top and three multi-controller JAX processes are shown at the
-bottom. Note how the processes periodically send heartbeats to the
-coordination service, and the coordination service keeps track of the health
-of each process based on when it last received a heartbeat. Try failing
-process 2 by clicking the "Fail" button.
-Observe how the process stops sending heartbeats and the coordination service
-eventually considers the process dead.
+아래의 인터랙티브 시각화가 이를 보여 줍니다. 위쪽에는 코디네이션 서비스가, 아래쪽에는 멀티 컨트롤러 JAX 프로세스 세 개가 있습니다. 프로세스들이 주기적으로 코디네이션 서비스에 하트비트를 보내고, 코디네이션 서비스는 마지막으로 하트비트를 받은 시각을 기준으로 각 프로세스의 상태를 관리하는 것을 확인하세요. "Fail" 버튼을 클릭해 프로세스 2에 장애를 일으켜 보세요. 프로세스가 하트비트를 보내지 않게 되고, 결국 코디네이션 서비스가 그 프로세스를 죽은 것으로 간주하는 과정을 관찰할 수 있습니다.
 
 .. raw:: html
 
@@ -572,11 +361,7 @@ eventually considers the process dead.
       });
     </script>
 
-By default, when the coordination service detects that a process has failed, it
-sends a message to all other processes requesting that they self-terminate. In
-other words, all processes in a multi-controller JAX program `share fate`_.
-Again fail process 2 in the visualization below by clicking the "Fail" button
-and observe how the coordination service notifies the other processes to fail.
+기본적으로 코디네이션 서비스는 프로세스의 장애를 감지하면 다른 모든 프로세스에 스스로 종료하라고 요청하는 메시지를 보냅니다. 다시 말해 멀티 컨트롤러 JAX 프로그램의 모든 프로세스는 `운명을 공유합니다(share fate) <share fate_>`__. 아래 시각화에서 다시 "Fail" 버튼을 클릭해 프로세스 2에 장애를 일으키고, 코디네이션 서비스가 다른 프로세스에 종료하라고 알리는 과정을 관찰하세요.
 
 .. raw:: html
 
@@ -589,41 +374,19 @@ and observe how the coordination service notifies the other processes to fail.
       });
     </script>
 
-This fate sharing means that multi-controller JAX programs are not at all
-fault-tolerant. They are fault-*intolerant*. To enable fault tolerance, we
-need to do two things:
+이렇게 운명을 공유한다는 것은 멀티 컨트롤러 JAX 프로그램에 내결함성이 전혀 없다는 뜻입니다. 오히려 결함을 *견디지 못합니다*. 내결함성을 갖추려면 두 가지가 필요합니다:
 
-- First, we need to remove fate sharing and allow processes to continue
-  executing even when a peer process has died. This can be enabled using the
-  ``jax_enable_recoverability`` option, as described in :ref:`jax-501-ft-part1`. We'll
-  assume that this option is set.
-- Second, we need to provide an API that processes can use to learn which
-  processes are alive and which have failed. This is the ``live_devices`` API
-  introduced in :ref:`jax-501-ft-part1`.
+- 첫째, 운명 공유를 제거하여 동료 프로세스가 죽더라도 프로세스가 계속 실행될 수 있게 해야 합니다. 이는 :ref:`jax-501-ft-part1`\ 에서 설명한 대로 ``jax_enable_recoverability`` 옵션으로 활성화할 수 있습니다. 여기서는 이 옵션이 설정되어 있다고 가정합니다.
+- 둘째, 어떤 프로세스가 살아 있고 어떤 프로세스에 장애가 발생했는지 프로세스가 알아낼 수 있는 API를 제공해야 합니다. 이것이 :ref:`jax-501-ft-part1`\ 에서 소개한 ``live_devices`` API입니다.
 
-There is a surprising amount of technical depth and subtlety in implementing
-the ``live_devices`` API. We'll walk through the design and implementation of
-the API step by step. We'll begin by introducing a simpler ``live_processes``
-API and slowly improve it until we arrive at the ``live_devices`` API.
+``live_devices`` API를 구현하는 데는 놀라울 만큼 깊고 미묘한 기술적 문제가 있습니다. 이제 이 API의 설계와 구현을 단계별로 살펴보겠습니다. 더 단순한 ``live_processes`` API에서 시작해, ``live_devices`` API에 이를 때까지 조금씩 개선해 나가겠습니다.
 
-Live processes
-^^^^^^^^^^^^^^
+살아 있는 프로세스
+^^^^^^^^^^^^^^^^^^
 
-Let's try to design a new hypothetical JAX API: ``jax.live_processes``. As the
-name suggests, we want ``jax.live_processes()`` to return the set of all
-currently alive processes. Here is a naive but (as we'll see momentarily)
-incorrect implementation. When a process calls ``jax.live_processes()``, it
-sends an RPC request to the coordination service. Remember that the
-coordination service already uses heartbeats to keep track of which processes
-are dead and which are alive, so when it receives a ``jax.live_processes``
-request, it responds with the set of processes it thinks are alive.
+새로운 가상의 JAX API인 ``jax.live_processes``\ 를 설계해 봅시다. 이름에서 알 수 있듯이 ``jax.live_processes()``\ 는 현재 살아 있는 모든 프로세스의 집합을 반환해야 합니다. 다음은 단순하지만 (곧 보게 되듯이) 잘못된 구현입니다. 프로세스가 ``jax.live_processes()``\ 를 호출하면 코디네이션 서비스에 RPC 요청을 보냅니다. 코디네이션 서비스는 이미 하트비트를 사용해 어떤 프로세스가 죽었고 어떤 프로세스가 살아 있는지 관리하고 있으므로, ``jax.live_processes`` 요청을 받으면 살아 있다고 생각하는 프로세스의 집합으로 응답합니다.
 
-This is illustrated below. Below each process is a "Call live_processes"
-button. You can click this button to make the process call
-``jax.live_processes``. Note how the coordination service replies to a
-``live_processes`` request with the set of alive processes. Fail process 2 by
-clicking the "Fail" button and see how it affects later calls to
-``jax.live_processes``.
+아래 그림이 이를 보여 줍니다. 각 프로세스 아래에는 "Call live_processes" 버튼이 있습니다. 이 버튼을 클릭하면 그 프로세스가 ``jax.live_processes``\ 를 호출합니다. 코디네이션 서비스가 ``live_processes`` 요청에 살아 있는 프로세스의 집합으로 응답하는 것을 확인하세요. "Fail" 버튼을 클릭해 프로세스 2에 장애를 일으키고, 이후의 ``jax.live_processes`` 호출에 어떤 영향을 주는지 살펴보세요.
 
 .. raw:: html
 
@@ -636,19 +399,9 @@ clicking the "Fail" button and see how it affects later calls to
       });
     </script>
 
-This naive implementation is simple but incorrect. All processes in a
-multi-controller JAX job must execute the same instructions in the same
-order. If the processes start to diverge, by executing different code
-paths in the JAX program, the job will behave erratically. Most likely, it will
-crash or hang or produce garbage values, and most certainly it will be very
-hard to reason about.
+이 단순한 구현은 간단하지만 잘못되었습니다. 멀티 컨트롤러 JAX 작업의 모든 프로세스는 같은 명령을 같은 순서로 실행해야 합니다. 프로세스들이 JAX 프로그램에서 서로 다른 코드 경로를 실행하여 갈라지기(diverge) 시작하면 작업이 이상하게 동작합니다. 크래시되거나 멈추거나 쓰레기 값을 만들어 낼 가능성이 높고, 무슨 일이 일어나는지 파악하기가 매우 어려워질 것이 확실합니다.
 
-Our naive implementation of ``jax.live_processes`` can very easily lead to
-divergence. For example, consider a multi-controller JAX job with three
-processes. If process 0 and 1 both call ``jax.live_processes`` around the same
-time that process 2 fails, the coordination service might report to process 0
-that all processes are alive but report to process 1 that only processes 0 and
-1 are alive. Try to produce this scenario in the visualization below:
+``jax.live_processes``\ 의 단순한 구현은 아주 쉽게 프로세스들을 갈라지게 할 수 있습니다. 예를 들어 프로세스가 세 개인 멀티 컨트롤러 JAX 작업을 생각해 봅시다. 프로세스 2에 장애가 발생하는 것과 거의 동시에 프로세스 0과 1이 모두 ``jax.live_processes``\ 를 호출하면, 코디네이션 서비스가 프로세스 0에는 모든 프로세스가 살아 있다고 알리고 프로세스 1에는 프로세스 0과 1만 살아 있다고 알릴 수도 있습니다. 아래 시각화에서 이 시나리오를 만들어 보세요:
 
 .. raw:: html
 
@@ -661,26 +414,14 @@ that all processes are alive but report to process 1 that only processes 0 and
       });
     </script>
 
-If processes disagree on which processes are alive, they will almost certainly
-diverge. We can avoid this divergence by augmenting ``jax.live_processes``
-with barrier semantics.
+어떤 프로세스가 살아 있는지에 대해 프로세스들의 의견이 다르면 거의 틀림없이 갈라집니다. ``jax.live_processes``\ 에 배리어 시맨틱을 더하면 이런 일을 피할 수 있습니다.
 
-Barrier semantics
-^^^^^^^^^^^^^^^^^
+배리어 시맨틱
+^^^^^^^^^^^^^
 
-Let's change the implementation of ``jax.live_processes`` so that when the
-coordination service receives a ``jax.live_processes()`` request, it does not
-reply right away. Instead, the coordination service only replies once *every*
-live process has called ``jax.live_processes()``. Once every alive process has
-entered the ``jax.live_processes()`` barrier, the coordination service returns
-the set of live processes. The coordination service returns the *same* set
-of live processes to all processes, which prevents them from diverging.
+코디네이션 서비스가 ``jax.live_processes()`` 요청을 받았을 때 바로 응답하지 않도록 ``jax.live_processes``\ 의 구현을 바꿔 봅시다. 대신 코디네이션 서비스는 살아 있는 *모든* 프로세스가 ``jax.live_processes()``\ 를 호출한 다음에야 응답합니다. 살아 있는 모든 프로세스가 ``jax.live_processes()`` 배리어에 들어오면 코디네이션 서비스는 살아 있는 프로세스의 집합을 반환합니다. 코디네이션 서비스가 모든 프로세스에 *똑같은* 집합을 반환하므로 프로세스들이 갈라지지 않습니다.
 
-This is illustrated below. Note that the coordination service now keeps track
-of which processes are in the ``live_processes`` barrier. Try calling
-``live_processes`` from every process. Notice how the coordination service
-doesn't respond until every process has entered the barrier. Then fail process
-2 and call ``live_processes`` from process 0 and process 1.
+아래 그림이 이를 보여 줍니다. 이제 코디네이션 서비스는 어떤 프로세스가 ``live_processes`` 배리어에 있는지도 관리합니다. 모든 프로세스에서 ``live_processes``\ 를 호출해 보세요. 모든 프로세스가 배리어에 들어올 때까지 코디네이션 서비스가 응답하지 않는 것을 확인하세요. 그런 다음 프로세스 2에 장애를 일으키고 프로세스 0과 프로세스 1에서 ``live_processes``\ 를 호출하세요.
 
 .. raw:: html
 
@@ -693,38 +434,19 @@ doesn't respond until every process has entered the barrier. Then fail process
       });
     </script>
 
-Formal semantics
-^^^^^^^^^^^^^^^^
+형식 시맨틱
+^^^^^^^^^^^
 
-Distributed systems are notoriously complex. Machines can fail at arbitrary
-times, and network messages can be dropped, delayed, and reordered. In this
-section, we introduce a formal semantics of the ``jax.live_processes`` API to
-help tame this complexity. Thinking rigorously about the semantics of
-``jax.live_processes`` will help us understand the behavior of the API even in
-pathological executions.
+분산 시스템은 복잡하기로 악명이 높습니다. 머신에는 언제든지 장애가 발생할 수 있고, 네트워크 메시지는 유실되거나 지연되거나 순서가 뒤바뀔 수 있습니다. 이 섹션에서는 이런 복잡함을 다스리는 데 도움이 되도록 ``jax.live_processes`` API의 형식 시맨틱(formal semantics)을 소개합니다. ``jax.live_processes``\ 의 시맨틱을 엄밀하게 생각하면 병적인 실행에서도 API가 어떻게 동작하는지 이해하는 데 도움이 됩니다.
 
-We'll base the formal semantics of ``jax.live_processes`` on
-`linearizability`_: a popular formalism used to define the semantics of many
-distributed APIs. Concretely, we model our distributed system as a number of
-processes. Each process serially performs a number of events. There are four
-types of events:
+``jax.live_processes``\ 의 형식 시맨틱은 `선형화 가능성(linearizability) <linearizability_>`__\ 에 바탕을 둡니다. 선형화 가능성은 많은 분산 API의 시맨틱을 정의하는 데 널리 쓰이는 형식 체계입니다. 구체적으로 분산 시스템을 여러 프로세스로 모델링합니다. 각 프로세스는 여러 이벤트를 순차적으로 수행합니다. 이벤트에는 네 가지 종류가 있습니다:
 
-1. A process can **start** (👶). We'll assume that when a process starts, it
-   connects to the coordination service, so the coordination service is aware
-   that it has started.
-2. A process can **fail** (💀). Unlike starting, the coordination service may
-   not immediately be aware that a process has failed.
-3. A process can **send** a ``jax.live_processes`` request to the coordination
-   service.
-4. A process can **receive** a reply to a ``jax.live_processes`` request from
-   the coordination service.
+1. 프로세스는 **시작(start)**\ 할 수 있습니다(👶). 프로세스가 시작되면 코디네이션 서비스에 연결하므로, 코디네이션 서비스는 프로세스가 시작되었음을 안다고 가정합니다.
+2. 프로세스에 **장애(fail)**\ 가 발생할 수 있습니다(💀). 시작과 달리, 코디네이션 서비스는 프로세스에 장애가 발생했다는 사실을 바로 알지 못할 수도 있습니다.
+3. 프로세스는 코디네이션 서비스에 ``jax.live_processes`` 요청을 **보낼(send)** 수 있습니다.
+4. 프로세스는 코디네이션 서비스에서 ``jax.live_processes`` 요청에 대한 응답을 **받을(receive)** 수 있습니다.
 
-Below is a diagram of an execution of three processes: 0, 1, and 2. Time
-progresses from left to right. First, all three processes start. This is shown
-with the baby emojis. Then all three processes send ``jax.live_processes``
-requests to the coordination service. This is shown as the start of the thick
-colored regions. Later, all three processes receive a reply from the
-coordination service with ``0,1,2`` as the set of live processes.
+아래는 세 프로세스 0, 1, 2의 실행을 나타낸 그림입니다. 시간은 왼쪽에서 오른쪽으로 흐릅니다. 먼저 세 프로세스가 모두 시작합니다. 아기 이모지가 이를 나타냅니다. 그런 다음 세 프로세스가 모두 코디네이션 서비스에 ``jax.live_processes`` 요청을 보냅니다. 색칠된 두꺼운 영역의 시작점이 이를 나타냅니다. 나중에 세 프로세스는 모두 코디네이션 서비스에서 살아 있는 프로세스의 집합 ``0,1,2``\ 를 응답으로 받습니다.
 
 .. raw:: html
 
@@ -757,25 +479,15 @@ coordination service with ``0,1,2`` as the set of live processes.
       </svg>
     </div>
 
-In this simple execution, it is clear that ``jax.live_processes`` is behaving
-correctly. We can formalize this intuition with the following formal semantics.
+이 단순한 실행에서는 ``jax.live_processes``\ 가 올바르게 동작한다는 것이 분명합니다. 이 직관을 다음과 같은 형식 시맨틱으로 표현할 수 있습니다.
 
 .. attention::
 
-   An execution is valid if whenever ``jax.live_processes`` returns a set ``P``
-   of live processes, there exists an instantaneous moment in time at which
-   every process in ``P`` was in the ``live_processes`` barrier and every other
-   process was dead. An implementation of ``live_processes`` is correct if
-   it only allows for valid executions.
+   ``jax.live_processes``\ 가 살아 있는 프로세스의 집합 ``P``\ 를 반환할 때마다, ``P``\ 의 모든 프로세스가 ``live_processes`` 배리어에 있고 나머지 모든 프로세스는 죽어 있는 어떤 순간이 존재하면 그 실행은 유효합니다. ``live_processes`` 구현이 유효한 실행만 허용하면 그 구현은 올바릅니다.
 
-Later, we will amend these formal semantics to cover some subtle corner cases,
-but assume this simplified semantics for now.
+나중에 미묘한 특수 사례를 다루기 위해 이 형식 시맨틱을 수정하겠지만, 지금은 이 단순화된 시맨틱을 가정합시다.
 
-In the example above, ``live_processes`` returns ``0,1,2``. In the
-visualization below, we show that there does exist an instantaneous moment of
-time in which processes 0, 1, and 2 are all in the barrier and all other
-processes (there are none) are dead. The moment in time is drawn as a vertical
-red bar.
+위 예제에서 ``live_processes``\ 는 ``0,1,2``\ 를 반환합니다. 아래 시각화는 프로세스 0, 1, 2가 모두 배리어에 있고 나머지 모든 프로세스(여기서는 없습니다)가 죽어 있는 순간이 실제로 존재함을 보여 줍니다. 그 순간을 빨간 세로 막대로 표시했습니다.
 
 .. raw:: html
 
@@ -811,11 +523,7 @@ red bar.
       </svg>
     </div>
 
-There is nothing special about the specific moment in time we chose in the
-visualization above. All that's important is that *there exists some* moment in
-time where all processes in ``P`` are in the barrier and all other processes are
-dead. There are many moments in time that satisfy this property, as shown
-below.
+위 시각화에서 고른 특정 순간에 특별한 의미는 없습니다. 중요한 것은 ``P``\ 의 모든 프로세스가 배리어에 있고 나머지 모든 프로세스가 죽어 있는 순간이 *하나라도 존재한다*\ 는 점뿐입니다. 아래에서 볼 수 있듯이 이 속성을 만족하는 순간은 많습니다.
 
 .. raw:: html
 
@@ -854,8 +562,7 @@ below.
       </svg>
     </div>
 
-In the next example, processes 0 and 1 start, call ``jax.live_processes``,
-and receive ``0,1`` as a reply. Process 2 is dead throughout the execution.
+다음 예제에서 프로세스 0과 1은 시작한 뒤 ``jax.live_processes``\ 를 호출하고 ``0,1``\ 을 응답으로 받습니다. 프로세스 2는 실행 내내 죽어 있습니다.
 
 .. raw:: html
 
@@ -886,9 +593,7 @@ and receive ``0,1`` as a reply. Process 2 is dead throughout the execution.
       </svg>
     </div>
 
-This is a valid execution under our formal semantics because there exists a
-moment in time in which processes 0 and 1 are in the barrier and process 2 is
-dead.
+프로세스 0과 1이 배리어에 있고 프로세스 2가 죽어 있는 순간이 존재하므로, 이 실행은 위의 형식 시맨틱에 따르면 유효합니다.
 
 .. raw:: html
 
@@ -922,9 +627,7 @@ dead.
       </svg>
     </div>
 
-In the following execution, process 0 calls ``jax.live_processes`` and receives
-a reply of ``0``. Process 1 calls ``jax.live_processes``, but dies before
-receiving a reply.
+다음 실행에서 프로세스 0은 ``jax.live_processes``\ 를 호출하고 ``0``\ 을 응답으로 받습니다. 프로세스 1은 ``jax.live_processes``\ 를 호출하지만 응답을 받기 전에 죽습니다.
 
 .. raw:: html
 
@@ -950,15 +653,9 @@ receiving a reply.
       </svg>
     </div>
 
-Is this a valid execution? Yes. There exists a moment in time at which process
-0 is in the barrier and process 1 is dead, as shown below. Even though process
-1 called ``jax.live_processes``, it is not guaranteed that process 1 will be
-included in the coordination service's response.
+이 실행은 유효할까요? 그렇습니다. 아래와 같이 프로세스 0이 배리어에 있고 프로세스 1이 죽어 있는 순간이 존재합니다. 프로세스 1이 ``jax.live_processes``\ 를 호출했더라도 코디네이션 서비스의 응답에 프로세스 1이 포함된다는 보장은 없습니다.
 
-For example, process 1's ``jax.live_processes`` request may have been dropped
-by the network and never received by the coordination service. So from the
-coordination service's perspective, process 1 is thoroughly dead and never even
-entered the ``live_processes`` barrier.
+예를 들어 프로세스 1의 ``jax.live_processes`` 요청이 네트워크에서 유실되어 코디네이션 서비스가 받지 못했을 수도 있습니다. 그러면 코디네이션 서비스의 관점에서 프로세스 1은 완전히 죽은 것이며 ``live_processes`` 배리어에 들어온 적도 없습니다.
 
 .. raw:: html
 
@@ -987,8 +684,7 @@ entered the ``live_processes`` barrier.
       </svg>
     </div>
 
-What about the same exact execution, except that process 0 now receives the
-reply ``0,1`` from the coordination service?
+똑같은 실행에서 프로세스 0이 코디네이션 서비스로부터 ``0,1``\ 을 응답으로 받는다면 어떨까요?
 
 .. raw:: html
 
@@ -1014,11 +710,7 @@ reply ``0,1`` from the coordination service?
       </svg>
     </div>
 
-Again, this is a valid execution, as witnessed below. Intuitively, the
-coordination service could have received ``jax.live_processes`` requests from
-both processes 0 and 1 and sent the reply ``0,1`` to both. While this reply was
-in the network, process 1 failed. Thus, even though process 1 is dead when
-process 0 receives a reply, the execution is still valid.
+아래에서 확인할 수 있듯이 이것도 유효한 실행입니다. 직관적으로 설명하면, 코디네이션 서비스가 프로세스 0과 1 모두에서 ``jax.live_processes`` 요청을 받고 둘 다에 ``0,1``\ 이라는 응답을 보냈을 수 있습니다. 이 응답이 네트워크를 지나는 동안 프로세스 1에 장애가 발생한 것입니다. 따라서 프로세스 0이 응답을 받을 때 프로세스 1이 죽어 있더라도 이 실행은 여전히 유효합니다.
 
 .. raw:: html
 
@@ -1047,14 +739,9 @@ process 0 receives a reply, the execution is still valid.
       </svg>
     </div>
 
-This point bears repeating. If ``jax.live_processes`` returns a set ``P`` of
-processes, it does not mean that all processes in ``P`` are *currently* alive
-and all other processes are *currently* dead. It only means that *there existed
-a point in time* when this was true.
+이 점은 다시 한번 강조할 만합니다. ``jax.live_processes``\ 가 프로세스의 집합 ``P``\ 를 반환한다고 해서 ``P``\ 의 모든 프로세스가 *현재* 살아 있고 나머지 모든 프로세스가 *현재* 죽어 있다는 뜻은 아닙니다. 이것이 참이었던 *시점이 존재했다*\ 는 뜻일 뿐입니다.
 
-In the following execution, process 1 calls ``jax.live_processes`` and fails.
-Later, process 0 starts, calls ``jax.live_processes``, and receives ``0,1`` as
-a reply.
+다음 실행에서 프로세스 1은 ``jax.live_processes``\ 를 호출한 뒤 장애가 발생합니다. 나중에 프로세스 0이 시작하여 ``jax.live_processes``\ 를 호출하고 ``0,1``\ 을 응답으로 받습니다.
 
 .. raw:: html
 
@@ -1080,39 +767,15 @@ a reply.
       </svg>
     </div>
 
-Using the formal semantics described thus far, this is *not* a valid execution.
-There is never a point in time where processes 0 and 1 are both alive. However,
-this *should* be a valid execution.
+지금까지 설명한 형식 시맨틱에 따르면 이것은 유효한 실행이 *아닙니다*. 프로세스 0과 1이 모두 살아 있는 시점이 전혀 없기 때문입니다. 하지만 이것은 유효한 실행으로 *인정되어야* 합니다.
 
-The reason has to do with the unavoidable fact that in a distributed system, it
-is impossible to detect failures with 100% accuracy. If the coordination
-service hasn't received heartbeats from a process in a while, it considers the
-process dead. But, the coordination service cannot determine with 100%
-certainty when the process died or if the process is actually dead at all.
-Maybe the process died a long time ago, or maybe it died very recently, or
-maybe it is alive but on the other side of a network partition.
+그 이유는 분산 시스템에서 장애를 100% 정확하게 감지하기란 불가능하다는, 피할 수 없는 사실과 관련이 있습니다. 코디네이션 서비스는 한동안 어떤 프로세스에서 하트비트를 받지 못하면 그 프로세스를 죽은 것으로 간주합니다. 하지만 프로세스가 언제 죽었는지, 실제로 죽기는 했는지를 100% 확실하게 알아낼 수는 없습니다. 오래전에 죽었을 수도 있고, 아주 최근에 죽었을 수도 있고, 살아 있지만 네트워크 분할의 반대편에 있을 수도 있습니다.
 
-Let's return to the execution above for a concrete example. Imagine the
-coordination service successfully received process 1's ``live_processes``
-request. Then, process 1 failed but the coordination service didn't detect the
-failure immediately. In the meantime, the coordination service received process
-0's ``live_processes`` request. At this point, the coordination service thought
-both processes were alive and saw that both processes were in the barrier, so
-it naturally returned ``0,1`` to both processes (though only process 0 received
-the reply because process 1 was dead).
+구체적인 예로 위의 실행을 다시 살펴봅시다. 코디네이션 서비스가 프로세스 1의 ``live_processes`` 요청을 성공적으로 받았다고 합시다. 그 뒤 프로세스 1에 장애가 발생했지만 코디네이션 서비스는 장애를 바로 감지하지 못했습니다. 그사이에 코디네이션 서비스가 프로세스 0의 ``live_processes`` 요청을 받았습니다. 이 시점에 코디네이션 서비스는 두 프로세스가 모두 살아 있다고 생각했고 두 프로세스가 모두 배리어에 있는 것을 확인했으므로, 자연스럽게 두 프로세스에 ``0,1``\ 을 반환했습니다(프로세스 1은 죽어 있었으므로 프로세스 0만 응답을 받았습니다).
 
-The coordination service thought process 1 was alive when it was dead. And
-sometimes the coordination service might think a process is dead when it is
-alive. Though not ideal, we need to accommodate executions like this because
-they are unavoidable.
+코디네이션 서비스는 프로세스 1이 죽었는데도 살아 있다고 생각했습니다. 반대로 때로는 살아 있는 프로세스를 죽었다고 생각할 수도 있습니다. 이상적이지는 않지만, 이런 실행은 피할 수 없으므로 받아들여야 합니다.
 
-We amend our formal semantics and allow ourselves to move a failure either
-earlier or later in time, though we cannot move a failure past a different
-event from the same process. Intuitively, we can move a failure from when it
-actually happened to the point in time when the coordination service thought it
-happened. Continuing the example above, we can delay the failure of process 1
-to create a moment in time in which both processes 0 and 1 are in the barrier,
-witnessing the fact that the execution is valid.
+그래서 형식 시맨틱을 수정하여, 같은 프로세스의 다른 이벤트를 넘어가지 않는 한 장애를 시간상 앞이나 뒤로 옮길 수 있도록 합니다. 직관적으로 말하면, 장애를 실제로 발생한 시점에서 코디네이션 서비스가 발생했다고 생각한 시점으로 옮길 수 있습니다. 위의 예를 이어 가면, 프로세스 1의 장애를 뒤로 미뤄서 프로세스 0과 1이 모두 배리어에 있는 순간을 만들 수 있고, 이로써 이 실행이 유효함이 확인됩니다.
 
 .. raw:: html
 
@@ -1148,7 +811,7 @@ witnessing the fact that the execution is valid.
       </svg>
     </div>
 
-Consider a similar execution below.
+아래의 비슷한 실행을 살펴봅시다.
 
 .. raw:: html
 
@@ -1174,14 +837,7 @@ Consider a similar execution below.
       </svg>
     </div>
 
-As is, there is no moment in time in which process 0 is alive and process 1 is
-dead. However, if we move the failure of process 1 leftwards, there is. How
-might such an execution arise? Imagine process 1 is partitioned from the
-coordination service. The coordination service doesn't receive any messages
-from process 1, including its heartbeats. This leads the coordination service
-to conclude that process 1 is dead, even though it isn't. Then, the
-coordination service receives process 0's ``live_processes`` request and
-responds with ``0``.
+이대로는 프로세스 0이 살아 있고 프로세스 1이 죽어 있는 순간이 없습니다. 하지만 프로세스 1의 장애를 왼쪽으로 옮기면 그런 순간이 생깁니다. 이런 실행은 어떻게 일어날 수 있을까요? 프로세스 1이 네트워크 분할로 코디네이션 서비스와 단절되었다고 해 봅시다. 코디네이션 서비스는 하트비트를 포함해 프로세스 1의 어떤 메시지도 받지 못합니다. 그래서 프로세스 1이 죽지 않았는데도 죽었다고 결론 내립니다. 그런 다음 코디네이션 서비스는 프로세스 0의 ``live_processes`` 요청을 받고 ``0``\ 으로 응답합니다.
 
 .. raw:: html
 
@@ -1217,10 +873,7 @@ responds with ``0``.
       </svg>
     </div>
 
-We cannot move a process failure past the process's other events, however. For
-example, the following execution is *invalid* because no matter where we move
-the failure of process 1, there is never a moment in time where both processes
-are in the barrier.
+하지만 프로세스의 장애를 그 프로세스의 다른 이벤트 너머로 옮길 수는 없습니다. 예를 들어 다음 실행은 *유효하지 않습니다*. 프로세스 1의 장애를 어디로 옮기더라도 두 프로세스가 모두 배리어에 있는 순간이 없기 때문입니다.
 
 .. raw:: html
 
@@ -1252,8 +905,7 @@ are in the barrier.
       </svg>
     </div>
 
-With these formal semantics, we can make sense of even complex executions. For
-example, consider the following execution.
+이 형식 시맨틱을 사용하면 복잡한 실행도 이해할 수 있습니다. 예를 들어 다음 실행을 살펴봅시다.
 
 .. raw:: html
 
@@ -1292,7 +944,7 @@ example, consider the following execution.
     </div>
 
 
-After moving some process failures, we see the execution is valid.
+몇몇 프로세스 장애를 옮기면 이 실행이 유효함을 알 수 있습니다.
 
 .. raw:: html
 
@@ -1334,7 +986,7 @@ After moving some process failures, we see the execution is valid.
       </svg>
     </div>
 
-The following execution, on the other hand, is invalid.
+반면 다음 실행은 유효하지 않습니다.
 
 .. raw:: html
 
@@ -1369,128 +1021,81 @@ The following execution, on the other hand, is invalid.
     </div>
 
 
-Atomicity
-^^^^^^^^^
+원자성
+^^^^^^
 
-Equipped with ``jax.live_processes``, let's try to write some fault-tolerant
-multi-controller JAX code.
+이제 ``jax.live_processes``\ 를 갖추었으니, 내결함성을 갖춘 멀티 컨트롤러 JAX 코드를 작성해 봅시다.
 
 .. code-block:: python
 
    step = 0
    while True:
-       # Get the devices on all live processes.
+       # 살아 있는 모든 프로세스의 장치를 구합니다.
        procs = jax.live_processes()
        devices = [d for d in jax.devices() if d.process_index in procs]
 
-       # Shard array x over these devices.
+       # 배열 x를 이 장치들에 샤딩합니다.
        mesh = jax.make_mesh((len(devices),), ("i",), devices=devices)
        spec = jax.sharding.PartitionSpec("i")
        sharding = jax.sharding.NamedSharding(mesh, spec)
        x = jax.make_array_from_process_local_data(sharding, np.ones(1))
 
-       # Try to perform a jnp.sum.
+       # jnp.sum을 시도합니다.
        try:
            print(jnp.sum(x))
        except:
-           # jnp.sum failed.
+           # jnp.sum이 실패했습니다.
            pass
        else:
-           # jnp.sum succeeded.
+           # jnp.sum이 성공했습니다.
            step += 1
 
-The code repeatedly
+이 코드는 다음을 반복합니다.
 
-- calls ``jax.live_processes`` to learn which processes are alive,
-- computes the set of devices on the healthy processes,
-- shards an array across these healthy devices,
-- performs a ``jnp.sum`` (i.e. AllReduce) on the array, and
-- increments ``step`` if the ``jnp.sum`` succeeds.
+- ``jax.live_processes``\ 를 호출해 어떤 프로세스가 살아 있는지 알아내고,
+- 정상 프로세스에 있는 장치의 집합을 계산하고,
+- 이 정상 장치들에 배열을 샤딩하고,
+- 배열에 ``jnp.sum``\ (즉, AllReduce)을 수행하고,
+- ``jnp.sum``\ 이 성공하면 ``step``\ 을 증가시킵니다.
 
-This code *looks* correct, but it has a subtle bug. Assume the ``jnp.sum``
-is being performed across a set of processes ``P``. If one (or more) of the
-processes in ``P`` fails during the execution of the ``jnp.sum``, then
-``jnp.sum`` can behave differently on different processes. Some processes in
-``P`` might see ``jnp.sum`` return the correct result. Other processes might
-see ``jnp.sum`` raise an exception. Others might see ``jnp.sum`` return an
-incorrect result.
+이 코드는 올바른 것처럼 *보이지만* 미묘한 버그가 있습니다. ``jnp.sum``\ 이 프로세스 집합 ``P``\ 에 걸쳐 수행된다고 가정합시다. ``jnp.sum``\ 을 실행하는 동안 ``P``\ 의 프로세스 하나(또는 그 이상)에 장애가 발생하면 ``jnp.sum``\ 은 프로세스마다 다르게 동작할 수 있습니다. ``P``\ 의 어떤 프로세스에서는 ``jnp.sum``\ 이 올바른 결과를 반환할 수도 있습니다. 어떤 프로세스에서는 ``jnp.sum``\ 이 예외를 발생시킬 수도 있습니다. 또 다른 프로세스에서는 ``jnp.sum``\ 이 잘못된 결과를 반환할 수도 있습니다.
 
 .. warning::
 
-   If a process fails during a collective operation, the operation may behave
-   differently on different processes.
+   집합 연산 도중에 프로세스에 장애가 발생하면, 그 연산은 프로세스마다 다르게 동작할 수 있습니다.
 
-This means that the processes executing the code example above might diverge.
-Some might increment ``step``, and some might not. In the trivial code example
-above, this divergence is benign, but in a real program, the divergence would
-likely lead to a crash, a deadlock, or garbage outputs. For example, if a
-multi-controller JAX program is training a model with data parallelism and
-starts to diverge, some processes might roll back their model weights to a
-previous checkpoint while others continue training, leading to a
-"franken-model" where nobody agrees on what the model weights are supposed to
-be.
+즉, 위 예제 코드를 실행하는 프로세스들이 갈라질 수 있습니다. 어떤 프로세스는 ``step``\ 을 증가시키고 어떤 프로세스는 그러지 않을 수 있습니다. 위의 간단한 예제 코드에서는 이런 차이가 해롭지 않지만, 실제 프로그램에서는 크래시, 교착 상태, 쓰레기 출력으로 이어질 가능성이 높습니다. 예를 들어 데이터 병렬 방식으로 모델을 학습하는 멀티 컨트롤러 JAX 프로그램이 갈라지기 시작하면, 어떤 프로세스는 모델 가중치를 이전 체크포인트로 되돌리는데 다른 프로세스는 학습을 계속할 수도 있습니다. 그 결과 모델 가중치가 무엇이어야 하는지 아무도 의견이 일치하지 않는 "프랑켄모델(franken-model)"이 만들어집니다.
 
-To write fault-tolerant code that does not diverge, we want **atomicity**. When
-executing a block of code (like the ``jnp.sum`` above), we either want *every*
-process to run the code successfully, or *every* process to learn that the code
-failed to execute successfully. We don't want some processes succeeding and
-others failing.
+갈라지지 않는 내결함성 코드를 작성하려면 **원자성(atomicity)**\ 이 필요합니다. 위의 ``jnp.sum`` 같은 코드 블록을 실행할 때 *모든* 프로세스가 코드를 성공적으로 실행하거나, *모든* 프로세스가 코드 실행이 실패했음을 알게 되기를 원합니다. 어떤 프로세스는 성공하고 어떤 프로세스는 실패하는 상황은 원하지 않습니다.
 
-We can achieve atomicity by calling ``live_processes`` twice, once before a
-code block and once after. If all the processes that were alive before the
-block are also alive after the block, then
-the code block executed successfully on all live processes. On the other hand,
-if any process died, then all remaining processes can agree the code block
-failed to execute properly. Here's a sketch of what that might look like:
+코드 블록 앞과 뒤에서 한 번씩, ``live_processes``\ 를 두 번 호출하면 원자성을 얻을 수 있습니다. 블록 앞에서 살아 있던 모든 프로세스가 블록 뒤에도 살아 있다면 코드 블록은 살아 있는 모든 프로세스에서 성공적으로 실행된 것입니다. 반대로 어떤 프로세스라도 죽었다면, 나머지 모든 프로세스는 코드 블록이 제대로 실행되지 못했다는 데 의견이 일치할 수 있습니다. 대략 다음과 같은 모습입니다:
 
 .. code-block:: python
 
-        # Get the set of live processes before the code block.
+        # 코드 블록 전에 살아 있는 프로세스의 집합을 구합니다.
         procs_before = jax.live_processes()
 
-        # Execute the code block.
+        # 코드 블록을 실행합니다.
         ...
 
-        # Get the set of live processes after the code block
+        # 코드 블록 후에 살아 있는 프로세스의 집합을 구합니다
         procs_after = jax.live_processes()
         if procs_before == procs_after:
-            # The code block executed successfully on all processes in
-            # procs_before.
+            # 코드 블록이 procs_before의 모든 프로세스에서
+            # 성공적으로 실행되었습니다.
             pass
         else:
-            # The code block did not execute successfully. All processes will
-            # agree it failed.
+            # 코드 블록이 성공적으로 실행되지 않았습니다. 모든 프로세스가
+            # 실패했다는 데 의견이 일치합니다.
             pass
 
-The code above should give you a rough idea of how to use two calls to
-``live_processes`` to achieve atomicity, but there are still a handful of small
-issues we need to address before it is fully correct. For example,
+위 코드를 보면 ``live_processes``\ 를 두 번 호출해 원자성을 얻는 방법을 대략 알 수 있지만, 완전히 올바른 코드가 되려면 해결해야 할 작은 문제가 아직 몇 가지 있습니다. 예를 들면 다음과 같습니다.
 
-- What if the code block throws an exception? We need to catch the exception
-  and still call ``live_processes`` the second time and then re-raise the
-  exception.
-- What if a process fails after the first call to ``live_processes`` and
-  recovers before the second call? Wouldn't the code block fail but the
-  processes before and after be the same? Every time a process starts, it
-  generates a random **incarnation id**. In addition to checking that the set
-  of processes hasn't changed, we also check that their incarnation ids haven't
-  changed.
-- What if a process recovers and its first call to ``live_processes`` matches
-  up with a different process's second call to ``live_processes``? Couldn't this
-  lead to a deadlock? Yes. We can avoid the problem by only calling
-  ``live_processes`` at a single program point. We can be clever and use a
-  single call to ``live_processes`` for two purposes. It can be used to check
-  that the set of processes hasn't changed since the previous call to
-  ``live_processes``, and it can be used to generate the set of live processes
-  that should be used the next time the atomic code block is executed.
+- 코드 블록이 예외를 던지면 어떻게 될까요? 예외를 잡고, 그래도 ``live_processes``\ 를 두 번째로 호출한 다음, 예외를 다시 발생시켜야 합니다.
+- ``live_processes``\ 의 첫 번째 호출 뒤에 프로세스에 장애가 발생했다가 두 번째 호출 전에 복구되면 어떻게 될까요? 코드 블록은 실패하지만 블록 앞뒤의 프로세스는 같지 않을까요? 모든 프로세스는 시작할 때마다 무작위로 **인카네이션 ID(incarnation id)**\ 를 생성합니다. 프로세스의 집합이 바뀌지 않았는지 확인하는 것에 더해, 인카네이션 ID도 바뀌지 않았는지 확인합니다.
+- 어떤 프로세스가 복구된 뒤 처음 호출한 ``live_processes``\ 가 다른 프로세스의 두 번째 ``live_processes`` 호출과 짝지어지면 어떻게 될까요? 교착 상태로 이어지지 않을까요? 그렇습니다. 프로그램의 한 지점에서만 ``live_processes``\ 를 호출하면 이 문제를 피할 수 있습니다. 약간 재치를 발휘하면 ``live_processes`` 호출 하나를 두 가지 목적으로 쓸 수 있습니다. 이전 ``live_processes`` 호출 이후로 프로세스의 집합이 바뀌지 않았는지 확인하는 동시에, 다음에 원자적 코드 블록을 실행할 때 사용할 살아 있는 프로세스의 집합을 구하는 것입니다.
 
-All these details are handled and abstracted away by the ``live_devices`` API
-introduced in :ref:`jax-501-ft-part1`. ``live_devices`` is a context manager that
-guarantees the atomic execution of a block of code. In the code snippet below,
-``devices`` is a list of the devices on all live processes. The code block
-``A`` will execute atomically across these processes. That is, either every
-process will see the code raise an exception (branch ``B``) or every process
-will see the code succeed (branch ``C``).
+이런 세부 사항은 모두 :ref:`jax-501-ft-part1`\ 에서 소개한 ``live_devices`` API가 추상화하여 대신 처리합니다. ``live_devices``\ 는 코드 블록의 원자적 실행을 보장하는 컨텍스트 관리자입니다. 아래 코드 조각에서 ``devices``\ 는 살아 있는 모든 프로세스에 있는 장치의 목록입니다. 코드 블록 ``A``\ 는 이 프로세스들에서 원자적으로 실행됩니다. 즉, 모든 프로세스에서 코드가 예외를 발생시키거나(분기 ``B``), 모든 프로세스에서 코드가 성공합니다(분기 ``C``).
 
 .. code-block:: python
 
@@ -1502,28 +1107,14 @@ will see the code succeed (branch ``C``).
     else:
       pass # C
 
-Cancelling collectives
-^^^^^^^^^^^^^^^^^^^^^^
+집합 연산 취소하기
+^^^^^^^^^^^^^^^^^^
 
-As mentioned in :ref:`jax-501-ft-canceling-collectives`, if a process participating in a
-collective fails, then the other participating processes get stuck forever. We
-need to explicitly cancel these collectives to allow the alive participants to
-make progress. While the ``live_devices`` API is supported on all JAX backends
-(i.e. CPU, GPU, TPU), cancelling collectives is only supported by the GPU
-backend. Here, we briefly explain some of the implementation details behind
-collective cancelling.
+:ref:`jax-501-ft-canceling-collectives`\ 에서 언급했듯이, 집합 연산에 참여하는 프로세스에 장애가 발생하면 다른 참여 프로세스는 영원히 멈춥니다. 살아 있는 참여자가 계속 진행할 수 있게 하려면 이런 집합 연산을 명시적으로 취소해야 합니다. ``live_devices`` API는 모든 JAX 백엔드(즉, CPU, GPU, TPU)에서 지원되지만, 집합 연산 취소는 GPU 백엔드에서만 지원됩니다. 여기서는 집합 연산 취소의 구현 세부 사항을 간단히 설명합니다.
 
-The GPU backend implements collectives using `NCCL`_, NVIDIA's collective
-communication library. When a set of processes wants to perform a collective,
-they form an **NCCL communicator**. Processes can then repeatedly perform
-collectives using this communicator. Creating a communicator is expensive---it
-requires network communication---so the JAX backend caches communicators keyed
-by the set of participating processes and their incarnation ids.
+GPU 백엔드는 NVIDIA의 집합 통신 라이브러리인 `NCCL`_\ 을 사용해 집합 연산을 구현합니다. 프로세스들이 집합 연산을 수행하려면 **NCCL 커뮤니케이터(communicator)**\ 를 구성합니다. 그러면 이 커뮤니케이터를 사용해 집합 연산을 반복해서 수행할 수 있습니다. 커뮤니케이터를 만들려면 네트워크 통신이 필요하므로 비용이 많이 듭니다. 그래서 JAX 백엔드는 참여하는 프로세스의 집합과 그 인카네이션 ID를 키로 하여 커뮤니케이터를 캐시합니다.
 
-Internally, a JAX client polls the coordination service for the current status
-of every process. If a client ever detects that a process is dead or has
-restarted with a new incarnation id, then the client aborts all communicators
-with the failed incarnation id in its cache key.
+내부적으로 JAX 클라이언트는 코디네이션 서비스를 폴링하여 모든 프로세스의 현재 상태를 확인합니다. 어떤 프로세스가 죽었거나 새 인카네이션 ID로 재시작한 것을 클라이언트가 감지하면, 캐시 키에 실패한 인카네이션 ID가 들어 있는 모든 커뮤니케이터를 중단시킵니다.
 
 .. _NCCL: https://developer.nvidia.com/nccl
 .. _Pathways: https://docs.cloud.google.com/ai-hypercomputer/docs/workloads/pathways-on-cloud/pathways-intro

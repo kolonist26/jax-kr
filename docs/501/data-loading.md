@@ -1,212 +1,212 @@
 (jax-501-data-loading)=
-# Distributed data loading
+# 분산 데이터 로딩
 
 <!--* freshness: { reviewed: '2026-09-22' } *-->
 
-This high-level guide demonstrates how you can perform distributed data loading — when you run JAX in a {doc}`multi-host or multi-process environment <./multiprocess>`, and the data required for the JAX computations is split across the multiple processes. This document covers the overall approach for how to think about distributed data loading, and then how to apply it to *data-parallel* (simpler) and *model-parallel* (more complicated) workloads.
+이 개괄적인 가이드에서는 분산 데이터 로딩을 수행하는 방법을 보여 줍니다. 분산 데이터 로딩이란 JAX를 {doc}`멀티 호스트 또는 멀티 프로세스 환경 <./multiprocess>`에서 실행하면서, JAX 계산에 필요한 데이터를 여러 프로세스에 나누어 불러오는 것을 말합니다. 이 문서에서는 분산 데이터 로딩에 대한 전반적인 접근 방식을 다룬 다음, 이를 *데이터 병렬*(더 단순함) 및 *모델 병렬*(더 복잡함) 워크로드에 적용하는 방법을 설명합니다.
 
-Distributed data loading is usually more efficient (the data is split across processes) but also *more complex* compared with its alternatives, such as: 1) loading the *full global data in a single process*, splitting it up and sending the needed parts to the other processes via RPC; and 2) loading the *full global data in all processes* and only using the needed parts in each process. Loading the full global data is often simpler but more expensive. For example, in machine learning the training loop can get blocked while waiting for data, and additional network bandwidth gets used per process.
+분산 데이터 로딩은 (데이터가 여러 프로세스에 나뉘므로) 보통 더 효율적이지만, 다른 방법에 비해 *더 복잡하기도* 합니다. 다른 방법으로는 1) *단일 프로세스에서 전체 전역 데이터를* 불러온 다음, 이를 나누어 RPC로 다른 프로세스에 필요한 부분을 보내는 방법과 2) *모든 프로세스에서 전체 전역 데이터를* 불러오고 각 프로세스에서 필요한 부분만 사용하는 방법이 있습니다. 전체 전역 데이터를 불러오는 방식은 대개 더 단순하지만 비용이 더 큽니다. 예를 들어 머신러닝에서는 데이터를 기다리는 동안 학습 루프가 멈출 수 있고, 프로세스마다 네트워크 대역폭을 추가로 사용하게 됩니다.
 
 ```{note}
-When using distributed data loading, it's important that each device (for example, each GPU or TPU) has access to the input data shard(s) that it needs to run the computation. This is what usually makes distributed data loading more complicated and challenging to implement correctly (compared with the alternatives described above). If the incorrect data shards end up on the wrong devices, the computation can still run without errors, since the computation has no way to know what the input data "should" be. However, the final result will often be incorrect, since the input data was different from what was intended.
+분산 데이터 로딩을 사용할 때는 각 장치(예: 각 GPU 또는 TPU)가 계산을 실행하는 데 필요한 입력 데이터 샤드에 접근할 수 있어야 합니다. (위에서 설명한 다른 방법에 비해) 분산 데이터 로딩을 올바르게 구현하기가 더 복잡하고 어려운 이유가 보통 여기에 있습니다. 잘못된 데이터 샤드가 엉뚱한 장치에 놓이더라도 계산은 오류 없이 실행될 수 있습니다. 계산은 입력 데이터가 무엇이어야 "하는지" 알 방법이 없기 때문입니다. 하지만 입력 데이터가 의도한 것과 다르므로 최종 결과는 대개 잘못됩니다.
 ```
 
-## General approach for loading a `jax.Array`
+## `jax.Array`를 불러오는 일반적인 접근 방식
 
-Consider a case of creating a single {class}`jax.Array` from raw data not produced by JAX. These concepts apply beyond loading batched data records, to any multi-process {class}`jax.Array` that wasn't directly produced by a JAX computation. Examples include: 1) loading model weights from a checkpoint; or 2) loading a large spatially-sharded image.
+JAX가 생성하지 않은 원시 데이터로 {class}`jax.Array` 하나를 만드는 경우를 생각해 봅시다. 이 개념은 배치 처리된 데이터 레코드를 불러오는 경우뿐만 아니라, JAX 계산이 직접 만들어 내지 않은 모든 멀티 프로세스 {class}`jax.Array`에 적용됩니다. 예를 들면 1) 체크포인트에서 모델 가중치를 불러오거나 2) 공간적으로 샤딩된 큰 이미지를 불러오는 경우가 있습니다.
 
-Every {class}`jax.Array` has an associated {class}`~jax.sharding.Sharding`, which describes which shard of the global data is required by each global device. When you create a {class}`jax.Array` from scratch, you also need to create its `Sharding`. This is how JAX can understand how the data is laid out across devices. You can create whatever `Sharding` you want. In practice, you usually pick a `Sharding` based on what kind of parallelism strategy you are implementing (you will learn more about data and model parallelism in more detail later in this guide). You can also pick a `Sharding` based on how the raw data will be produced within each process.
+모든 {class}`jax.Array`에는 연관된 {class}`~jax.sharding.Sharding`이 있으며, 이는 각 전역 장치에 전역 데이터의 어떤 샤드가 필요한지 기술합니다. {class}`jax.Array`를 처음부터 새로 만들 때는 그 `Sharding`도 만들어야 합니다. 이를 통해 JAX는 데이터가 여러 장치에 어떻게 배치되어 있는지 이해합니다. `Sharding`은 원하는 대로 만들 수 있습니다. 실제로는 보통 구현하려는 병렬 처리 전략에 따라 `Sharding`을 고릅니다(데이터 병렬 처리와 모델 병렬 처리는 이 가이드의 뒷부분에서 더 자세히 배웁니다). 각 프로세스에서 원시 데이터가 어떻게 만들어지는지에 따라 `Sharding`을 고를 수도 있습니다.
 
-Once you have defined a {class}`~jax.sharding.Sharding`, its {attr}`~jax.sharding.Sharding.addressable_devices` property gives the set of devices that the current process needs to load data for. (The term "addressable devices" is a more general version of "local devices".) The goal is to make sure that each process's data loader provides the right data to all of that process's local devices.
+{class}`~jax.sharding.Sharding`을 정의하고 나면, {attr}`~jax.sharding.Sharding.addressable_devices` 속성에서 현재 프로세스가 데이터를 불러와야 하는 장치의 집합을 얻을 수 있습니다. ("주소 지정 가능한 장치(addressable devices)"라는 용어는 "로컬 장치"를 더 일반화한 것입니다.) 목표는 각 프로세스의 데이터 로더가 해당 프로세스의 모든 로컬 장치에 올바른 데이터를 제공하도록 하는 것입니다.
 
-### Examples
+### 예제
 
-For example, consider a `(64, 128)` {class}`jax.Array` that you need to shard across 4 processes with 2 devices each (8 devices total). This will result in 8 unique data shards, one for each device. There are many ways to shard this {class}`jax.Array`. You can perform a 1D sharding across the second dimension of the {class}`jax.Array`, giving each device a `(64, 16)` shard, as demonstrated below:
-
-<center>
-
-![8 unique data shards](../_static/distributed_data_loading/1.svg)
-
-</center>
-
-In the above figure, each data shard has its own color to indicate which process needs to load that shard. For example, process `0`'s 2 devices hold shards `A` and `B`, corresponding to the first `(64, 32)` piece of the global data.
-
-You can pick a different distribution of shards to devices. For example:
+예를 들어 `(64, 128)` 형태의 {class}`jax.Array`를 장치가 2개씩 있는 프로세스 4개(장치 총 8개)에 샤딩해야 한다고 해 봅시다. 그러면 장치마다 하나씩 총 8개의 고유한 데이터 샤드가 생깁니다. 이 {class}`jax.Array`를 샤딩하는 방법은 여러 가지입니다. 아래 그림처럼 {class}`jax.Array`의 두 번째 차원을 따라 1차원 샤딩을 수행하여 각 장치에 `(64, 16)` 샤드를 줄 수 있습니다:
 
 <center>
 
-![8 unique data shards - different distribution](../_static/distributed_data_loading/2.svg)
+![고유한 데이터 샤드 8개](../_static/distributed_data_loading/1.svg)
 
 </center>
 
-Here is another example — a 2D sharding:
+위 그림에서 각 데이터 샤드의 색은 어떤 프로세스가 그 샤드를 불러와야 하는지 나타냅니다. 예를 들어 프로세스 `0`의 장치 2개는 전역 데이터의 첫 번째 `(64, 32)` 조각에 해당하는 샤드 `A`와 `B`를 가집니다.
+
+샤드를 장치에 다르게 분배할 수도 있습니다. 예를 들면 다음과 같습니다:
 
 <center>
 
-![2D sharding](../_static/distributed_data_loading/3.svg)
+![고유한 데이터 샤드 8개 - 다른 분배 방식](../_static/distributed_data_loading/2.svg)
 
 </center>
 
-However the {class}`jax.Array` happens to be sharded, you have to make sure that each process's data loader is provided with, or loads, the required shard(s) of the global data. There are several high-level methods for achieving this: 1) load the global data in each process; 2) use a per-device data pipeline; 3) use a consolidated per-process data pipeline; 4) load data in some convenient way and then reshard inside computation.
-
-### Option 1: Load the global data in each process
+다음은 또 다른 예인 2차원 샤딩입니다:
 
 <center>
 
-![Loading the global data in each process](../_static/distributed_data_loading/4.svg)
+![2차원 샤딩](../_static/distributed_data_loading/3.svg)
 
 </center>
 
-Using this option, each process:
+{class}`jax.Array`가 어떻게 샤딩되어 있든, 각 프로세스의 데이터 로더가 전역 데이터 중 필요한 샤드를 제공받거나 불러오도록 해야 합니다. 이를 달성하는 개괄적인 방법은 여러 가지입니다. 1) 각 프로세스에서 전역 데이터 불러오기, 2) 장치별 데이터 파이프라인 사용하기, 3) 통합된 프로세스별 데이터 파이프라인 사용하기, 4) 편리한 방식으로 데이터를 불러온 다음 계산 안에서 다시 샤딩하기입니다.
 
-1) Loads the full value needed; and
-2) Transfers only the needed shards to that process's local devices.
-
-This is not an efficient approach to distributed data loading, since each process will throw away the data not needed by its local devices, and the total data ingested can be higher than necessary. But this option works and is relatively simple to implement, while the performance overhead may be acceptable for certain workloads (for example, if the global data is small).
-
-### Option 2: Use a per-device data pipeline
+### 옵션 1: 각 프로세스에서 전역 데이터 불러오기
 
 <center>
 
-![Using a per-device data pipeline](../_static/distributed_data_loading/5.svg)
+![각 프로세스에서 전역 데이터 불러오기](../_static/distributed_data_loading/4.svg)
 
 </center>
 
-In this option, each process sets up a data loader for each of its local devices (that is, each device gets its own data loader for just the data shard it requires).
+이 옵션을 사용하면 각 프로세스는 다음을 수행합니다:
 
-This is efficient in terms of the data loaded. It can also sometimes be simpler to consider each device independently rather than all of a process's local devices at once (refer to _Option 3: Use a consolidated per-process data pipeline_ below). However, having multiple concurrent data loaders can sometimes cause performance issues.
+1) 필요한 전체 값을 불러옵니다.
+2) 필요한 샤드만 해당 프로세스의 로컬 장치로 전송합니다.
 
-### Option 3: Use a consolidated per-process data pipeline
+각 프로세스가 로컬 장치에 필요 없는 데이터를 버리게 되고 읽어들이는 데이터의 총량이 필요 이상으로 많을 수 있으므로, 이는 효율적인 분산 데이터 로딩 방식이 아닙니다. 하지만 이 옵션은 잘 동작하고 구현하기도 비교적 간단하며, 특정 워크로드에서는(예: 전역 데이터가 작은 경우) 성능 오버헤드가 용인할 만한 수준일 수 있습니다.
+
+### 옵션 2: 장치별 데이터 파이프라인 사용하기
 
 <center>
 
-![Using a consolidated per-process data pipeline](../_static/distributed_data_loading/6.svg)
+![장치별 데이터 파이프라인 사용하기](../_static/distributed_data_loading/5.svg)
 
 </center>
 
-If you choose this option, each process:
+이 옵션에서는 각 프로세스가 자신의 로컬 장치마다 데이터 로더를 설정합니다(즉, 각 장치는 자신에게 필요한 데이터 샤드만을 위한 전용 데이터 로더를 갖습니다).
 
-1) Sets up a single data loader that loads the data required for all of its local devices; and then
-2) Shards the local data before transferring to each local device.
+이 방식은 불러오는 데이터의 양 측면에서 효율적입니다. 또한 한 프로세스의 모든 로컬 장치를 한꺼번에 고려하는 것보다 각 장치를 독립적으로 고려하는 편이 더 단순할 때도 있습니다(아래의 *옵션 3: 통합된 프로세스별 데이터 파이프라인 사용하기* 참고). 하지만 여러 데이터 로더를 동시에 사용하면 성능 문제가 생기기도 합니다.
 
-This is the *most efficient way to do distributed loading*. However, it's also the *most complex*, since logic is needed both to figure out which data is needed by each device, and to create a single data loader that loads all of that data (and, ideally, nothing more).
-
-### Option 4: Load data in some convenient way, reshard inside computation
+### 옵션 3: 통합된 프로세스별 데이터 파이프라인 사용하기
 
 <center>
 
-![Loading data in some convenient way, reshard inside computation](../_static/distributed_data_loading/7.svg)
+![통합된 프로세스별 데이터 파이프라인 사용하기](../_static/distributed_data_loading/6.svg)
 
 </center>
 
-This option is more challenging to explain, but often easier to implement than the above options (from 1 to 3).
+이 옵션을 선택하면 각 프로세스는 다음을 수행합니다:
 
-Imagine a scenario where it's difficult or even impossible to set up data loaders that load exactly the data you need, either for per-device or per-process loaders. However, it may still be possible to set up a data loader per process that loads `1 / num_processes` of the data, just not in the right sharding.
+1) 모든 로컬 장치에 필요한 데이터를 불러오는 단일 데이터 로더를 설정합니다.
+2) 로컬 데이터를 샤딩한 다음 각 로컬 장치로 전송합니다.
 
-Continuing with the 2D example sharding from before, suppose it's easier for each process to load a single column of the data.
+이것이 *분산 로딩을 수행하는 가장 효율적인 방법*입니다. 하지만 *가장 복잡하기도* 합니다. 각 장치에 어떤 데이터가 필요한지 알아내는 로직과, 그 데이터를 모두 (그리고 이상적으로는 그 데이터만) 불러오는 단일 데이터 로더를 만드는 로직이 모두 필요하기 때문입니다.
 
-You can create a {class}`jax.Array` with a {class}`~jax.sharding.Sharding` representing the per-column data, pass that directly into the computation, and use {func}`jax.lax.with_sharding_constraint` to immediately reshard the column-sharded input to the desired sharding. And since the data is resharded inside the computation, it will be resharded over the accelerator communication links (for example, TPU ICI or NVLink).
-
-This Option 4 has similar benefits to Option 3 (_Use a consolidated per-process data pipeline_):
-
-- Each process still has a single data loader; and
-- The global data is loaded exactly once across all processes; and
-- It offers more flexibility in how the data is loaded.
-
-However, this approach uses accelerator interconnect bandwidth to perform the resharding, which may slow down certain workloads. Option 4 also requires that the input data be expressed as a separate `Sharding`, in addition to the target `Sharding`.
-
-## Replication
-
-Replication describes a process where multiple devices have the same data shard. The general options mentioned above (Options 1 through 4) still work with replication. The only difference is that some processes may end up loading the same data shards. This section describes full replication and partial replication.
-
-### Full replication
-
-**Full replication** is a process where all devices have a full copy of the data (that is, the data "shard" is the entire array value).
-
-In the below example, since there are 8 devices in total (2 per process), you will end up with 8 copies of the full data. Each copy of the data is unsharded; that is, each copy lives on a single device:
+### 옵션 4: 편리한 방식으로 데이터를 불러오고 계산 안에서 다시 샤딩하기
 
 <center>
 
-![Full replication](../_static/distributed_data_loading/8.svg)
+![편리한 방식으로 데이터를 불러오고 계산 안에서 다시 샤딩하기](../_static/distributed_data_loading/7.svg)
 
 </center>
 
-### Partial replication
+이 옵션은 설명하기는 더 어렵지만, 위의 옵션(1~3)보다 구현하기는 더 쉬운 경우가 많습니다.
 
-**Partial replication** describes a process where there are multiple copies of the data, and each copy is sharded across multiple devices. For a given array value, there are generally many possible ways to perform partial replication (Note: There is always a single fully replicated {class}`~jax.sharding.Sharding` for a given array shape.)
+장치별 로더든 프로세스별 로더든, 정확히 필요한 데이터만 불러오는 데이터 로더를 설정하기가 어렵거나 아예 불가능한 상황을 상상해 보세요. 그래도 샤딩이 맞지 않을 뿐, 데이터의 `1 / num_processes`를 불러오는 데이터 로더를 프로세스마다 하나씩 설정하는 것은 가능할 수 있습니다.
 
-Below are two possible examples.
+앞의 2차원 샤딩 예제를 이어서, 각 프로세스가 데이터의 한 열을 불러오는 편이 더 쉽다고 가정해 봅시다.
 
-In the first example below, each copy is sharded across the two local devices of a process, for a total of 4 copies. This means that each process will need to load the full global data, since its local devices will have a full copy of the data.
+열별 데이터를 나타내는 {class}`~jax.sharding.Sharding`으로 {class}`jax.Array`를 만들어 계산에 직접 전달하고, {func}`jax.lax.with_sharding_constraint`를 사용해 열 단위로 샤딩된 입력을 곧바로 원하는 샤딩으로 다시 샤딩할 수 있습니다. 데이터가 계산 안에서 다시 샤딩되므로, 이 과정은 가속기 통신 링크(예: TPU ICI 또는 NVLink)를 통해 이루어집니다.
+
+이 옵션 4에는 옵션 3(*통합된 프로세스별 데이터 파이프라인 사용하기*)과 비슷한 장점이 있습니다:
+
+- 여전히 각 프로세스에 데이터 로더가 하나만 있습니다.
+- 전역 데이터를 모든 프로세스를 통틀어 정확히 한 번만 불러옵니다.
+- 데이터를 불러오는 방식이 더 유연합니다.
+
+하지만 이 방식은 다시 샤딩하는 데 가속기 인터커넥트 대역폭을 사용하므로 일부 워크로드가 느려질 수 있습니다. 또한 옵션 4에서는 목표 `Sharding`에 더해 입력 데이터를 나타내는 별도의 `Sharding`도 필요합니다.
+
+## 복제
+
+복제(replication)는 여러 장치가 같은 데이터 샤드를 갖는 것을 말합니다. 위에서 언급한 일반적인 옵션(옵션 1~4)은 복제를 사용할 때도 그대로 적용됩니다. 유일한 차이는 일부 프로세스가 같은 데이터 샤드를 불러오게 될 수 있다는 점입니다. 이 섹션에서는 전체 복제와 부분 복제를 설명합니다.
+
+### 전체 복제
+
+**전체 복제(full replication)는** 모든 장치가 데이터의 전체 사본을 갖는 것입니다(즉, 데이터 "샤드"가 배열 값 전체입니다).
+
+아래 예제에는 장치가 총 8개(프로세스당 2개) 있으므로 전체 데이터의 사본이 8개 생깁니다. 데이터의 각 사본은 샤딩되지 않습니다. 즉, 각 사본은 장치 하나에 온전히 존재합니다:
 
 <center>
 
-![Partial replication - example 1](../_static/distributed_data_loading/9.svg)
+![전체 복제](../_static/distributed_data_loading/8.svg)
 
 </center>
 
-In the second example below, each copy is still sharded across two devices, but each device pair is spread across two different processes. Process `0` (pink) and process `1` (yellow) both need to load just the first row of the data, and process `2` (green) and process `3` (blue) both need to load just the second row of the data:
+### 부분 복제
+
+**부분 복제(partial replication)는** 데이터의 사본이 여러 개 있고 각 사본이 여러 장치에 샤딩된 것을 말합니다. 주어진 배열 값에 대해 부분 복제를 수행하는 방법은 일반적으로 여러 가지입니다(참고: 주어진 배열 형태에 대해 완전히 복제된 {class}`~jax.sharding.Sharding`은 항상 하나뿐입니다).
+
+가능한 예를 두 가지 살펴보겠습니다.
+
+아래 첫 번째 예제에서는 각 사본이 한 프로세스의 두 로컬 장치에 샤딩되어 총 4개의 사본이 있습니다. 즉, 각 프로세스의 로컬 장치가 데이터의 전체 사본을 갖게 되므로, 각 프로세스는 전체 전역 데이터를 불러와야 합니다.
 
 <center>
 
-![Partial replication - example 2](../_static/distributed_data_loading/10.svg)
+![부분 복제 - 예제 1](../_static/distributed_data_loading/9.svg)
 
 </center>
 
-Now that you've gone over the high-level options for creating a {class}`jax.Array`, let's apply them to data loading for ML applications.
-
-## Data parallelism
-
-In *pure data parallelism* (without model parallelism):
-
-- You replicate the model on each device; and
-- Each model replica (that is, each device) receives a different per-replica batch of data.
+아래 두 번째 예제에서도 각 사본은 두 장치에 샤딩되지만, 각 장치 쌍이 서로 다른 두 프로세스에 걸쳐 있습니다. 프로세스 `0`(분홍색)과 프로세스 `1`(노란색)은 모두 데이터의 첫 번째 행만 불러오면 되고, 프로세스 `2`(녹색)와 프로세스 `3`(파란색)은 모두 데이터의 두 번째 행만 불러오면 됩니다:
 
 <center>
 
-![Data parallelism - example 1](../_static/distributed_data_loading/11.svg)
+![부분 복제 - 예제 2](../_static/distributed_data_loading/10.svg)
 
 </center>
 
-When representing the input data as a single {class}`jax.Array`, the Array contains the data across all replicas for this step (this is called the *global batch*), with each shard of the {class}`jax.Array` containing a single per-replica batch. You can represent this as a 1D sharding across all devices (check the example below) — in other words, the global batch is composed of all the per-replica batches concatenated together across the batch axis.
+{class}`jax.Array`를 만드는 개괄적인 옵션을 살펴보았으니, 이제 이를 ML 애플리케이션의 데이터 로딩에 적용해 봅시다.
+
+## 데이터 병렬 처리
+
+(모델 병렬 처리가 없는) *순수 데이터 병렬 처리*에서는 다음과 같이 합니다:
+
+- 모델을 각 장치에 복제합니다.
+- 각 모델 레플리카(즉, 각 장치)는 서로 다른 레플리카별 데이터 배치를 받습니다.
 
 <center>
 
-![Data parallelism - example 2](../_static/distributed_data_loading/12.svg)
+![데이터 병렬 처리 - 예제 1](../_static/distributed_data_loading/11.svg)
 
 </center>
 
-Applying this framework, you may conclude that process `0` should get the first quarter (2 out of 8) of the global batch, while process `1` should get the second, and so on.
-
-But how can you know what the first quarter is? And how do you make sure process `0` gets the first quarter? Fortunately, a property of data parallelism means you don't have to answer these questions, and makes the whole setup simpler.
-
-## A key property of data parallelism
-
-You don't need to care which per-replica batch lands on which replica. Therefore, it doesn't matter which process loads a batch. That's because each device holds a model replica performing the same computation, so it doesn't matter which device gets which per-replica batch within the global batch.
-
-What this means is that you are free to rearrange the per-replica batches within the global batch. In other words, you are free to randomize which data shard each device gets.
-
-For example:
+입력 데이터를 하나의 {class}`jax.Array`로 나타내면 이 배열은 해당 스텝에서 모든 레플리카의 데이터를 담게 되며(이를 *전역 배치*라고 합니다), {class}`jax.Array`의 각 샤드는 레플리카별 배치를 하나씩 담습니다. 이는 모든 장치에 걸친 1차원 샤딩으로 나타낼 수 있습니다(아래 예제 참고). 다시 말해 전역 배치는 모든 레플리카별 배치를 배치 축을 따라 이어 붙인 것입니다.
 
 <center>
 
-![Data parallelism - example 3](../_static/distributed_data_loading/13.svg)
+![데이터 병렬 처리 - 예제 2](../_static/distributed_data_loading/12.svg)
 
 </center>
 
-Usually, rearranging the data shards of a {class}`jax.Array`, as demonstrated above, is not a good idea: you're effectively permuting the value of the {class}`jax.Array`. However, for data parallelism, the global batch order isn't meaningful, and you are free to rearrange the per-replica batches in the global batch, as already mentioned before.
+이 틀을 적용하면, 프로세스 `0`은 전역 배치의 첫 번째 4분의 1(8개 중 2개)을, 프로세스 `1`은 두 번째 4분의 1을 받아야 한다는 식의 결론에 이를 수 있습니다.
 
-This simplifies data loading because it means each device just needs an independent stream of per-replica batches, which can be easily implemented in most data loaders by creating an independent pipeline per process and chunking the resulting per-process batch into per-replica batches.
+그런데 첫 번째 4분의 1이 무엇인지 어떻게 알 수 있을까요? 그리고 프로세스 `0`이 첫 번째 4분의 1을 받도록 하려면 어떻게 해야 할까요? 다행히 데이터 병렬 처리의 한 가지 성질 덕분에 이런 질문에 답할 필요가 없으며, 전체 설정도 더 단순해집니다.
+
+## 데이터 병렬 처리의 핵심 성질
+
+어떤 레플리카별 배치가 어떤 레플리카에 놓이는지는 신경 쓸 필요가 없습니다. 따라서 어떤 프로세스가 배치를 불러오는지도 중요하지 않습니다. 각 장치가 같은 계산을 수행하는 모델 레플리카를 갖고 있으므로, 전역 배치 안에서 어떤 장치가 어떤 레플리카별 배치를 받는지는 상관없기 때문입니다.
+
+이는 전역 배치 안에서 레플리카별 배치를 자유롭게 재배열해도 된다는 뜻입니다. 다시 말해 각 장치가 받는 데이터 샤드를 마음대로 무작위화해도 됩니다.
+
+예를 들면 다음과 같습니다:
 
 <center>
 
-![Data parallelism - example 4](../_static/distributed_data_loading/14.svg)
+![데이터 병렬 처리 - 예제 3](../_static/distributed_data_loading/13.svg)
 
 </center>
 
-This is an instance of _Option 3: Use a consolidated per-process data pipeline_. You can also use the other options (1, 2, and 4, covered earlier in this document), but this one is relatively simple and efficient.
+보통은 위와 같이 {class}`jax.Array`의 데이터 샤드를 재배열하는 것이 좋은 생각이 아닙니다. 사실상 {class}`jax.Array`의 값을 뒤섞는 것이기 때문입니다. 하지만 데이터 병렬 처리에서는 전역 배치의 순서에 의미가 없으므로, 앞에서 언급했듯이 전역 배치 안에서 레플리카별 배치를 자유롭게 재배열할 수 있습니다.
 
-Here's an example of how to implement this setup using tf.data:
+이 성질은 데이터 로딩을 단순하게 만들어 줍니다. 각 장치에 독립적인 레플리카별 배치 스트림만 있으면 되기 때문입니다. 대부분의 데이터 로더에서 이는 프로세스마다 독립적인 파이프라인을 만들고, 그 결과로 나온 프로세스별 배치를 레플리카별 배치로 나누는 방식으로 쉽게 구현할 수 있습니다.
+
+<center>
+
+![데이터 병렬 처리 - 예제 4](../_static/distributed_data_loading/14.svg)
+
+</center>
+
+이는 *옵션 3: 통합된 프로세스별 데이터 파이프라인 사용하기*의 한 사례입니다. 이 문서의 앞부분에서 다룬 다른 옵션(1, 2, 4)도 사용할 수 있지만, 이 방법이 비교적 단순하고 효율적입니다.
+
+다음은 tf.data를 사용해 이 설정을 구현하는 예제입니다:
 
 ```python
 import jax
@@ -214,20 +214,20 @@ import tensorflow as tf
 import numpy as np
 
 ################################################################################
-# Step 1: set up the Dataset for pure data parallelism (do once)
+# 1단계: 순수 데이터 병렬 처리를 위한 Dataset을 설정합니다(한 번만 수행)
 ################################################################################
-# Fake example data (replace with your Dataset)
+# 가짜 예제 데이터(여러분의 Dataset으로 바꾸세요)
 ds = tf.data.Dataset.from_tensor_slices(
     [np.ones((16, 3)) * i for i in range(100)])
 
 ds = ds.shard(num_shards=jax.process_count(), index=jax.process_index())
 
 ################################################################################
-# Step 2: create a jax.Array of per-replica batches from the per-process batch
-# produced from the Dataset (repeat every step). This can be used with batches
-# produced by different data loaders as well!
+# 2단계: Dataset이 만든 프로세스별 배치로 레플리카별 배치의 jax.Array를
+# 만듭니다(스텝마다 반복). 다른 데이터 로더가 만든 배치에도
+# 사용할 수 있습니다!
 ################################################################################
-# Grab just the first batch from the Dataset for this example
+# 이 예제에서는 Dataset의 첫 번째 배치만 가져옵니다
 per_process_batch = ds.as_numpy_iterator().next()
 
 mesh = jax.make_mesh((jax.device_count(),), ('batch',))
@@ -236,72 +236,72 @@ global_batch_array = jax.make_array_from_process_local_data(
     sharding, per_process_batch)
 ```
 
-## Data + model parallelism
+## 데이터 + 모델 병렬 처리
 
-In **model parallelism** you shard each model replica across multiple devices. If you use **pure model parallelism** (without data parallelism):
+**모델 병렬 처리**에서는 각 모델 레플리카를 여러 장치에 샤딩합니다. (데이터 병렬 처리 없이) **순수 모델 병렬 처리**를 사용하면 다음과 같습니다:
 
-- There's just one model replica sharded across all devices; and
-- The data is (usually) fully replicated across all devices.
+- 모든 장치에 샤딩된 모델 레플리카 하나만 있습니다.
+- 데이터는 (보통) 모든 장치에 완전히 복제됩니다.
 
-This guide considers a case where you use **both data and model parallelism**:
+이 가이드에서는 **데이터 병렬 처리와 모델 병렬 처리를 모두** 사용하는 경우를 다룹니다:
 
-- You shard each of the multiple model replicas over multiple devices; and
-- You partially replicate the data over each model replica — each device in the same model replica gets the same per-replica batch, and devices across model replicas get different per-replica batches.
+- 여러 모델 레플리카를 각각 여러 장치에 샤딩합니다.
+- 데이터를 각 모델 레플리카에 부분 복제합니다. 같은 모델 레플리카에 속한 장치는 같은 레플리카별 배치를 받고, 서로 다른 모델 레플리카에 속한 장치는 서로 다른 레플리카별 배치를 받습니다.
 
-### Model parallelism within a process
+### 프로세스 내 모델 병렬 처리
 
-For the purposes of data loading, the simplest approach can be to shard each model replica within the local devices of a single process.
+데이터 로딩의 관점에서는 각 모델 레플리카를 단일 프로세스의 로컬 장치 안에서 샤딩하는 것이 가장 단순한 방법일 수 있습니다.
 
-For this example, let's switch to 2 processes with 4 devices each (instead of 4 processes with 2 devices each). Consider a scenario where each model replica is sharded over the 2 local devices of a single process. This results in 2 model replicas per process and 4 model replicas total, as demonstrated below:
+이 예제에서는 (장치가 2개씩 있는 프로세스 4개 대신) 장치가 4개씩 있는 프로세스 2개로 바꿔 보겠습니다. 각 모델 레플리카가 단일 프로세스의 로컬 장치 2개에 샤딩되는 상황을 생각해 봅시다. 그러면 아래 그림처럼 프로세스당 모델 레플리카가 2개, 총 4개가 됩니다:
 
 <center>
 
-![Data and model parallelism - example 1](../_static/distributed_data_loading/15.svg)
+![데이터 및 모델 병렬 처리 - 예제 1](../_static/distributed_data_loading/15.svg)
 
 </center>
 
-Here, once again, the input data is represented as a single {class}`jax.Array` with a 1D sharding where each shard is a per-replica batch, with one exception:
+여기서도 입력 데이터는 각 샤드가 레플리카별 배치인 1차원 샤딩의 단일 {class}`jax.Array`로 나타내지만, 한 가지 예외가 있습니다:
 
-- Unlike in the pure data parallelism case, you introduce partial replication and make 2 copies of the 1D-sharded global batch.
-- This is because each model replica is composed of 2 devices that each need a copy of the per-replica batch.
+- 순수 데이터 병렬 처리의 경우와 달리, 부분 복제를 도입하여 1차원으로 샤딩된 전역 배치의 사본을 2개 만듭니다.
+- 각 모델 레플리카가 장치 2개로 이루어져 있고, 각 장치에 레플리카별 배치의 사본이 필요하기 때문입니다.
 
 <center>
 
-![Data and model parallelism - example 2](../_static/distributed_data_loading/16.svg)
+![데이터 및 모델 병렬 처리 - 예제 2](../_static/distributed_data_loading/16.svg)
 
 </center>
 
-Keeping each model replica within a single process can make things simpler because you can reuse the pure data parallelism setup described above, except you also need to replicate the per-replica batches:
+각 모델 레플리카를 단일 프로세스 안에 두면 위에서 설명한 순수 데이터 병렬 처리 설정을 재사용할 수 있으므로 일이 더 단순해집니다. 다만 레플리카별 배치도 복제해야 합니다:
 
 <center>
 
-![Data and model parallelism - example 3](../_static/distributed_data_loading/17.svg)
+![데이터 및 모델 병렬 처리 - 예제 3](../_static/distributed_data_loading/17.svg)
 
 </center>
 
 ```{note}
-_It's also very important to replicate the per-replica batches to the correct devices!_ While the very important trick about data parallelism means you don't care which batch ends up on which replica, *you do care that a single replica only gets a single batch*.
+*레플리카별 배치를 올바른 장치에 복제하는 것도 매우 중요합니다!* 데이터 병렬 처리의 매우 중요한 비결 덕분에 어떤 배치가 어떤 레플리카에 놓이는지는 신경 쓰지 않아도 되지만, *한 레플리카가 배치를 하나만 받는지는 신경 써야 합니다*.
 ```
 
-For example, this is OK:
+예를 들어 다음은 괜찮습니다:
 
 <center>
 
-![Data and model parallelism - example 4](../_static/distributed_data_loading/18.svg)
+![데이터 및 모델 병렬 처리 - 예제 4](../_static/distributed_data_loading/18.svg)
 
 </center>
 
-However, if you're not careful about which local device you load each batch onto, you may accidentally create unreplicated data, even though the {class}`~jax.sharding.Sharding` (and the parallelism strategy) says the data is replicated:
+하지만 각 배치를 어떤 로컬 장치에 불러올지 주의하지 않으면, {class}`~jax.sharding.Sharding`(과 병렬 처리 전략)에서는 데이터가 복제되었다고 하는데도 실제로는 복제되지 않은 데이터를 실수로 만들 수 있습니다:
 
 <center>
 
-![Data and model parallelism - example 5](../_static/distributed_data_loading/19.svg)
+![데이터 및 모델 병렬 처리 - 예제 5](../_static/distributed_data_loading/19.svg)
 
 </center>
 
-JAX doesn't detect this mistake: it will create a {class}`jax.Array` whose supposedly replicated shards hold different data, and computations on it will silently produce wrong results.
+JAX는 이 실수를 감지하지 못합니다. 복제되었어야 할 샤드들이 서로 다른 데이터를 담은 {class}`jax.Array`가 만들어지고, 이 배열에 대한 계산은 아무 경고 없이 잘못된 결과를 내놓습니다.
 
-Here's an example of how to implement per-process model parallelism and data parallelism using `tf.data`:
+다음은 `tf.data`를 사용해 프로세스별 모델 병렬 처리와 데이터 병렬 처리를 구현하는 예제입니다:
 
 ```python
 import jax
@@ -309,39 +309,39 @@ import tensorflow as tf
 import numpy as np
 
 ################################################################################
-# Step 1: Set up the Dataset with a different data shard per process (do once)
-#         (same as for pure data parallelism)
+# 1단계: 프로세스마다 다른 데이터 샤드로 Dataset을 설정합니다(한 번만 수행)
+#         (순수 데이터 병렬 처리와 같음)
 ################################################################################
-# Fake example data (replace with your Dataset)
+# 가짜 예제 데이터(여러분의 Dataset으로 바꾸세요)
 per_process_batches = [np.ones((16, 3)) * i for i in range(100)]
 ds = tf.data.Dataset.from_tensor_slices(per_process_batches)
 
 ds = ds.shard(num_shards=jax.process_count(), index=jax.process_index())
 
 ################################################################################
-# Step 2: Create a jax.Array of per-replica batches from the per-process batch
-# produced from the Dataset (repeat every step)
+# 2단계: Dataset이 만든 프로세스별 배치로 레플리카별 배치의 jax.Array를
+# 만듭니다(스텝마다 반복)
 ################################################################################
-# Grab just the first batch from the Dataset for this example
+# 이 예제에서는 Dataset의 첫 번째 배치만 가져옵니다
 per_process_batch = ds.as_numpy_iterator().next()
 
-num_model_replicas_per_process = 2  # set according to your parallelism strategy
+num_model_replicas_per_process = 2  # 병렬 처리 전략에 맞게 설정하세요
 num_model_replicas_total = num_model_replicas_per_process * jax.process_count()
 
-# Create an example `Mesh` for per-process data parallelism. Make sure all devices
-# are grouped by process, and then resize so each row is a model replica.
+# 프로세스별 데이터 병렬 처리를 위한 예제 `Mesh`를 만듭니다. 모든 장치를
+# 프로세스별로 묶은 다음, 각 행이 모델 레플리카가 되도록 크기를 조정합니다.
 mesh_devices = np.array([jax.local_devices(process_idx)
                          for process_idx in range(jax.process_count())])
 mesh_devices = mesh_devices.reshape(num_model_replicas_total, -1)
-# Double check that each replica's devices are on a single process.
+# 각 레플리카의 장치가 단일 프로세스에 있는지 다시 확인합니다.
 for replica_devices in mesh_devices:
   num_processes = len(set(d.process_index for d in replica_devices))
   assert num_processes == 1
 mesh = jax.sharding.Mesh(mesh_devices, ["model_replicas", "data_parallelism"])
 
-# Shard the data across model replicas. You don't shard across the
-# data_parallelism mesh axis, meaning each per-replica shard will be replicated
-# across that axis.
+# 모델 레플리카에 걸쳐 데이터를 샤딩합니다. data_parallelism 메시 축을
+# 따라서는 샤딩하지 않으므로, 각 레플리카별 샤드는 그 축을 따라
+# 복제됩니다.
 sharding = jax.sharding.NamedSharding(
     mesh, jax.sharding.PartitionSpec("model_replicas"))
 
@@ -349,53 +349,45 @@ global_batch_array = jax.make_array_from_process_local_data(
     sharding, per_process_batch)
 ```
 
-### Model parallelism across processes
+### 여러 프로세스에 걸친 모델 병렬 처리
 
-It can get more interesting when model replicas are spread across processes, either:
+모델 레플리카가 여러 프로세스에 걸쳐 있으면 상황이 더 흥미로워집니다. 그 이유는 다음 중 하나입니다:
 
-- Because a single replica can't fit within a process; or
-- Because the device assignment just isn't set up that way.
+- 레플리카 하나가 프로세스 하나에 들어가지 않는 경우
+- 단순히 장치 할당이 그런 식으로 설정되어 있지 않은 경우
 
-For example, going back to the previous setup of 4 processes with 2 devices each, if you assign devices to replicas like so:
+예를 들어 장치가 2개씩 있는 프로세스 4개의 이전 설정으로 돌아가서, 다음과 같이 장치를 레플리카에 할당한다고 해 봅시다:
 
 <center>
 
-![Model parallelism across processes - example 1](../_static/distributed_data_loading/20.svg)
+![여러 프로세스에 걸친 모델 병렬 처리 - 예제 1](../_static/distributed_data_loading/20.svg)
 
 </center>
 
-This is the same parallelism strategy as the previous per-process model parallelism example: 4 model replicas, each sharded across 2 devices. The only difference is the device assignment: each replica's two devices are split across different processes, and each process is only responsible for one copy of each per-replica batch (but for two replicas).
+이는 앞의 프로세스별 모델 병렬 처리 예제와 같은 병렬 처리 전략으로, 모델 레플리카 4개를 각각 장치 2개에 샤딩한 것입니다. 유일한 차이는 장치 할당입니다. 각 레플리카의 두 장치가 서로 다른 프로세스에 나뉘어 있고, 각 프로세스는 각 레플리카별 배치의 사본을 하나만 책임집니다(단, 레플리카 두 개에 대해서입니다).
 
-Splitting the model replicas across processes like this may seem like an arbitrary and unnecessary thing to do (and in this example it arguably is), but actual deployments may end up with this kind of device assignment to best take advantage of the communication links between devices.
+이렇게 모델 레플리카를 여러 프로세스에 나누는 것은 자의적이고 불필요해 보일 수 있지만(이 예제에서는 실제로 그렇다고 할 수도 있습니다), 실제 배포 환경에서는 장치 간 통신 링크를 가장 잘 활용하기 위해 이런 식의 장치 할당을 쓰게 될 수 있습니다.
 
-Data loading now becomes more complicated because some extra coordination is required across processes. In the pure data parallelism and per-process model parallelism cases, it was only important that each process loaded a unique data stream. Now certain processes must load the same data, and some must load different data. In the above example, processes `0` and `2` (in colors pink and green, respectively) must load the same 2 per-replica batches, and processes `1` and `3` (colors yellow and blue, respectively) must also load the same 2 per-replica batches (but different from process `0` and `2`'s batches).
+이제 프로세스 간에 추가적인 조율이 필요하므로 데이터 로딩이 더 복잡해집니다. 순수 데이터 병렬 처리와 프로세스별 모델 병렬 처리의 경우에는 각 프로세스가 고유한 데이터 스트림을 불러오기만 하면 되었습니다. 이제 어떤 프로세스들은 같은 데이터를 불러와야 하고, 어떤 프로세스들은 다른 데이터를 불러와야 합니다. 위 예제에서 프로세스 `0`과 `2`(각각 분홍색과 녹색)는 같은 레플리카별 배치 2개를 불러와야 하고, 프로세스 `1`과 `3`(각각 노란색과 파란색)도 같은 레플리카별 배치 2개를 불러와야 합니다(단, 프로세스 `0`과 `2`의 배치와는 달라야 합니다).
 
-Furthermore, it's important that each process doesn't mix up its 2 per-replica batches. While you don't care which batch lands on which replica (the very important trick about data parallelism), you need to care that all the devices in a replica get the same batch. For example, this would be bad:
+또한 각 프로세스가 자신의 레플리카별 배치 2개를 뒤섞지 않는 것이 중요합니다. 어떤 배치가 어떤 레플리카에 놓이는지는 신경 쓰지 않아도 되지만(데이터 병렬 처리의 매우 중요한 비결), 한 레플리카에 속한 모든 장치가 같은 배치를 받는지는 신경 써야 합니다. 예를 들어 다음은 잘못된 경우입니다:
 
 <center>
 
-![Model parallelism across processes - example 2](../_static/distributed_data_loading/21.svg)
+![여러 프로세스에 걸친 모델 병렬 처리 - 예제 2](../_static/distributed_data_loading/21.svg)
 
 </center>
 
 ```{note}
-As within a single process, JAX can't detect when {class}`jax.Array` shards across processes are supposed to be replicated but aren't, and computations on such arrays will produce wrong results. So be careful not to do this!
+단일 프로세스 안에서와 마찬가지로, JAX는 서로 다른 프로세스에 있는 {class}`jax.Array` 샤드들이 복제되어 있어야 하는데 그렇지 않은 경우를 감지하지 못하며, 이런 배열에 대한 계산은 잘못된 결과를 내놓습니다. 그러니 이렇게 하지 않도록 주의하세요!
 ```
 
-To get the correct per-replica batch on each device, you need to represent the global input data as the following {class}`jax.Array`:
+각 장치에 올바른 레플리카별 배치를 두려면, 전역 입력 데이터를 다음과 같은 {class}`jax.Array`로 나타내야 합니다:
 
 <center>
 
-![Model parallelism across processes - example 3](../_static/distributed_data_loading/22.svg)
+![여러 프로세스에 걸친 모델 병렬 처리 - 예제 3](../_static/distributed_data_loading/22.svg)
 
 </center>
 
-So each process must load the per-replica batches for exactly the replicas its
-devices belong to, and processes that share a replica must load the same
-batches. One way to arrange that is to key the input pipeline by model replica
-instead of by process: for example, shard the dataset by replica index, and have
-each process read the shards for its own replicas, in the same order. Then build
-the global array with {func}`jax.make_array_from_callback`. JAX calls your
-callback with the global index of each of the process's addressable shards, so
-the callback just returns the rows of the per-replica batch that the index
-selects.
+따라서 각 프로세스는 자신의 장치가 속한 레플리카의 레플리카별 배치만 정확히 불러와야 하고, 레플리카를 공유하는 프로세스들은 같은 배치를 불러와야 합니다. 이를 구현하는 한 가지 방법은 입력 파이프라인을 프로세스가 아니라 모델 레플리카를 기준으로 구성하는 것입니다. 예를 들어 데이터셋을 레플리카 인덱스로 샤딩하고, 각 프로세스가 자신의 레플리카에 해당하는 샤드를 같은 순서로 읽게 합니다. 그런 다음 {func}`jax.make_array_from_callback`으로 전역 배열을 만듭니다. JAX는 해당 프로세스의 주소 지정 가능한 샤드 각각의 전역 인덱스로 콜백을 호출하므로, 콜백은 레플리카별 배치에서 그 인덱스가 선택하는 행을 반환하기만 하면 됩니다.

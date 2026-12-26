@@ -1,101 +1,74 @@
 (jax-501-multiprocess)=
-# Introduction to multi-controller JAX (aka multi-process/multi-host JAX)
+# 멀티 컨트롤러 JAX(멀티 프로세스/멀티 호스트 JAX) 소개
 
 <!--* freshness: { reviewed: '2026-09-22' } *-->
 
-By reading this tutorial, you'll learn how to scale JAX computations to more
-devices than can fit in a single host machine, e.g. when running on a GPU
-cluster, Cloud TPU pod, or multiple CPU-only machines.
+이 튜토리얼에서는 GPU 클러스터, Cloud TPU 포드(pod), 또는 CPU만 있는 여러 머신에서 실행할 때처럼 호스트 머신 한 대에 담을 수 있는 것보다 많은 장치로 JAX 계산을 확장하는 방법을 배웁니다.
 
-The main ideas:
+핵심 내용은 다음과 같습니다:
 
-- **Run multiple Python processes**, which we sometimes call "controllers." We
-  can run one (or more) process per host machine.
-- **Initialize the cluster with {func}`jax.distributed.initialize`**.
-- **A {class}`jax.Array` can span all processes**, and if each process applies
-  the same JAX function to it, it's like programming against one big device.
-- **Use the same [unified sharding mechanism][distributed_arrays]** as in
-  single-controller JAX to control how data is distributed and computation is
-  parallelized. XLA automatically exploits high-speed networking links like TPU
-  ICI or NVLink between hosts when available, and otherwise uses available host
-  networking (e.g. Ethernet, InfiniBand).
-- **All processes (usually) run the same Python script**. You write this Python
-  code almost exactly the same as you would for a single process — just run
-  multiple instances of it and JAX takes care of the rest. In other words,
-  except for array creation, you can write your JAX code as if there were one
-  giant machine with all devices attached to it.
+- **여러 Python 프로세스를 실행합니다**. 이 프로세스를 "컨트롤러(controller)"라고 부르기도 합니다. 호스트 머신마다 하나 (이상)의 프로세스를 실행할 수 있습니다.
+- **{func}`jax.distributed.initialize`로 클러스터를 초기화합니다**.
+- **{class}`jax.Array` 하나가 모든 프로세스에 걸쳐 있을 수 있습니다**. 각 프로세스가 이 배열에 같은 JAX 함수를 적용하면, 하나의 큰 장치를 대상으로 프로그래밍하는 것과 같습니다.
+- 데이터를 분산하고 계산을 병렬화하는 방식은 단일 컨트롤러 JAX와 **같은 [통합 샤딩 메커니즘][distributed_arrays]으로 제어합니다**. XLA는 호스트 사이에 TPU ICI나 NVLink 같은 고속 네트워크 링크가 있으면 자동으로 활용하고, 없으면 사용 가능한 호스트 네트워크(예: 이더넷, InfiniBand)를 사용합니다.
+- **모든 프로세스가 (보통) 같은 Python 스크립트를 실행합니다**. 이 Python 코드는 단일 프로세스용 코드와 거의 똑같이 작성합니다. 인스턴스를 여러 개 실행하기만 하면 나머지는 JAX가 처리합니다. 다시 말해 배열 생성을 제외하면, 모든 장치가 연결된 거대한 머신 한 대가 있는 것처럼 JAX 코드를 작성할 수 있습니다.
 
-This tutorial assumes you've read [Distributed arrays and automatic
-parallelization][distributed_arrays], which is about single-controller JAX.
+이 튜토리얼은 단일 컨트롤러 JAX를 다루는 [분산 배열과 자동 병렬화][distributed_arrays]를 읽었다고 가정합니다.
 
 ```{figure} ../_static/multi_process/mcjax_overview.png
-:alt: Illustration of a multi-host TPU pod. Each host in the pod is attached via PCI to a board of four TPU chips. The TPU chips themselves are connected via high-speed inter-chip interconnects.
+:alt: 멀티 호스트 TPU 포드 그림. 포드의 각 호스트는 PCI를 통해 TPU 칩 네 개가 있는 보드에 연결되어 있습니다. TPU 칩끼리는 고속 칩 간 인터커넥트로 연결되어 있습니다.
 
-Illustration of a multi-host TPU pod. Each host in the pod (green) is attached
-via PCI to a board of four TPU chips (blue). The TPU chips themselves are
-connected via high-speed inter-chip interconnects (ICI). JAX Python code runs on
-each host, e.g. via ssh. The JAX processes on each host are aware of each other,
-allowing you to orchestrate computation across the entire pod's worth of chips.
-The principle is the same for GPU, CPU, and other platforms with JAX support.
+멀티 호스트 TPU 포드 그림. 포드의 각 호스트(녹색)는 PCI를 통해 TPU 칩 네 개(파란색)가 있는 보드에 연결되어 있습니다. TPU 칩끼리는 고속 칩 간 인터커넥트(ICI)로 연결되어 있습니다. JAX Python 코드는 예를 들어 ssh를 통해 각 호스트에서 실행됩니다. 각 호스트의 JAX 프로세스는 서로를 인식하므로, 포드 전체의 칩에 걸쳐 계산을 조율할 수 있습니다. GPU, CPU를 비롯해 JAX가 지원하는 다른 플랫폼에서도 원리는 같습니다.
 ```
 
-## Toy example
+## 간단한 예제
 
-Before we define terms and walk through the details, here's a toy example:
-making a process-spanning {class}`jax.Array` of values and applying
-{mod}`jax.numpy` functions to it.
+용어를 정의하고 세부 사항을 살펴보기 전에, 간단한 예제를 먼저 보겠습니다. 값이 담긴 {class}`jax.Array`를 여러 프로세스에 걸쳐 만들고 여기에 {mod}`jax.numpy` 함수를 적용하는 예제입니다.
 
 ```python
-# call this file toy.py, to be run in each process simultaneously
+# 이 파일의 이름을 toy.py로 하고 모든 프로세스에서 동시에 실행합니다
 
 import jax
 import jax.numpy as jnp
 from jax.sharding import NamedSharding, PartitionSpec as P
 import numpy as np
 
-# in this example, get multi-process parameters from sys.argv
+# 이 예제에서는 멀티 프로세스 매개변수를 sys.argv에서 가져옵니다
 import sys
 proc_id = int(sys.argv[1])
 num_procs = int(sys.argv[2])
 
-# initialize the distributed system
+# 분산 시스템을 초기화합니다
 jax.distributed.initialize('localhost:10000', num_procs, proc_id)
 
-# this example assumes 8 devices total
+# 이 예제는 장치가 총 8개라고 가정합니다
 assert jax.device_count() == 8
 
-# make a 2D mesh that refers to devices from all processes
+# 모든 프로세스의 장치를 가리키는 2차원 메시를 만듭니다
 mesh = jax.make_mesh((4, 2), ('i', 'j'))
 
-# create some toy data
+# 간단한 예제 데이터를 만듭니다
 global_data = np.arange(32).reshape((4, 8))
 
-# make a process- and device-spanning array from our toy data
+# 예제 데이터로 여러 프로세스와 장치에 걸친 배열을 만듭니다
 sharding = NamedSharding(mesh, P('i', 'j'))
 global_array = jax.device_put(global_data, sharding)
 assert global_array.shape == global_data.shape
 
-# each process has different shards of the global array
+# 각 프로세스는 전역 배열의 서로 다른 샤드를 가집니다
 for shard in global_array.addressable_shards:
   print(f"device {shard.device} has local data {shard.data}")
 
-# apply a simple computation, automatically partitioned
+# 간단한 계산을 적용합니다. 자동으로 분할됩니다
 global_result = jnp.sum(jnp.sin(global_array))
 print(f'process={proc_id} got result: {global_result}')
 ```
 
-Here, `mesh` contains devices from all processes. We use it to create
-`global_array`, logically a single shared array, stored distributed across
-devices from all processes.
+여기서 `mesh`는 모든 프로세스의 장치를 포함합니다. 이 메시를 사용해 `global_array`를 만듭니다. 논리적으로는 하나의 공유 배열이지만, 모든 프로세스의 장치에 분산되어 저장됩니다.
 
-Every process must apply the same operations, in the same order, to
-`global_array`. XLA automatically partitions those computations, for example
-inserting communication collectives to compute the `jnp.sum` over the full
-array. We can print the final result because its value is replicated across
-processes.
+모든 프로세스는 `global_array`에 같은 연산을 같은 순서로 적용해야 합니다. XLA는 이러한 계산을 자동으로 분할합니다. 예를 들어 전체 배열에 대한 `jnp.sum`을 계산하기 위해 통신 집합 연산(collective)을 삽입합니다. 최종 결과는 값이 모든 프로세스에 복제되어 있으므로 출력할 수 있습니다.
 
-We can run this code locally on CPU, e.g. using 4 processes and 2 CPU devices
-per process:
+이 코드는 CPU로 로컬에서 실행할 수 있습니다. 예를 들어 프로세스 4개와 프로세스당 CPU 장치 2개를 사용하면 다음과 같습니다:
 
 ```bash
 export JAX_NUM_CPU_DEVICES=2
@@ -116,7 +89,7 @@ for i in $range; do
 done
 ```
 
-Outputs:
+출력:
 
 ```text
 =================== process 0 output ===================
@@ -140,17 +113,13 @@ device cpu:6145 has local data [[28 29 30 31]]
 process=3 got result: -0.12398731708526611
 ```
 
-This might not look so different from single-controller JAX code, and in fact,
-this is exactly how you'd write the single-controller version of the same
-program! (We don't technically need to call {func}`jax.distributed.initialize`
-for single-controller, but it doesn't hurt.) Let's run the same code from a
-single process:
+단일 컨트롤러 JAX 코드와 그다지 달라 보이지 않을 텐데, 사실 같은 프로그램의 단일 컨트롤러 버전도 정확히 이렇게 작성합니다! (단일 컨트롤러에서는 엄밀히 말해 {func}`jax.distributed.initialize`를 호출할 필요가 없지만, 호출해도 문제는 없습니다.) 같은 코드를 단일 프로세스에서 실행해 봅시다:
 
 ```text
 JAX_NUM_CPU_DEVICES=8 python toy.py 0 1
 ```
 
-Outputs:
+출력:
 
 ```text
 device cpu:0 has local data [[0 1 2 3]]
@@ -164,91 +133,54 @@ device cpu:7 has local data [[28 29 30 31]]
 process=0 got result: -0.12398731708526611
 ```
 
-The data is sharded across eight devices on one process rather than eight
-devices across four processes, but otherwise we're running the same operations
-over the same data.
+데이터가 프로세스 네 개의 장치 여덟 개가 아니라 프로세스 하나의 장치 여덟 개에 샤딩되었을 뿐, 같은 데이터에 같은 연산을 실행하고 있습니다.
 
-## Terminology
+## 용어
 
-Let's pin down some terminology.
+몇 가지 용어를 정리하겠습니다.
 
-We sometimes call each Python process running JAX computations a
-**controller**; the two terms are essentially synonymous.
+JAX 계산을 실행하는 각 Python 프로세스를 **컨트롤러**라고 부르기도 합니다. 두 용어는 사실상 동의어입니다.
 
-Each process has a set of **local devices**, meaning it can transfer data to and
-from those devices' memories and run computation on those devices without
-involving any other processes. The local devices are usually physically attached
-to the process's corresponding host, e.g. via PCI. A device can only be local to
-one process; that is, the local device sets are disjoint. A process's local
-devices can be queried by evaluating {func}`jax.local_devices()`. We sometimes
-use the term **addressable** to mean the same thing as local.
+각 프로세스에는 **로컬 장치**가 있습니다. 프로세스는 다른 프로세스를 개입시키지 않고 로컬 장치의 메모리와 데이터를 주고받고 그 장치에서 계산을 실행할 수 있습니다. 로컬 장치는 보통 PCI 등을 통해 해당 프로세스의 호스트에 물리적으로 연결되어 있습니다. 한 장치는 한 프로세스에만 로컬일 수 있습니다. 즉, 각 프로세스의 로컬 장치 집합은 서로 겹치지 않습니다. 프로세스의 로컬 장치는 {func}`jax.local_devices()`를 평가하여 조회할 수 있습니다. 로컬과 같은 의미로 **주소 지정 가능(addressable)** 이라는 용어를 쓰기도 합니다.
 
 ```{figure} ../_static/multi_process/controller_and_local_devices.png
-:alt: Illustration of how a process/controller and local devices fit into a larger multi-host cluster. The "global devices" are all devices in the cluster.
+:alt: 프로세스/컨트롤러와 로컬 장치가 더 큰 멀티 호스트 클러스터에서 어떤 위치에 있는지 보여 주는 그림. "전역 장치"는 클러스터의 모든 장치입니다.
 
-Illustration of how a process/controller and local devices fit into a larger
-multi-host cluster. The "global devices" are all devices in the cluster.
+프로세스/컨트롤러와 로컬 장치가 더 큰 멀티 호스트 클러스터에서 어떤 위치에 있는지 보여 주는 그림. "전역 장치"는 클러스터의 모든 장치입니다.
 ```
 
-The devices across all processes are called the **global devices**. The list of
-global devices is queried by {func}`jax.devices()`. That list of all devices is
-populated by running {func}`jax.distributed.initialize` on all processes, which
-sets up a simple distributed system connecting the processes.
+모든 프로세스의 장치를 통틀어 **전역 장치**라고 합니다. 전역 장치 목록은 {func}`jax.devices()`로 조회합니다. 이 목록은 모든 프로세스에서 {func}`jax.distributed.initialize`를 실행하면 채워지며, 이 함수는 프로세스들을 연결하는 간단한 분산 시스템을 설정합니다.
 
-We often use the terms **global** and **local** to describe process-spanning and
-process-local concepts in general. For example, a "local array" could be a NumPy
-array that's only visible to a single process, whereas a JAX "global array" is
-conceptually visible to all processes.
+일반적으로 여러 프로세스에 걸친 개념과 프로세스 안에 국한된 개념을 설명할 때 **전역(global)과** **로컬(local)이라는** 용어를 자주 사용합니다. 예를 들어 "로컬 배열"은 단일 프로세스에서만 보이는 NumPy 배열일 수 있고, JAX의 "전역 배열"은 개념적으로 모든 프로세스에서 보입니다.
 
-## Setting up multiple JAX processes
+## 여러 JAX 프로세스 설정하기
 
-In practice, setting up multiple JAX processes looks a bit different from the
-toy example, which is run from a single host machine. We usually launch each
-process on a separate host, or have multiple hosts with multiple processes each.
-We can do that directly using `ssh`, or with a cluster manager like Slurm or
-Kubernetes. In any case, **you must manually run your JAX program on each
-host.** JAX doesn't automatically start multiple processes from a single program
-invocation.
+실제로 여러 JAX 프로세스를 설정하는 과정은 호스트 머신 한 대에서 실행한 앞의 간단한 예제와는 조금 다릅니다. 보통은 각 프로세스를 별도의 호스트에서 실행하거나, 여러 호스트에서 각각 여러 프로세스를 실행합니다. `ssh`로 직접 실행할 수도 있고, Slurm이나 Kubernetes 같은 클러스터 관리자를 사용할 수도 있습니다. 어떤 경우든 **각 호스트에서 JAX 프로그램을 직접 실행해야 합니다.** JAX는 프로그램을 한 번 실행했을 때 여러 프로세스를 자동으로 시작해 주지 않습니다.
 
-However they're launched, the Python processes need to run
-{func}`jax.distributed.initialize`. When using Slurm, Kubernetes, or any Cloud
-TPU deployment, we can run {func}`jax.distributed.initialize` with no arguments,
-since they're populated automatically. Initializing the system means we can run
-{func}`jax.devices()` to report all devices across all processes.
+어떤 방식으로 실행하든 Python 프로세스는 {func}`jax.distributed.initialize`를 실행해야 합니다. Slurm, Kubernetes, 또는 Cloud TPU 배포 환경에서는 인자가 자동으로 채워지므로 {func}`jax.distributed.initialize`를 인자 없이 실행할 수 있습니다. 시스템을 초기화하면 {func}`jax.devices()`를 실행하여 모든 프로세스의 모든 장치를 확인할 수 있습니다.
 
-By default, connections to the coordination service that
-{func}`jax.distributed.initialize` starts are neither encrypted nor
-authenticated; to secure them with mTLS, see {doc}`security`.
+{func}`jax.distributed.initialize`가 시작하는 코디네이션 서비스(coordination service)에 대한 연결은 기본적으로 암호화되지도 인증되지도 않습니다. mTLS로 연결을 보호하려면 {doc}`security`를 참고하세요.
 
 ```{warning}
-{func}`jax.distributed.initialize` must be called before running
-{func}`jax.devices()`, {func}`jax.local_devices()`, or running any computations
-on devices (e.g. with {mod}`jax.numpy`). Otherwise the JAX process won't be
-aware of any non-local devices. (Using {func}`jax.config` or other
-non-device-accessing functionality is ok.) {func}`jax.distributed.initialize`
-will raise an error if you accidentally call it after accessing any devices.
+{func}`jax.distributed.initialize`는 {func}`jax.devices()`나 {func}`jax.local_devices()`를 실행하거나 (예: {mod}`jax.numpy`로) 장치에서 계산을 실행하기 전에 호출해야 합니다. 그렇지 않으면 JAX 프로세스가 로컬이 아닌 장치를 인식하지 못합니다. ({func}`jax.config`를 비롯해 장치에 접근하지 않는 기능은 사용해도 됩니다.) 장치에 접근한 뒤에 실수로 호출하면 {func}`jax.distributed.initialize`가 오류를 발생시킵니다.
 ```
 
-### GPU example
+### GPU 예제
 
-We can run multi-controller JAX on a cluster of [GPU machines][gpu_machines].
-For example, after creating four VMs on Google Cloud with two GPUs per VM, we
-can run the following JAX program on every VM. In this example, we provide
-arguments to {func}`jax.distributed.initialize` explicitly. The coordinator
-address, process id, and number of processes are read from the command line.
+[GPU 머신][gpu_machines] 클러스터에서 멀티 컨트롤러 JAX를 실행할 수 있습니다. 예를 들어 Google Cloud에서 GPU가 두 개씩 있는 VM 네 대를 만든 다음, 모든 VM에서 다음 JAX 프로그램을 실행할 수 있습니다. 이 예제에서는 {func}`jax.distributed.initialize`에 인자를 명시적으로 전달합니다. 코디네이터 주소, 프로세스 ID, 프로세스 수는 명령줄에서 읽습니다.
 
 ```python
-# In file gpu_example.py...
+# gpu_example.py 파일...
 
 import jax
 import sys
 
-# Get the coordinator_address, process_id, and num_processes from the command line.
+# 명령줄에서 coordinator_address, process_id, num_processes를 가져옵니다.
 coord_addr = sys.argv[1]
 proc_id = int(sys.argv[2])
 num_procs = int(sys.argv[3])
 
-# Initialize the GPU machines.
+# GPU 머신을 초기화합니다.
 jax.distributed.initialize(coordinator_address=coord_addr,
                            num_processes=num_procs,
                            process_id=proc_id)
@@ -257,10 +189,7 @@ print("global devices =", jax.devices())
 print("local devices =", jax.local_devices())
 ```
 
-For example, if the first VM has address `192.168.0.1`, then you would run
-`python3 gpu_example.py 192.168.0.1:8000 0 4` on the first VM, `python3
-gpu_example.py 192.168.0.1:8000 1 4` on the second VM, and so on. After running
-the JAX program on all four VMs, the first process prints the following.
+예를 들어 첫 번째 VM의 주소가 `192.168.0.1`이라면, 첫 번째 VM에서는 `python3 gpu_example.py 192.168.0.1:8000 0 4`를, 두 번째 VM에서는 `python3 gpu_example.py 192.168.0.1:8000 1 4`를 실행하는 식입니다. 네 VM 모두에서 JAX 프로그램을 실행하면 첫 번째 프로세스는 다음을 출력합니다.
 
 ```text
 process id = 0
@@ -268,8 +197,7 @@ global devices = [CudaDevice(id=0), CudaDevice(id=1), CudaDevice(id=2), CudaDevi
 local devices = [CudaDevice(id=0), CudaDevice(id=1)]
 ```
 
-The process successfully sees all eight GPUs as global devices, as well as its
-two local devices. Similarly, the second process prints the following.
+이 프로세스는 GPU 여덟 개 모두를 전역 장치로 인식하고, 자신의 로컬 장치 두 개도 인식합니다. 마찬가지로 두 번째 프로세스는 다음을 출력합니다.
 
 ```text
 process id = 1
@@ -277,13 +205,11 @@ global devices = [CudaDevice(id=0), CudaDevice(id=1), CudaDevice(id=2), CudaDevi
 local devices = [CudaDevice(id=2), CudaDevice(id=3)]
 ```
 
-This VM sees the same global devices, but has a different set of local devices.
+이 VM에서도 전역 장치는 같지만 로컬 장치는 다릅니다.
 
-### TPU example
+### TPU 예제
 
-As another example, we can run on [Cloud TPU][cloud_tpu]. After creating a
-`v5litepod-16` (which has 4 host machines), we might want to test that we can
-connect the processes and list all devices:
+또 다른 예로 [Cloud TPU][cloud_tpu]에서 실행할 수 있습니다. (호스트 머신이 4대인) `v5litepod-16`을 만든 뒤에, 프로세스들을 연결하고 모든 장치를 나열할 수 있는지 테스트해 보고 싶을 수 있습니다:
 
 ```text
 $ TPU_NAME=jax-demo
@@ -301,29 +227,25 @@ ssh $0 "pip -q install -U jax[tpu]"
 ssh $0 "python demo.py" '
 ```
 
-Here we're using `xargs` to run multiple `ssh` commands in parallel, each one
-running the same Python program on one of the TPU host machines. In the Python
-code, we use {func}`jax.process_index()` to print only on one process. Here's
-what it prints:
+여기서는 `xargs`를 사용해 여러 `ssh` 명령을 병렬로 실행하며, 각 명령은 TPU 호스트 머신 한 대에서 같은 Python 프로그램을 실행합니다. Python 코드에서는 {func}`jax.process_index()`를 사용해 한 프로세스에서만 출력합니다. 출력 결과는 다음과 같습니다:
 
 ```text
 [TpuDevice(id=0, process_index=0, coords=(0,0,0), core_on_chip=0), TpuDevice(id=1, process_index=0, coords=(1,0,0), core_on_chip=0), TpuDevice(id=4, process_index=0, coords=(0,1,0), core_on_chip=0), TpuDevice(id=5, process_index=0, coords=(1,1,0), core_on_chip=0), TpuDevice(id=2, process_index=1, coords=(2,0,0), core_on_chip=0), TpuDevice(id=3, process_index=1, coords=(3,0,0), core_on_chip=0), TpuDevice(id=6, process_index=1, coords=(2,1,0), core_on_chip=0), TpuDevice(id=7, process_index=1, coords=(3,1,0), core_on_chip=0), TpuDevice(id=8, process_index=2, coords=(0,2,0), core_on_chip=0), TpuDevice(id=9, process_index=2, coords=(1,2,0), core_on_chip=0), TpuDevice(id=12, process_index=2, coords=(0,3,0), core_on_chip=0), TpuDevice(id=13, process_index=2, coords=(1,3,0), core_on_chip=0), TpuDevice(id=10, process_index=3, coords=(2,2,0), core_on_chip=0), TpuDevice(id=11, process_index=3, coords=(3,2,0), core_on_chip=0), TpuDevice(id=14, process_index=3, coords=(2,3,0), core_on_chip=0), TpuDevice(id=15, process_index=3, coords=(3,3,0), core_on_chip=0)]
 ```
 
-Woohoo, look at all those TPU cores!
+우와, 저 많은 TPU 코어 좀 보세요!
 
-### Kubernetes example
+### Kubernetes 예제
 
-Running multi-controller JAX on a Kubernetes cluster is almost identical in spirit to the GPU and TPU examples above: every pod runs the same Python program, JAX discovers its peers, and the cluster behaves like one giant machine.
+Kubernetes 클러스터에서 멀티 컨트롤러 JAX를 실행하는 방법은 위의 GPU 및 TPU 예제와 취지가 거의 같습니다. 모든 파드가 같은 Python 프로그램을 실행하고, JAX가 피어를 찾아내며, 클러스터가 하나의 거대한 머신처럼 동작합니다.
 
-1. **Container image**: start from a JAX-enabled image, e.g. one of the public JAX AI images on Google Artifact Registry ([TPU][google-artifact-tpu] / [GPU][google-artifact-gpu]) or NVIDIA ([NGC][nvidia-ngc] / [JAX-Toolbox][nvidia-jax-toolbox]).
+1. **컨테이너 이미지**: JAX가 포함된 이미지에서 시작합니다. 예를 들어 Google Artifact Registry의 공개 JAX AI 이미지([TPU][google-artifact-tpu] / [GPU][google-artifact-gpu])나 NVIDIA의 이미지([NGC][nvidia-ngc] / [JAX-Toolbox][nvidia-jax-toolbox])를 사용합니다.
 
-2. **Workload type**: use either a [JobSet][k8s-jobset] or an [indexed Job][k8s-indexed-job]. Each replica corresponds to one JAX process.
+2. **워크로드 유형**: [JobSet][k8s-jobset]이나 [인덱스된 잡(indexed Job)][k8s-indexed-job]을 사용합니다. 각 레플리카는 JAX 프로세스 하나에 해당합니다.
 
-3. **Service account**: JAX needs permission to list the pods that belong to the job so that processes discover their peers. A minimal RBAC setup is provided in [examples/k8s/svc-acct.yaml][rbac-svc-acct].
+3. **서비스 어카운트**: 프로세스들이 피어를 찾으려면 JAX에 작업에 속한 파드를 나열할 권한이 필요합니다. 최소한의 RBAC 설정은 [examples/k8s/svc-acct.yaml][rbac-svc-acct]에 있습니다.
 
-Below is a [minimal JobSet][minimal-jobset] that launches two replicas. Replace the placeholders
-(image, GPU count, and any private registry secrets) with values that match your environment.
+다음은 레플리카 두 개를 실행하는 [최소한의 JobSet][minimal-jobset]입니다. 자리 표시자(이미지, GPU 수, 비공개 레지스트리 시크릿)를 여러분의 환경에 맞는 값으로 바꾸세요.
 
 ```yaml
 apiVersion: jobset.x-k8s.io/v1alpha2
@@ -347,7 +269,7 @@ spec:
             - name: null
             containers:
             - name: main
-              image: null  # e.g. ghcr.io/nvidia/jax:jax
+              image: null  # 예: ghcr.io/nvidia/jax:jax
               imagePullPolicy: Always
               resources:
                 limits:
@@ -367,7 +289,7 @@ spec:
                   assert len(jax.devices()) > len(jax.local_devices())
 ```
 
-Apply the manifest and watch the pods complete:
+매니페스트를 적용하고 파드가 완료되는 것을 지켜봅니다:
 
 ```bash
 $ kubectl apply -f example.yaml
@@ -377,7 +299,7 @@ jaxjob-workers-0-0-xpx8l   0/1     Completed   0          8m32s
 jaxjob-workers-0-1-ddkq8   0/1     Completed   0          8m32s
 ```
 
-When the job finishes, inspect the logs to confirm that every process saw all accelerators:
+작업이 끝나면 로그를 살펴보고 모든 프로세스가 가속기를 전부 인식했는지 확인합니다:
 
 ```bash
 $ kubectl logs -l jobset.sigs.k8s.io/jobset-name=jaxjob
@@ -387,92 +309,59 @@ $ kubectl logs -l jobset.sigs.k8s.io/jobset-name=jaxjob
 [CudaDevice(id=1)]
 ```
 
-Every pod should have the same set of global devices and a different set of local devices. At this point, you can replace the inline script with your real JAX program.
+모든 파드에서 전역 장치는 같고 로컬 장치는 서로 달라야 합니다. 이제 인라인 스크립트를 실제 JAX 프로그램으로 바꾸면 됩니다.
 
-Once the processes are set up, we can start building global {class}`jax.Array`s
-and running computations. The remaining Python code examples in this tutorial
-are meant to be run on all processes simultaneously, after running
-{func}`jax.distributed.initialize`.
+프로세스 설정이 끝나면 전역 {class}`jax.Array`를 만들고 계산을 실행할 수 있습니다. 이 튜토리얼의 나머지 Python 코드 예제는 {func}`jax.distributed.initialize`를 실행한 뒤 모든 프로세스에서 동시에 실행한다고 가정합니다.
 
-## Meshes can span processes and hosts
+## 메시는 여러 프로세스와 호스트에 걸쳐 있을 수 있습니다
 
-Programming multiple processes from JAX usually looks just like programming a
-single process, just with more devices. The main exceptions to this are around
-data coming in or out of JAX, e.g. when loading from external data sources.
-We'll first go over the basics of multi-process computations here, which largely
-look the same as their single-process counterparts. We'll go over some data
-loading fundamentals, i.e. how to create JAX Arrays from non-JAX sources, later
-in this doc.
+JAX에서 여러 프로세스를 프로그래밍하는 일은 장치가 더 많다는 점만 빼면 보통 단일 프로세스를 프로그래밍하는 일과 똑같습니다. 주된 예외는 외부 데이터 소스에서 불러올 때처럼 데이터가 JAX 안팎으로 오가는 부분입니다. 여기서는 먼저 단일 프로세스의 경우와 대체로 똑같은 멀티 프로세스 계산의 기초를 살펴봅니다. 데이터 로딩의 기초, 즉 JAX가 아닌 소스에서 JAX 배열을 만드는 방법은 이 문서의 뒷부분에서 다룹니다.
 
-Recall that a {class}`jax.sharding.Mesh` pairs an array of {class}`jax.Device`s with
-a sequence of names, with one name per array axis.
-Here's an example that directly constructs a `Mesh` using {func}`jax.devices()`
-to get devices from all processes:
+{class}`jax.sharding.Mesh`는 {class}`jax.Device` 배열과 이름 시퀀스를 짝지은 것이며, 배열의 축마다 이름이 하나씩 있다는 점을 떠올려 보세요. 다음은 {func}`jax.devices()`로 모든 프로세스의 장치를 가져와 `Mesh`를 직접 만드는 예제입니다:
 
 ```python
 from jax.sharding import Mesh
 mesh = Mesh(jax.devices(), ('a',))
 
-# much like
-mesh = jax.make_mesh((jax.device_count(),), ('a',))  # use this in practice
+# 다음과 비슷합니다
+mesh = jax.make_mesh((jax.device_count(),), ('a',))  # 실제로는 이 방법을 사용하세요
 ```
 
-In practice you should use the {func}`jax.make_mesh` helper, not only because
-it's simpler but also because it can choose more performant device orderings
-automatically; we spell out the `Mesh` constructor here to show what's going
-on. By default, `make_mesh` draws on all devices across processes, just like
-{func}`jax.devices()`.
+실제로는 {func}`jax.make_mesh` 헬퍼를 사용해야 합니다. 더 간단할 뿐만 아니라 성능이 더 좋은 장치 순서를 자동으로 선택할 수 있기 때문입니다. 여기서는 무슨 일이 일어나는지 보여 주기 위해 `Mesh` 생성자를 직접 썼습니다. 기본적으로 `make_mesh`는 {func}`jax.devices()`와 마찬가지로 모든 프로세스의 모든 장치를 사용합니다.
 
-### Meshes can have non-uniform communication bandwidth
+### 메시의 통신 대역폭은 균일하지 않을 수 있습니다
 
-When we scale out to larger GPU and TPU systems, the available communication bandwidth
-between devices in the mesh will no longer be uniform, and it is important to construct
-the mesh appropriately to ensure that the fastest, highest-bandwidth interconnects are
-used for the most communication-intensive operations.
+더 큰 GPU 및 TPU 시스템으로 확장하면 메시 안의 장치 간 통신 대역폭이 더 이상 균일하지 않습니다. 따라서 통신이 가장 많은 연산에 가장 빠르고 대역폭이 가장 높은 인터커넥트가 쓰이도록 메시를 적절히 구성하는 것이 중요합니다.
 
-JAX APIs use a TPU-derived nomenclature, with the fast interconnect between nearby chips
-denoted ICI (inter-chip interconnect), a collection of chips that are connected by ICI
-called a slice, and the slower interconnect used to communicate between slices called
-DCN (data-center network).
-All of these concepts apply equally to running on GPU, but the usual terminology on GPU is a little different:
+JAX API는 TPU에서 유래한 명명법을 사용합니다. 가까운 칩 사이의 빠른 인터커넥트는 ICI(inter-chip interconnect), ICI로 연결된 칩의 모음은 슬라이스(slice), 슬라이스 간 통신에 쓰이는 더 느린 인터커넥트는 DCN(data-center network)이라고 합니다. 이 개념은 모두 GPU에도 똑같이 적용되지만, GPU에서 흔히 쓰는 용어는 조금 다릅니다:
 
 | JAX/TPU | NVIDIA GPU                                 |
 | ------- | ------------------------------------------ |
 | ICI     | NVLink                                     |
-| DCN     | InfiniBand (IB), Ethernet, EFA, TCPXO, ... |
-| Slice   | NVLink domain (e.g. 18 hosts with 4 GPUs each in a GB200-NVL72 rack-scale system, 1 host with 8 GPUs in an HGX B200 NVL8 system, ...) |
+| DCN     | InfiniBand(IB), 이더넷, EFA, TCPXO 등 |
+| 슬라이스 | NVLink 도메인(예: GB200-NVL72 랙 스케일 시스템에서는 GPU가 4개씩 있는 호스트 18대, HGX B200 NVL8 시스템에서는 GPU가 8개인 호스트 1대 등) |
 
-JAX will automatically detect which devices belong to which slices during
-{func}`jax.distributed.initialize` and assign `slice_index` values to the
-devices accordingly.
+JAX는 {func}`jax.distributed.initialize`를 실행하는 동안 어떤 장치가 어느 슬라이스에 속하는지 자동으로 감지하고, 그에 따라 장치에 `slice_index` 값을 할당합니다.
 
-If you are using devices within a single slice (NVLink domain), it is sufficient to use
-{func}`jax.make_mesh`.
+단일 슬라이스(NVLink 도메인) 안의 장치만 사용한다면 {func}`jax.make_mesh`로 충분합니다.
 
-If you are using a larger mesh of devices that spans multiple slices, use
-{func}`jax.experimental.mesh_utils.create_hybrid_device_mesh`. For example:
+여러 슬라이스에 걸친 더 큰 장치 메시를 사용한다면 {func}`jax.experimental.mesh_utils.create_hybrid_device_mesh`를 사용하세요. 예를 들면 다음과 같습니다:
 
 ```python
 Mesh(create_hybrid_device_mesh((1, devices_per_slice), (num_slices, 1)), axis_names=("dcn", "ici"))
 ```
 
-will produce a mesh that maps the `dcn` axis to DCN interconnect and the `ici` axis to
-ICI interconnect. ({func}`jax.make_mesh` raises an error for multi-slice topologies.)
+이렇게 하면 `dcn` 축은 DCN 인터커넥트에, `ici` 축은 ICI 인터커넥트에 매핑하는 메시가 만들어집니다. ({func}`jax.make_mesh`는 여러 슬라이스로 이루어진 토폴로지에서 오류를 발생시킵니다.)
 
 ```{warning}
-On popular GPU systems such as NVIDIA DGX H100 (A3 instances on GCP, P5 on AWS, ...),
-each node is a single NVLink domain, so even a two-node job is a multi-slice device mesh.
+NVIDIA DGX H100(GCP의 A3 인스턴스, AWS의 P5 등) 같은 널리 쓰이는 GPU 시스템에서는 각 노드가 하나의 NVLink 도메인이므로, 노드가 두 개뿐인 작업도 여러 슬라이스에 걸친 장치 메시가 됩니다.
 ```
 
-Reshaping `jax.devices()` to the desired shape will not reliably give good performance;
-use the helper functions described above.
+`jax.devices()`를 원하는 형태로 바꾸기만 해서는 좋은 성능이 안정적으로 나오지 않습니다. 위에서 설명한 헬퍼 함수를 사용하세요.
 
-## Arrays and computations can be distributed across hosts
+## 배열과 계산을 여러 호스트에 분산할 수 있습니다
 
-Once we have a multi-process mesh, we can shard arrays over it by using it in a
-{class}`jax.sharding.Sharding`. There are a few ways to
-efficiently build process-spanning arrays, detailed in the last section, but for
-now we'll stick to `jax.device_put` for simplicity:
+멀티 프로세스 메시가 있으면 이를 {class}`jax.sharding.Sharding`에 사용하여 배열을 메시에 샤딩할 수 있습니다. 여러 프로세스에 걸친 배열을 효율적으로 만드는 방법은 몇 가지가 있으며 마지막 섹션에서 자세히 설명합니다. 지금은 단순하게 `jax.device_put`만 사용하겠습니다:
 
 ```python
 arr = jax.device_put(jnp.ones((32, 32)), NamedSharding(mesh, P('a')))
@@ -480,7 +369,7 @@ if jax.process_index() == 0:
   jax.debug.visualize_array_sharding(arr)
 ```
 
-On process 0, this is printed:
+프로세스 0에서는 다음과 같이 출력됩니다:
 
 ```
 ┌───────────────────────┐
@@ -518,31 +407,31 @@ On process 0, this is printed:
 └───────────────────────┘
 ```
 
-Let's try a slightly more interesting computation!
+조금 더 흥미로운 계산을 해 봅시다!
 
 ```python
-# Auto axis types: let the compiler choose shardings for intermediates
+# Auto 축 타입: 중간값의 샤딩을 컴파일러가 선택하게 합니다
 mesh = jax.make_mesh((jax.device_count() // 2, 2), ('a', 'b'),
                      axis_types=(jax.sharding.AxisType.Auto,) * 2)
 
 def device_put(x, spec):
   return jax.device_put(x, NamedSharding(mesh, spec))
 
-# construct global arrays by sharding over the global mesh
+# 전역 메시에 샤딩하여 전역 배열을 만듭니다
 x = device_put(jnp.ones((4096, 2048)), P('a', 'b'))
 y = device_put(jnp.ones((2048, 4096)), P('b', None))
 
-# run a distributed matmul
+# 분산 행렬 곱셈을 실행합니다
 z = jax.nn.relu(x @ y)
 
-# inspect the sharding of the result
+# 결과의 샤딩을 살펴봅니다
 if jax.process_index() == 0:
   jax.debug.visualize_array_sharding(z)
   print()
   print(z.sharding)
 ```
 
-On process 0, this is printed:
+프로세스 0에서는 다음과 같이 출력됩니다:
 
 ```
 ┌───────────────────────┐
@@ -566,46 +455,23 @@ On process 0, this is printed:
 NamedSharding(mesh=Mesh('a': 8, 'b': 2, axis_types=(Auto, Auto)), spec=P('a',), memory_kind=device)
 ```
 
-Here, just from evaluating `x @ y` on all processes, XLA is automatically
-generating and running a distributed matrix multiplication. The result is
-sharded against the mesh like `P('a', None)`, since in this case the matmul
-included a `psum` over the `'b'` axis. (With the default explicit axis types,
-`x @ y` would instead raise an error asking for an `out_sharding`, since both
-operands are sharded along the contracting dimension; see
-{ref}`jax-201-sharding`.)
+여기서는 모든 프로세스에서 `x @ y`를 평가하기만 해도 XLA가 분산 행렬 곱셈을 자동으로 생성하고 실행합니다. 이 경우 행렬 곱셈에 `'b'` 축에 대한 `psum`이 포함되므로, 결과는 메시에 `P('a', None)`과 같이 샤딩됩니다. (기본값인 명시적 축 타입을 사용하면, 두 피연산자가 모두 축약되는 차원을 따라 샤딩되어 있으므로 `x @ y`는 대신 `out_sharding`을 지정하라는 오류를 발생시킵니다. {ref}`jax-201-sharding`을 참고하세요.)
 
 ```{warning}
-When applying JAX computations to process-spanning arrays, to avoid deadlocks
-and hangs, **all processes with participating devices must run the
-same computation in the same order**. That's because the computation may
-involve collective communication barriers. If a device over which an array is
-sharded does not join in the collective because its controller didn't issue the
-same computation, the other devices are left waiting. For example, if only the
-first three processes evaluated `x @ y`, while the last process evaluated `y @
-x`, the computation would likely hang indefinitely. This assumption (that
-computations on process-spanning arrays are run on all participating processes
-in the same order) is mostly unchecked.
+여러 프로세스에 걸친 배열에 JAX 계산을 적용할 때 교착 상태(deadlock)와 멈춤을 피하려면, **참여하는 장치가 있는 모든 프로세스가 같은 계산을 같은 순서로 실행해야 합니다**. 계산에 집합 통신 배리어가 포함될 수 있기 때문입니다. 배열이 샤딩된 장치 중 하나가 컨트롤러가 같은 계산을 실행하지 않아 집합 연산에 참여하지 않으면, 다른 장치들은 계속 기다리게 됩니다. 예를 들어 처음 세 프로세스만 `x @ y`를 평가하고 마지막 프로세스는 `y @ x`를 평가한다면, 계산은 무한정 멈출 가능성이 큽니다. 이 가정(여러 프로세스에 걸친 배열에 대한 계산은 모든 참여 프로세스에서 같은 순서로 실행된다는 것)은 대부분 검사되지 않습니다.
 
-So the easiest way to avoid deadlocks in multi-process JAX is to run the same
-Python code on every process, and beware of any control flow that depends on
-{func}`jax.process_index()` and includes communication.
+따라서 멀티 프로세스 JAX에서 교착 상태를 피하는 가장 쉬운 방법은 모든 프로세스에서 같은 Python 코드를 실행하고, {func}`jax.process_index()`에 의존하면서 통신을 포함하는 제어 흐름을 조심하는 것입니다.
 ```
 
-If a process-spanning array is sharded over devices on different processes, it
-is an error to perform operations on the array that require the data to be
-available locally to a process, like converting it to a NumPy array. For
-example, if we run `np.asarray(z)` in the preceding example, we see
+여러 프로세스에 걸친 배열이 서로 다른 프로세스의 장치에 샤딩되어 있다면, NumPy 배열로 변환하는 것처럼 데이터가 프로세스 로컬에 있어야 하는 연산을 수행하면 오류가 발생합니다. 예를 들어 앞의 예제에서 `np.asarray(z)`를 실행하면 다음과 같은 메시지가 나옵니다.
 
 ```
 RuntimeError: Fetching value for `jax.Array` that spans non-addressable (non process local) devices is not possible. You can use `jax.experimental.multihost_utils.process_allgather` to print the global array or use `.addressable_shards` method of jax.Array to inspect the addressable (process local) shards.
 ```
 
-(Printing such an array doesn't raise an error, but shows only its shape and
-dtype, like `Array(shape=(4096, 4096), dtype=float32)`.)
+(이런 배열을 출력하면 오류가 발생하지는 않지만, `Array(shape=(4096, 4096), dtype=float32)`처럼 형태와 dtype만 표시됩니다.)
 
-To fetch the full array value, we must first ensure it's replicated over
-processes (but not necessarily over each process's local devices), e.g. using
-`jax.device_put`. In the above example, we can write at the end:
+전체 배열 값을 가져오려면 먼저 `jax.device_put` 등을 사용해 배열이 모든 프로세스에 복제되도록 해야 합니다(각 프로세스의 로컬 장치 전체에 복제할 필요는 없습니다). 위의 예제라면 끝에 다음과 같이 쓰면 됩니다:
 
 ```python
 w = device_put(z, P(None, None))
@@ -613,28 +479,15 @@ if jax.process_index() == 0:
   print(np.asarray(w))
 ```
 
-Be careful not to write the {func}`jax.device_put` under the `if process_index()
-== 0`, because that would lead to a deadlock as only process 0 initiates the
-collective communication and waits indefinitely for the other processes.
-The {mod}`jax.experimental.multihost_utils` module has some functions that
-make it easier to process global {class}`jax.Array`s (e.g.,
-{func}`jax.experimental.multihost_utils.process_allgather`).
+{func}`jax.device_put`을 `if process_index() == 0` 아래에 쓰지 않도록 주의하세요. 그러면 프로세스 0만 집합 통신을 시작하고 다른 프로세스를 무한정 기다리므로 교착 상태에 빠집니다. {mod}`jax.experimental.multihost_utils` 모듈에는 전역 {class}`jax.Array`를 더 쉽게 다룰 수 있게 해 주는 함수들이 있습니다(예: {func}`jax.experimental.multihost_utils.process_allgather`).
 
-Alternatively, to print or otherwise perform Python operations on only
-process-local data, we can access `z.addressable_shards`. Accessing that
-attribute does not require any communication, so any subset of processes can do
-it without needing the others. That attribute is not available under a
-{func}`jax.jit`.
+또는 프로세스 로컬 데이터만 출력하거나 그 데이터에 Python 연산을 수행하려면 `z.addressable_shards`에 접근하면 됩니다. 이 속성에 접근하는 데에는 통신이 필요 없으므로, 일부 프로세스가 다른 프로세스 없이 접근해도 됩니다. 이 속성은 {func}`jax.jit` 안에서는 사용할 수 없습니다.
 
-### Running on a subset of devices
+### 일부 장치에서 실행하기
 
-In the above examples, we used global meshes over all devices. Multi-controller
-JAX also supports meshes over just a subset of devices, which is useful for
-running different computations concurrently on different devices.
+위의 예제에서는 모든 장치에 걸친 전역 메시를 사용했습니다. 멀티 컨트롤러 JAX는 일부 장치만으로 이루어진 메시도 지원하며, 이는 서로 다른 장치에서 서로 다른 계산을 동시에 실행할 때 유용합니다.
 
-Let's define a mesh that includes just half of the global devices and
-place some data on it. We'll use the `devices` arg of `jax.make_mesh` to
-indicate which devices to use.
+전역 장치의 절반만 포함하는 메시를 정의하고 여기에 데이터를 배치해 봅시다. `jax.make_mesh`의 `devices` 인자로 사용할 장치를 지정합니다.
 
 ```python
 num_devices = jax.device_count() // 2
@@ -646,20 +499,20 @@ sharding = NamedSharding(mesh, P('a'))
 data = np.arange(64).reshape((8, 8))
 x = jax.device_put(data, sharding)
 
-# inspect the sharding of the result
+# 결과의 샤딩을 살펴봅니다
 if jax.process_index() == 0:
   jax.debug.visualize_array_sharding(x)
   print()
   print(x.sharding)
 
-# inspect the data local to each host
+# 각 호스트에 로컬인 데이터를 살펴봅니다
 print(f"Devices attached to process {jax.process_index()}: {jax.local_devices()}")
 print(f"Addressable data for process {jax.process_index()}:")
 for shard in x.addressable_shards:
   print(f"device {shard.device} has local data {shard.data}")
 ```
 
-The sharding, again on a four-host `v5litepod-16`, looks like this:
+이번에도 호스트가 4대인 `v5litepod-16`에서 샤딩은 다음과 같습니다:
 
 ```
 ┌───────────────────────┐
@@ -683,9 +536,7 @@ The sharding, again on a four-host `v5litepod-16`, looks like this:
 NamedSharding(mesh=Mesh('a': 8, axis_types=(Explicit,)), spec=P('a',), memory_kind=device)
 ```
 
-Only processes 2 and 3 have local devices in the sharding; processes 0 and 1
-don't participate. Since process 0 has no addressable data in the array, it
-prints the following:
+이 샤딩에는 프로세스 2와 3만 로컬 장치가 있고, 프로세스 0과 1은 참여하지 않습니다. 프로세스 0에는 이 배열의 주소 지정 가능한 데이터가 없으므로 다음과 같이 출력합니다:
 
 ```
 Devices attached to process 0: [TpuDevice(id=0, process_index=0, coords=(0,0,0), core_on_chip=0), TpuDevice(id=1, process_index=0, coords=(1,0,0), core_on_chip=0), TpuDevice(id=4, process_index=0, coords=(0,1,0), core_on_chip=0), TpuDevice(id=5, process_index=0, coords=(1,1,0), core_on_chip=0)]
@@ -693,8 +544,7 @@ Devices attached to process 0: [TpuDevice(id=0, process_index=0, coords=(0,0,0),
 Addressable data for process 0:
 ```
 
-Process 1 prints something similar. Process 3, on the other hand, has half of
-the array's data on its local devices, so it prints the following:
+프로세스 1도 비슷하게 출력합니다. 반면 프로세스 3의 로컬 장치에는 배열 데이터의 절반이 있으므로 다음과 같이 출력합니다:
 
 ```
 Devices attached to process 3: [TpuDevice(id=10, process_index=3, coords=(2,2,0), core_on_chip=0), TpuDevice(id=11, process_index=3, coords=(3,2,0), core_on_chip=0), TpuDevice(id=14, process_index=3, coords=(2,3,0), core_on_chip=0), TpuDevice(id=15, process_index=3, coords=(3,3,0), core_on_chip=0)]
@@ -705,115 +555,97 @@ device TPU_15(process=3,(3,3,0,0)) has local data [[32 33 34 35 36 37 38 39]]
 device TPU_14(process=3,(2,3,0,0)) has local data [[40 41 42 43 44 45 46 47]]
 ```
 
-Now let's run the same computation as in `toy.py` above with this array as
-input. This time, only the devices attached to processes 2 and 3
-participate, and the collective `jnp.sum` replicates the result across only
-those devices.
+이제 이 배열을 입력으로 사용해 위의 `toy.py`와 같은 계산을 실행해 봅시다. 이번에는 프로세스 2와 3에 연결된 장치만 참여하며, 집합 연산인 `jnp.sum`은 해당 장치에만 결과를 복제합니다.
 
 ```python
 result = jnp.sum(jnp.sin(x))
 print(f"process={jax.process_index()} got result: {result!r}")
 ```
 
-Process 2 (and 3) can print the result:
+프로세스 2(와 3)는 결과를 출력할 수 있습니다:
 ```
 process=2 got result: Array(0.09658563, dtype=float32)
 ```
 
-Processes 0 and 1 have no participating devices, so they don't have local
-copies of the result. Process 0 prints
+프로세스 0과 1에는 참여하는 장치가 없으므로 결과의 로컬 사본이 없습니다. 프로세스 0은 다음을 출력합니다.
 ```
 process=0 got result: Array(shape=(), dtype=float32)
 ```
 
-Keep in mind that each process must apply the same operations in the same order
-*in processes that participate in the sharding*. In previous examples, all
-processes participated. In this example, we could have run the computation only
-in processes 2 and 3, but applying it in non-participating processes is fine
-too and will produce an array with no local data, as in process 0 above.
+*샤딩에 참여하는 프로세스에서는* 각 프로세스가 같은 연산을 같은 순서로 적용해야 한다는 점을 기억하세요. 이전 예제에서는 모든 프로세스가 참여했습니다. 이 예제에서는 프로세스 2와 3에서만 계산을 실행해도 되지만, 참여하지 않는 프로세스에서 실행해도 문제없습니다. 이 경우 위의 프로세스 0처럼 로컬 데이터가 없는 배열이 만들어집니다.
 
-### Transferring data across processes with `jax.device_put`
+### `jax.device_put`으로 프로세스 간 데이터 전송하기
 
-{func}`jax.device_put` can transfer data between devices across processes. As
-with cross-process collectives, the data is transferred via high-speed
-networking links like TPU ICI or NVLink when available. Cross-process
-{func}`jax.device_put` must be called on all hosts that participate in either
-the source or destination sharding.
+{func}`jax.device_put`은 서로 다른 프로세스의 장치 간에도 데이터를 전송할 수 있습니다. 프로세스 간 집합 연산과 마찬가지로, 데이터는 TPU ICI나 NVLink 같은 고속 네트워크 링크가 있으면 이를 통해 전송됩니다. 프로세스 간 {func}`jax.device_put`은 원본 샤딩이나 대상 샤딩에 참여하는 모든 호스트에서 호출해야 합니다.
 
-An example use case is a pipeline-parallel program where each stage runs on a
-different set of devices. After the first stage completes, use
-{func}`jax.device_put` to transfer the result to another set of devices for the
-next stage of the pipeline. Here's a simple illustration:
+각 스테이지가 서로 다른 장치 집합에서 실행되는 파이프라인 병렬 프로그램이 한 가지 사용 사례입니다. 첫 번째 스테이지가 끝나면 {func}`jax.device_put`을 사용해 파이프라인의 다음 스테이지를 위한 다른 장치 집합으로 결과를 전송합니다. 다음은 이를 보여 주는 간단한 예입니다:
 
 ```python
-# Create a sharding that contains half of the global devices for the first
-# stage of the pipeline.
+# 파이프라인의 첫 번째 스테이지를 위해 전역 장치의 절반을 포함하는
+# 샤딩을 만듭니다.
 num_devices = jax.device_count() // 2
 mesh_first_half = jax.make_mesh((num_devices,), ('a',),
                                 devices=jax.devices()[:num_devices],
                                 axis_types=(jax.sharding.AxisType.Explicit,))
 sharding_first_half = NamedSharding(mesh_first_half, P('a'))
 
-# Create a sharding that contains the other half of the devices.
+# 나머지 절반의 장치를 포함하는 샤딩을 만듭니다.
 mesh_second_half = jax.make_mesh((num_devices,), ('a',),
                                  devices=jax.devices()[num_devices:],
                                  axis_types=(jax.sharding.AxisType.Explicit,))
 sharding_second_half = NamedSharding(mesh_second_half, P('a'))
 
-# Place the input data on the first mesh.
+# 입력 데이터를 첫 번째 메시에 배치합니다.
 data = np.arange(64).reshape((8, 8))
 x = jax.device_put(data, sharding_first_half)
 
-# `f` is the first stage of the pipeline.
+# `f`는 파이프라인의 첫 번째 스테이지입니다.
 @jax.jit
 def f(x):
-  # Arbitrary JAX computation.
+  # 임의의 JAX 계산.
   return x
 
-# `g` is the second stage of the pipeline
+# `g`는 파이프라인의 두 번째 스테이지입니다
 @jax.jit
 def g(x):
-  # More JAX operations.
+  # 추가 JAX 연산.
   return x
 
-# Run the first stage on the first set of devices.
+# 첫 번째 장치 집합에서 첫 번째 스테이지를 실행합니다.
 y = f(x)
 
-# Transfer the data to the second set of devices.
-# `device_put` must be called in all processes that participate in either
-# `y.sharding` or `sharding_second_half`, so it's important to call `y = f(x)`
-# in all processes -- not just those that participate in the first stage -- so
-# that we always have a reference to `y`.
+# 두 번째 장치 집합으로 데이터를 전송합니다.
+# `device_put`은 `y.sharding`이나 `sharding_second_half`에 참여하는
+# 모든 프로세스에서 호출해야 합니다. 따라서 항상 `y`에 대한 참조를
+# 갖도록, 첫 번째 스테이지에 참여하는 프로세스뿐만 아니라 모든
+# 프로세스에서 `y = f(x)`를 호출하는 것이 중요합니다.
 z = jax.device_put(y, sharding_second_half)
 
-# Run the second stage on the second set of devices.
+# 두 번째 장치 집합에서 두 번째 스테이지를 실행합니다.
 result = g(z)
 ```
 
-Thanks to JAX's {ref}`asynchronous dispatch <jax-201-async-dispatch>`, {func}`jax.jit` functions and/or
-{func}`jax.device_put`s running on different devices will run in parallel if
-their inputs are ready. We can take advantage of this to implement a very
-simple example of microbatched pipeline parallelism:
+JAX의 {ref}`비동기 디스패치 <jax-201-async-dispatch>` 덕분에, 서로 다른 장치에서 실행되는 {func}`jax.jit` 함수와 {func}`jax.device_put`은 입력이 준비되어 있으면 병렬로 실행됩니다. 이를 활용하면 마이크로배치(microbatch) 방식의 파이프라인 병렬 처리를 아주 간단하게 구현할 수 있습니다:
 
 ```python
-# Pipeline stage functions. Each stage runs on the first local device of a
-# different process, so every hop between stages is a cross-process transfer.
-# (`jax.devices()` is sorted by process, so `jax.devices()[:4]` would typically
-# put all four stages on process 0.) Assumes at least 4 processes.
+# 파이프라인 스테이지 함수입니다. 각 스테이지는 서로 다른 프로세스의 첫 번째
+# 로컬 장치에서 실행되므로, 스테이지 사이의 이동은 모두 프로세스 간 전송입니다.
+# (`jax.devices()`는 프로세스 순으로 정렬되므로, `jax.devices()[:4]`를 쓰면 보통
+# 네 스테이지가 모두 프로세스 0에 놓입니다.) 프로세스가 4개 이상이라고 가정합니다.
 pipeline_stages = [f, g, f, g]
 devices = [jax.local_devices(process_index=i)[0]
            for i in range(len(pipeline_stages))]
 
 microbatches = [np.arange(512**2).reshape((512, 512)) for _ in range(12)]
 
-# Each microbatch is enqueued on each device sequentially, but each device
-# conceptually has an independent queue of computations and transfers which can
-# run in parallel across queues. For example, because there are no data
-# dependencies between the microbatches, the first stage's device will
-# immediately start a new microbatch once the previous is finished, overlapping
-# with the `device_put` to the second stage's device. Like any cross-process
-# `device_put`, this loop runs in every process, including processes that host
-# none of the stage devices.
+# 각 마이크로배치는 각 장치의 대기열에 순차적으로 추가되지만, 각 장치에는
+# 개념적으로 독립된 계산 및 전송 대기열이 있어서 대기열끼리는 병렬로
+# 실행될 수 있습니다. 예를 들어 마이크로배치 사이에는 데이터 의존성이
+# 없으므로, 첫 번째 스테이지의 장치는 이전 마이크로배치가 끝나는 즉시
+# 새 마이크로배치를 시작하며, 이는 두 번째 스테이지의 장치로 보내는
+# `device_put`과 겹쳐서 실행됩니다. 프로세스 간 `device_put`이 모두 그렇듯
+# 이 반복문은 스테이지 장치가 하나도 없는 프로세스를 포함해 모든
+# 프로세스에서 실행됩니다.
 results = []
 for mb in microbatches:
   for d, s in zip(devices, pipeline_stages):
@@ -822,78 +654,57 @@ for mb in microbatches:
   results.append(mb)
 ```
 
-Cross-process {func}`jax.device_put` needs a backend that supports
-cross-host transfers, like TPU or GPU, or else DCN-based transfers enabled with
-the `jax_cross_host_transfer_socket_address` flag. It's also currently
-supported only when the source and destination shardings contain the same
-number of devices and have the same shard shapes. If you're finding this overly restrictive, please file a
-[GitHub issue](https://github.com/jax-ml/jax/issues).
+프로세스 간 {func}`jax.device_put`에는 TPU나 GPU처럼 호스트 간 전송을 지원하는 백엔드가 필요하며, 그렇지 않다면 `jax_cross_host_transfer_socket_address` 플래그로 DCN 기반 전송을 활성화해야 합니다. 또한 현재는 원본 샤딩과 대상 샤딩의 장치 수가 같고 샤드 형태도 같을 때만 지원됩니다. 이 제약이 지나치다고 느껴진다면 [GitHub 이슈](https://github.com/jax-ml/jax/issues)를 등록해 주세요.
 
-## Making process-spanning arrays from external data
+## 외부 데이터로 여러 프로세스에 걸친 배열 만들기
 
-There are three main ways to create process-spanning {class}`jax.Array`s from
-external data sources (e.g. NumPy arrays from a data loader):
+외부 데이터 소스(예: 데이터 로더의 NumPy 배열)로 여러 프로세스에 걸친 {class}`jax.Array`를 만드는 주요 방법은 세 가지입니다:
 
-1. Create or load the full array on all processes, then shard onto devices using
-   {func}`jax.device_put`;
+1. 모든 프로세스에서 전체 배열을 만들거나 불러온 다음, {func}`jax.device_put`으로 장치에 샤딩합니다.
 
-2. Create or load on each process an array representing just the data that will
-   be locally sharded and stored on that process's devices, then shard onto
-   devices using {func}`jax.make_array_from_process_local_data`;
+2. 각 프로세스에서 해당 프로세스의 장치에 샤딩되어 저장될 데이터만 담은 배열을 만들거나 불러온 다음, {func}`jax.make_array_from_process_local_data`로 장치에 샤딩합니다.
 
-3. Create or load on each process's devices separate arrays, each representing
-   the data to be stored on that device, then assemble them without any data
-   movement using {func}`jax.make_array_from_single_device_arrays`.
+3. 각 프로세스의 장치마다 그 장치에 저장될 데이터를 담은 별도의 배열을 만들거나 불러온 다음, {func}`jax.make_array_from_single_device_arrays`로 데이터 이동 없이 조립합니다.
 
-The latter two are most often used in practice, since it's often too expensive
-to materialize the full global data in every process.
+모든 프로세스에서 전체 전역 데이터를 실체화하는 것은 비용이 너무 큰 경우가 많으므로, 실제로는 뒤의 두 방법이 가장 많이 쓰입니다.
 
-The toy example above uses {func}`jax.device_put`.
+위의 간단한 예제는 {func}`jax.device_put`을 사용합니다.
 
-{func}`jax.make_array_from_process_local_data` is often used for distributed data
-loading. It's not as general as {func}`jax.make_array_from_single_device_arrays`,
-because it doesn't directly specify which slice of the process-local data goes
-on each local device. This is convenient when loading data-parallel batches,
-because it doesn't matter exactly which microbatch goes on each device. For
-example:
+{func}`jax.make_array_from_process_local_data`는 분산 데이터 로딩에 자주 쓰입니다. 프로세스 로컬 데이터의 어느 슬라이스가 각 로컬 장치로 가는지 직접 지정하지 않으므로 {func}`jax.make_array_from_single_device_arrays`만큼 범용적이지는 않습니다. 하지만 데이터 병렬 배치를 불러올 때는 어떤 마이크로배치가 어느 장치로 가는지가 정확히 중요하지 않으므로 편리합니다. 예를 들면 다음과 같습니다:
 
 ```python
-# target (micro)batch size across the whole cluster
+# 클러스터 전체의 목표 (마이크로)배치 크기
 batch_size = 1024
-# how many examples each process should load per batch
+# 각 프로세스가 배치마다 불러와야 하는 예제 수
 per_process_batch_size = batch_size // jax.process_count()
-# how many examples each device will process per batch
+# 각 장치가 배치마다 처리할 예제 수
 per_device_batch_size = batch_size // jax.device_count()
 
-# make a data-parallel mesh and sharding
+# 데이터 병렬 메시와 샤딩을 만듭니다
 mesh = jax.make_mesh((jax.device_count(),), ('batch',))
 sharding = NamedSharding(mesh, P('batch'))
 
-# our "data loader": each process loads a different set of "examples".
+# 데이터 로더를 흉내 냅니다. 각 프로세스가 서로 다른 예제 집합을 불러옵니다.
 process_batch = np.random.rand(per_process_batch_size, 2048, 42)
 
-# assemble a global array containing the per-process batches from all processes
+# 모든 프로세스의 프로세스별 배치를 담은 전역 배열을 조립합니다
 global_batch = jax.make_array_from_process_local_data(sharding, process_batch)
 
-# sanity check that everything got sharded correctly
+# 모든 데이터가 올바르게 샤딩되었는지 확인합니다
 assert global_batch.shape[0] == batch_size
 assert process_batch.shape[0] == per_process_batch_size
 assert global_batch.addressable_shards[0].data.shape[0] == per_device_batch_size
 ```
 
-{func}`jax.make_array_from_single_device_arrays` is the most general way to
-build a process-spanning array. It's often used after performing
-{func}`jax.device_put`s to send each device its required data. This is the
-lowest-level option, since all data movement is performed manually (via e.g.
-{func}`jax.device_put`). Here's an example:
+{func}`jax.make_array_from_single_device_arrays`는 여러 프로세스에 걸친 배열을 만드는 가장 범용적인 방법입니다. 보통 {func}`jax.device_put`으로 각 장치에 필요한 데이터를 보낸 뒤에 사용합니다. 모든 데이터 이동을 ({func}`jax.device_put` 등으로) 직접 수행하므로 가장 저수준의 방법입니다. 다음은 그 예입니다:
 
 ```python
 shape = (jax.process_count(), jax.local_device_count())
 mesh = jax.make_mesh(shape, ('i', 'j'))
 sharding = NamedSharding(mesh, P('i', 'j'))
 
-# manually create per-device data equivalent to np.arange(jax.device_count())
-# i.e. each device will get a single scalar value from 0..N
+# np.arange(jax.device_count())에 해당하는 장치별 데이터를 직접 만듭니다
+# 즉, 각 장치는 0..N 중 스칼라 값 하나를 받습니다
 local_arrays = [
     jax.device_put(
         jnp.array([[jax.process_index() * jax.local_device_count() + i]]),
@@ -901,21 +712,19 @@ local_arrays = [
     for i, device in enumerate(jax.local_devices())
 ]
 
-# assemble a global array from the local_arrays across all processes
+# 모든 프로세스의 local_arrays로 전역 배열을 조립합니다
 global_array = jax.make_array_from_single_device_arrays(
     shape=shape,
     sharding=sharding,
     arrays=local_arrays)
 
-# sanity check
+# 확인
 assert (np.all(
     jax.experimental.multihost_utils.process_allgather(global_array) ==
     np.arange(jax.device_count()).reshape(global_array.shape)))
 ```
 
-All of these methods can also be used to create arrays that span only a subset
-of processes. For example, we can use {func}`jax.make_array_from_single_device_arrays`
-to create an array spanning the devices on processes 0 and 1:
+이 방법들은 모두 일부 프로세스에만 걸친 배열을 만드는 데에도 사용할 수 있습니다. 예를 들어 {func}`jax.make_array_from_single_device_arrays`를 사용해 프로세스 0과 1의 장치에 걸친 배열을 만들 수 있습니다:
 
 ```python
 num_participating_processes = 2
@@ -927,7 +736,7 @@ mesh = jax.make_mesh(shape, ('i', 'j'),
                      devices=devices)
 sharding = NamedSharding(mesh, P('i', 'j'))
 
-# manually create per-device data in processes 0 and 1.
+# 프로세스 0과 1에서 장치별 데이터를 직접 만듭니다.
 if jax.process_index() in (0, 1):
   local_arrays = [
       jax.device_put(
@@ -938,14 +747,14 @@ if jax.process_index() in (0, 1):
 else:
   local_arrays = []
 
-# assemble an array from the local_arrays across processes 0 and 1
+# 프로세스 0과 1의 local_arrays로 배열을 조립합니다
 array = jax.make_array_from_single_device_arrays(
     shape=shape,
     sharding=sharding,
     arrays=local_arrays,
     dtype=jnp.int32)
 
-# sanity check
+# 확인
 if jax.process_index() in (0, 1):
   for shard in array.addressable_shards:
     assert shard.data.size == 1
