@@ -14,31 +14,31 @@ kernelspec:
 
 (jax-401-ffi)=
 
-# Foreign function interface (FFI)
+# 외부 함수 인터페이스(FFI)
 
 <!--* freshness: { reviewed: '2026-07-10' } *-->
 
-_The later sections of this tutorial, which add custom transformation rules, use the experimental `jax.experimental.hijax` API._
+*이 튜토리얼의 후반부에서는 커스텀 변환 규칙을 추가하기 위해 실험적 API인 `jax.experimental.hijax`를 사용합니다.*
 
-While a wide range of numerical operations can be easily and efficiently implemented using JAX's built-in `jax.numpy` and `jax.lax` interfaces, it can sometimes be useful to explicitly call out to external compiled libraries via a "foreign function interface" (FFI).
-This can be particularly useful when particular operations have been previously implemented in an optimized C or CUDA library, and it would be non-trivial to reimplement these computations directly using JAX, but it can also be useful for optimizing runtime or memory performance of JAX programs.
-That being said, the FFI should typically be considered a last resort option because the XLA compiler that sits in the backend, or the Pallas kernel language, which provides lower level control, typically produce performant code with a lower development and maintenance cost.
+다양한 수치 연산을 JAX에 내장된 `jax.numpy`와 `jax.lax` 인터페이스로 쉽고 효율적으로 구현할 수 있지만, 때로는 "외부 함수 인터페이스(foreign function interface, FFI)"를 통해 외부의 컴파일된 라이브러리를 명시적으로 호출하는 편이 유용합니다.
+특정 연산이 이미 최적화된 C 또는 CUDA 라이브러리로 구현되어 있고 이를 JAX로 직접 다시 구현하기가 만만치 않을 때 특히 유용하며, JAX 프로그램의 실행 시간이나 메모리 성능을 최적화하는 데에도 도움이 됩니다.
+그렇긴 하지만 FFI는 보통 최후의 수단으로 여겨야 합니다. 백엔드에 있는 XLA 컴파일러나 더 낮은 수준의 제어를 제공하는 Pallas 커널 언어가 대체로 더 적은 개발 및 유지보수 비용으로 성능 좋은 코드를 만들어 내기 때문입니다.
 
-One point that should be taken into account when considering use of the FFI is that _JAX doesn't automatically know how to differentiate through foreign functions_.
-This means that if you want to use JAX's autodifferentiation capabilities alongside a foreign function, you'll also need to provide an implementation of the relevant differentiation rules.
-We will discuss some possible approaches below, but it is important to note this limitation up front.
+FFI 사용을 고려할 때 염두에 두어야 할 점이 하나 있습니다. *JAX는 외부 함수를 미분하는 방법을 자동으로 알지 못합니다*.
+따라서 외부 함수와 함께 JAX의 자동 미분 기능을 사용하려면 해당하는 미분 규칙의 구현도 직접 제공해야 합니다.
+아래에서 가능한 접근 방식을 몇 가지 살펴보겠지만, 이 제약은 미리 짚어 둘 필요가 있습니다.
 
-JAX's FFI support is provided in two parts:
+JAX의 FFI 지원은 두 부분으로 제공됩니다:
 
-1. A header-only C++ library from XLA which is packaged as part of JAX as of v0.4.29 or available from the [openxla/xla](https://github.com/openxla/xla) project, and
-2. A Python front end, available in the `jax.ffi` submodule.
+1. XLA의 헤더 전용 C++ 라이브러리. v0.4.29부터 JAX에 함께 패키징되어 있으며, [openxla/xla](https://github.com/openxla/xla) 프로젝트에서도 구할 수 있습니다.
+2. `jax.ffi` 서브모듈로 제공되는 Python 프런트엔드.
 
-In this tutorial we demonstrate the use of both of these components using a simple example, and then go on to discuss some lower-level extensions for more complicated use cases.
-We start by presenting the FFI on CPU, and discuss generalizations to GPU or multi-device environments below.
+이 튜토리얼에서는 간단한 예제로 두 구성 요소의 사용법을 보여 주고, 이어서 더 복잡한 사용 사례를 위한 저수준 확장을 몇 가지 다룹니다.
+먼저 CPU에서의 FFI를 소개하고, GPU나 다중 장치 환경으로 일반화하는 방법은 그 뒤에 설명합니다.
 
-The end-to-end code for this example and some other more advanced use cases can be found in the JAX FFI examples project on GitHub at [`examples/ffi` in the JAX repository](https://github.com/jax-ml/jax/tree/main/examples/ffi).
+이 예제와 더 고급 사용 사례 몇 가지의 전체 코드는 GitHub의 JAX FFI 예제 프로젝트인 [JAX 저장소의 `examples/ffi`](https://github.com/jax-ml/jax/tree/main/examples/ffi)에서 볼 수 있습니다.
 
-Because we demonstrate how FFI calls can be sharded at the end of this tutorial, let's first set up our environment to be treated by JAX as having multiple CPUs:
+이 튜토리얼의 끝에서 FFI 호출을 샤딩하는 방법을 보여 줄 것이므로, 먼저 JAX가 여러 개의 CPU가 있는 것으로 인식하도록 환경을 설정하겠습니다:
 
 ```{code-cell}
 # ruff: noqa
@@ -47,18 +47,18 @@ import os
 os.environ["XLA_FLAGS"] = "--xla_force_host_platform_device_count=4"
 ```
 
-## A simple example
+## 간단한 예제
 
-To demonstrate the use of the FFI interface, we will implement a simple "root-mean-square (RMS)" normalization function.
-RMS normalization takes an array $x$ with shape $(N,)$ and returns
+FFI 인터페이스의 사용법을 보여 주기 위해 간단한 "RMS(root-mean-square, 제곱평균제곱근)" 정규화 함수를 구현하겠습니다.
+RMS 정규화는 형태가 $(N,)$인 배열 $x$를 받아 다음을 반환합니다.
 
 $$
 y_n = \frac{x_n}{\sqrt{\frac{1}{N}\sum_{n=1}^N {x_n}^2 + \epsilon}}
 $$
 
-where $\epsilon$ is a tuning parameter used for numerical stability.
+여기서 $\epsilon$은 수치 안정성을 위한 조정 매개변수입니다.
 
-This is an artificial example, because it can be easily implemented using JAX as follows:
+이것은 인위적인 예제입니다. JAX로 다음과 같이 쉽게 구현할 수 있기 때문입니다:
 
 ```{code-cell}
 import jax
@@ -70,14 +70,14 @@ def rms_norm_ref(x, eps=1e-5):
   return x / scale
 ```
 
-But, it's just non-trivial enough to be useful for demonstrating some key details of the FFI, while still being straightforward to understand.
-We will use this reference implementation to test our FFI version below.
+그래도 이해하기 쉬우면서 FFI의 핵심 세부 사항을 보여 주기에는 딱 적당한 만큼의 복잡함이 있습니다.
+아래에서는 이 참조 구현을 사용해 FFI 버전을 테스트하겠습니다.
 
-## Backend code
+## 백엔드 코드
 
-To begin with, we need an implementation of RMS normalization in C++ that we will expose using the FFI.
-This isn't meant to be particularly performant, but you could imagine that if you had some new better implementation of RMS normalization in a C++ library, it might have an interface like the following.
-So, here's a simple implementation of RMS normalization in C++:
+먼저 FFI로 노출할 RMS 정규화의 C++ 구현이 필요합니다.
+특별히 성능이 좋도록 만든 코드는 아니지만, C++ 라이브러리에 더 나은 새 RMS 정규화 구현이 있다면 아래와 비슷한 인터페이스를 갖고 있으리라 상상해 볼 수 있습니다.
+RMS 정규화의 간단한 C++ 구현은 다음과 같습니다:
 
 ```c++
 #include <cmath>
@@ -96,15 +96,15 @@ float ComputeRmsNorm(float eps, int64_t size, const float *x, float *y) {
 }
 ```
 
-and, for our example, this is the function that we want to expose to JAX via the FFI.
+이 예제에서 FFI를 통해 JAX에 노출하려는 함수가 바로 이것입니다.
 
 +++
 
-### C++ interface
+### C++ 인터페이스
 
-To expose our library function to JAX and XLA, we need to write a thin wrapper using the APIs provided by the header-only library in the [`xla/ffi/api`](https://github.com/openxla/xla/tree/main/xla/ffi/api) directory of the [XLA project](https://github.com/openxla/xla).
-For more information about this interface, take a look at [the XLA custom call documentation](https://openxla.org/xla/custom_call).
-The full source listing can be downloaded [here](https://github.com/jax-ml/jax/blob/main/examples/ffi/src/jax_ffi_example/rms_norm.cc), but the key implementation details are reproduced here (simplified to support only the `float32` dtype; the full source instead uses `ffi::AnyBuffer` to support several dtypes, as discussed under Advanced topics below):
+라이브러리 함수를 JAX와 XLA에 노출하려면, [XLA 프로젝트](https://github.com/openxla/xla)의 [`xla/ffi/api`](https://github.com/openxla/xla/tree/main/xla/ffi/api) 디렉터리에 있는 헤더 전용 라이브러리의 API를 사용해 얇은 래퍼를 작성해야 합니다.
+이 인터페이스에 대한 자세한 내용은 [XLA 커스텀 호출 문서](https://openxla.org/xla/custom_call)를 참고하세요.
+전체 소스 코드는 [여기](https://github.com/jax-ml/jax/blob/main/examples/ffi/src/jax_ffi_example/rms_norm.cc)에서 내려받을 수 있으며, 핵심 구현 부분만 아래에 옮겼습니다(`float32` dtype만 지원하도록 단순화했습니다. 전체 소스에서는 아래의 고급 주제에서 설명하듯 `ffi::AnyBuffer`를 사용해 여러 dtype을 지원합니다):
 
 ```c++
 #include <functional>
@@ -116,10 +116,10 @@ The full source listing can be downloaded [here](https://github.com/jax-ml/jax/b
 
 namespace ffi = xla::ffi;
 
-// A helper function for extracting the relevant dimensions from `ffi::Buffer`s.
-// In this example, we treat all leading dimensions as batch dimensions, so this
-// function returns the total number of elements in the buffer, and the size of
-// the last dimension.
+// `ffi::Buffer`에서 필요한 차원을 추출하는 헬퍼 함수입니다.
+// 이 예제에서는 앞쪽 차원을 모두 배치 차원으로 취급하므로,
+// 이 함수는 버퍼의 전체 원소 수와 마지막 차원의 크기를
+// 반환합니다.
 template <ffi::DataType T>
 std::pair<int64_t, int64_t> GetDims(const ffi::Buffer<T> &buffer) {
   auto dims = buffer.dimensions();
@@ -129,9 +129,9 @@ std::pair<int64_t, int64_t> GetDims(const ffi::Buffer<T> &buffer) {
   return std::make_pair(buffer.element_count(), dims.back());
 }
 
-// A wrapper function providing the interface between the XLA FFI call and our
-// library function `ComputeRmsNorm` above. This function handles the batch
-// dimensions by calling `ComputeRmsNorm` within a loop.
+// XLA FFI 호출과 위의 라이브러리 함수 `ComputeRmsNorm`을
+// 이어 주는 래퍼 함수입니다. 반복문 안에서 `ComputeRmsNorm`을
+// 호출하여 배치 차원을 처리합니다.
 ffi::Error RmsNormImpl(float eps, ffi::Buffer<ffi::F32> x,
                        ffi::ResultBuffer<ffi::F32> y) {
   auto [totalSize, lastDim] = GetDims(x);
@@ -144,9 +144,9 @@ ffi::Error RmsNormImpl(float eps, ffi::Buffer<ffi::F32> x,
   return ffi::Error::Success();
 }
 
-// Wrap `RmsNormImpl` and specify the interface to XLA. If you need to declare
-// this handler in a header, you can use the `XLA_FFI_DECLARE_HANDLER_SYMBOL`
-// macro: `XLA_FFI_DECLARE_HANDLER_SYMBOL(RmsNorm)`.
+// `RmsNormImpl`을 감싸고 XLA에 대한 인터페이스를 지정합니다. 이 핸들러를
+// 헤더에 선언해야 한다면 `XLA_FFI_DECLARE_HANDLER_SYMBOL` 매크로를
+// 사용하면 됩니다: `XLA_FFI_DECLARE_HANDLER_SYMBOL(RmsNorm)`.
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
     RmsNorm, RmsNormImpl,
     ffi::Ffi::Bind()
@@ -156,23 +156,23 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 );
 ```
 
-Starting at the bottom, we're using the XLA-provided macro `XLA_FFI_DEFINE_HANDLER_SYMBOL` to generate some boilerplate which will expand into a function called `RmsNorm` with the appropriate signature.
-But the important part is the call to `ffi::Ffi::Bind()`, where we define the input and output types, and the types of any parameters.
+맨 아래부터 보면, XLA가 제공하는 매크로 `XLA_FFI_DEFINE_HANDLER_SYMBOL`을 사용해 상용구 코드를 생성합니다. 이 코드는 적절한 시그니처를 가진 `RmsNorm`이라는 함수로 확장됩니다.
+하지만 중요한 부분은 입력과 출력의 타입, 그리고 매개변수의 타입을 정의하는 `ffi::Ffi::Bind()` 호출입니다.
 
-Then, in `RmsNormImpl`, we accept `ffi::Buffer` arguments which include information about the buffer shape, and pointers to the underlying data.
-In this implementation, we treat all leading dimensions of the buffer as batch dimensions, and perform RMS normalization over the last axis.
-`GetDims` is a helper function providing support for this batching behavior.
-We discuss this batching behavior in more detail [below](jax-401-ffi-call-vmap), but the general idea is that it can be useful to transparently handle batching in the left-most dimensions of the input arguments.
-In this case, we treat all but the last axis as batch dimensions, but other foreign functions may require a different number of non-batch dimensions.
+다음으로 `RmsNormImpl`은 버퍼의 형태 정보와 실제 데이터를 가리키는 포인터를 담은 `ffi::Buffer` 인자를 받습니다.
+이 구현에서는 버퍼의 앞쪽 차원을 모두 배치 차원으로 취급하고 마지막 축을 따라 RMS 정규화를 수행합니다.
+`GetDims`는 이러한 배치 처리 동작을 지원하는 헬퍼 함수입니다.
+배치 처리 동작은 [아래](jax-401-ffi-call-vmap)에서 더 자세히 다루는데, 기본 발상은 입력 인자의 가장 왼쪽 차원들에 대한 배치 처리를 투명하게 다루면 유용하다는 것입니다.
+여기서는 마지막 축을 제외한 모든 축을 배치 차원으로 취급하지만, 다른 외부 함수에서는 배치가 아닌 차원의 수가 다를 수 있습니다.
 
 +++
 
-### Building and registering an FFI handler
+### FFI 핸들러 빌드 및 등록
 
-Now that we have our minimal FFI wrapper implemented, we need to expose this function (`RmsNorm`) to Python.
-In this tutorial, we compile `RmsNorm` into a shared library and load it using [ctypes](https://docs.python.org/3/library/ctypes.html), but another common pattern is to use [nanobind](https://nanobind.readthedocs.io/) or [pybind11](https://pybind11.readthedocs.io/) as discussed below.
+최소한의 FFI 래퍼를 구현했으니 이제 이 함수(`RmsNorm`)를 Python에 노출해야 합니다.
+이 튜토리얼에서는 `RmsNorm`을 공유 라이브러리로 컴파일하고 [ctypes](https://docs.python.org/3/library/ctypes.html)로 불러오지만, 아래에서 설명하듯 [nanobind](https://nanobind.readthedocs.io/)나 [pybind11](https://pybind11.readthedocs.io/)을 사용하는 방식도 흔히 쓰입니다.
 
-To compile the shared library, we're using CMake here, but any build system should work.
+여기서는 공유 라이브러리를 컴파일하는 데 CMake를 사용하지만, 어떤 빌드 시스템이든 문제없이 동작할 것입니다.
 
 ```{code-cell}
 :tags: [hide-output]
@@ -182,9 +182,9 @@ To compile the shared library, we're using CMake here, but any build system shou
 !cmake --install ffi/_build
 ```
 
-With this compiled library in hand, we now need to register this handler with XLA via the {func}`~jax.ffi.register_ffi_target` function.
-This function expects our handler (a function pointer to the C++ function `RmsNorm`) to be wrapped in a [`PyCapsule`](https://docs.python.org/3/c-api/capsule.html).
-JAX provides a helper function {func}`~jax.ffi.pycapsule` to help with this:
+컴파일된 라이브러리가 준비되었으니 이제 {func}`~jax.ffi.register_ffi_target` 함수로 이 핸들러를 XLA에 등록해야 합니다.
+이 함수는 핸들러(C++ 함수 `RmsNorm`을 가리키는 함수 포인터)가 [`PyCapsule`](https://docs.python.org/3/c-api/capsule.html)로 감싸여 있을 것을 요구합니다.
+JAX는 이를 돕는 헬퍼 함수 {func}`~jax.ffi.pycapsule`을 제공합니다:
 
 ```{code-cell}
 import ctypes
@@ -197,12 +197,12 @@ jax.ffi.register_ffi_target(
 ```
 
 ```{tip}
-If you're familiar with the legacy "custom call" API, it's worth noting that you can also use {func}`~jax.ffi.register_ffi_target` to register a custom call target by manually specifying the keyword argument `api_version=0`. The default `api_version` for {func}`~jax.ffi.register_ffi_target` is `1`, the new "typed" FFI API that we're using here.
+레거시 "커스텀 호출(custom call)" API에 익숙하다면, 키워드 인자 `api_version=0`을 직접 지정하여 {func}`~jax.ffi.register_ffi_target`으로 커스텀 호출 타깃을 등록할 수도 있다는 점을 알아 두세요. {func}`~jax.ffi.register_ffi_target`의 `api_version` 기본값은 `1`이며, 이는 여기서 사용하는 새로운 "타입이 있는(typed)" FFI API입니다.
 ```
 
-**An alternative approach**:
-A common alternative pattern for exposing handlers to Python is to use [nanobind](https://nanobind.readthedocs.io/) or [pybind11](https://pybind11.readthedocs.io/) to define a tiny Python extension which can be imported.
-For our example here, the nanobind code would be:
+**다른 접근 방식**:
+핸들러를 Python에 노출하는 또 다른 흔한 방식은 [nanobind](https://nanobind.readthedocs.io/)나 [pybind11](https://pybind11.readthedocs.io/)을 사용해 임포트할 수 있는 작은 Python 확장을 정의하는 것입니다.
+이 예제의 경우 nanobind 코드는 다음과 같습니다:
 
 ```c++
 #include <type_traits>
@@ -214,7 +214,7 @@ namespace nb = nanobind;
 
 template <typename T>
 nb::capsule EncapsulateFfiCall(T *fn) {
-  // This check is optional, but it can be helpful for avoiding invalid handlers.
+  // 이 검사는 선택 사항이지만, 잘못된 핸들러를 방지하는 데 도움이 됩니다.
   static_assert(std::is_invocable_r_v<XLA_FFI_Error *, T, XLA_FFI_CallFrame *>,
                 "Encapsulated function must be an XLA FFI handler");
   return nb::capsule(reinterpret_cast<void *>(fn));
@@ -225,10 +225,10 @@ NB_MODULE(rms_norm, m) {
 }
 ```
 
-Then, in Python we can register this handler using:
+그런 다음 Python에서 다음과 같이 이 핸들러를 등록합니다:
 
 ```python
-# Assuming that we compiled a nanobind extension called `rms_norm`:
+# `rms_norm`이라는 nanobind 확장을 컴파일했다고 가정합니다:
 import rms_norm as rms_norm_lib
 
 jax.ffi.register_ffi_target("rms_norm", rms_norm_lib.rms_norm(), platform="cpu")
@@ -236,84 +236,84 @@ jax.ffi.register_ffi_target("rms_norm", rms_norm_lib.rms_norm(), platform="cpu")
 
 +++
 
-## Frontend code
+## 프런트엔드 코드
 
-Now that we have registered our FFI handler, it is straightforward to call our C++ library from JAX using the {func}`~jax.ffi.ffi_call` function:
+FFI 핸들러를 등록했으므로, 이제 {func}`~jax.ffi.ffi_call` 함수를 사용해 JAX에서 C++ 라이브러리를 간단히 호출할 수 있습니다:
 
 ```{code-cell}
 import numpy as np
 
 
 def rms_norm(x, eps=1e-5):
-  # We only implemented the `float32` version of this function, so we start by
-  # checking the dtype. This check isn't strictly necessary because type
-  # checking is also performed by the FFI when decoding input and output
-  # buffers, but it can be useful to check types in Python to raise more
-  # informative errors.
+  # 이 함수는 `float32` 버전만 구현했으므로 먼저 dtype을 확인합니다.
+  # FFI가 입력 및 출력 버퍼를 디코딩할 때도 타입을 검사하므로
+  # 이 검사가 꼭 필요한 것은 아니지만, Python에서 타입을
+  # 확인하면 더 유용한 정보를 담은 오류를 낼 수
+  # 있습니다.
   if x.dtype != jnp.float32:
     raise ValueError("Only the float32 dtype is implemented by rms_norm")
 
   call = jax.ffi.ffi_call(
-    # The target name must be the same string as we used to register the target
-    # above with `jax.ffi.register_ffi_target`
+    # 타깃 이름은 위에서 `jax.ffi.register_ffi_target`으로
+    # 타깃을 등록할 때 사용한 문자열과 같아야 합니다.
     "rms_norm",
 
-    # In this case, the output of our FFI function is just a single array with
-    # the same shape and dtype as the input. We discuss a case with a more
-    # interesting output type below.
+    # 이 경우 FFI 함수의 출력은 입력과 형태 및 dtype이 같은
+    # 배열 하나입니다. 출력 타입이 더 흥미로운 경우는
+    # 아래에서 다룹니다.
     jax.ShapeDtypeStruct.like(x),
   )
 
-  # Note that here we use `numpy` (not `jax.numpy`) to specify a dtype for
-  # the attribute `eps`. Our FFI function expects this to have the C++ `float`
-  # type (which corresponds to numpy's `float32` type), and it must be a
-  # static parameter (i.e. not a JAX array).
+  # 여기서는 속성 `eps`의 dtype을 지정하는 데 (`jax.numpy`가 아닌)
+  # `numpy`를 사용합니다. FFI 함수는 이 값이 C++ `float` 타입(numpy의
+  # `float32` 타입에 해당)이라고 기대하며, 정적 매개변수여야
+  # 합니다(즉, JAX 배열이 아니어야 합니다).
   return call(x, eps=np.float32(eps))
 
 
-# Test that this gives the same result as our reference implementation
+# 참조 구현과 같은 결과가 나오는지 테스트합니다
 x = jnp.linspace(-0.5, 0.5, 32).reshape((8, 4))
 np.testing.assert_allclose(rms_norm(x), rms_norm_ref(x), rtol=1e-5)
 ```
 
-This code cell includes a lot of inline comments which should explain most of what is happening here, but there are a few points to highlight.
-Most of the work here is done by the {func}`~jax.ffi.ffi_call` function, which tells JAX how to call the foreign function for a particular set of inputs.
-The first argument to {func}`~jax.ffi.ffi_call` must be a string that matches the target name that we used when calling {func}`~jax.ffi.register_ffi_target` above.
+이 코드 셀에는 인라인 주석이 많아서 무슨 일이 일어나는지 대부분 설명이 되겠지만, 몇 가지 짚어 볼 점이 있습니다.
+여기서 대부분의 작업은 특정 입력에 대해 외부 함수를 호출하는 방법을 JAX에 알려 주는 {func}`~jax.ffi.ffi_call` 함수가 수행합니다.
+{func}`~jax.ffi.ffi_call`의 첫 번째 인자는 위에서 {func}`~jax.ffi.register_ffi_target`을 호출할 때 사용한 타깃 이름과 일치하는 문자열이어야 합니다.
 
-Any attributes (defined using `Attr` in the C++ wrapper above) should be passed as keyword arguments to {func}`~jax.ffi.ffi_call`.
-Note that we explicitly cast `eps` to `np.float32` because our FFI library expects a C `float`, and we can't use `jax.numpy` here, because these parameters must be static arguments.
+모든 속성(위의 C++ 래퍼에서 `Attr`로 정의한 것)은 {func}`~jax.ffi.ffi_call`에 키워드 인자로 전달해야 합니다.
+FFI 라이브러리가 C `float`를 기대하기 때문에 `eps`를 `np.float32`로 명시적으로 캐스팅한 점에 주목하세요. 이 매개변수들은 정적 인자여야 하므로 여기서는 `jax.numpy`를 사용할 수 없습니다.
 
 +++
 
 (jax-401-ffi-call-vmap)=
 
-## Supporting transformations like `vmap` and `grad`
+## `vmap`과 `grad` 같은 변환 지원하기
 
-The `rms_norm` function above works whenever we evaluate it directly, but as written it doesn't yet support JAX's function transformations.
-As far as JAX is concerned, an {func}`~jax.ffi.ffi_call` is an opaque black box: JAX can't look inside it to work out how it should behave under {func}`~jax.vmap`, or how to differentiate it.
-So, for example, trying to differentiate `rms_norm` as defined above would fail.
+위의 `rms_norm` 함수는 직접 평가할 때는 잘 동작하지만, 작성된 그대로는 아직 JAX의 함수 변환을 지원하지 않습니다.
+JAX의 입장에서 {func}`~jax.ffi.ffi_call`은 불투명한 블랙박스입니다. JAX는 그 내부를 들여다보고 {func}`~jax.vmap` 아래에서 어떻게 동작해야 하는지, 또는 어떻게 미분해야 하는지 알아낼 수 없습니다.
+따라서 예를 들어 위에서 정의한 `rms_norm`을 미분하려고 하면 실패합니다.
 
-To teach JAX how to transform our foreign function, we wrap it in a _hijax primitive_: a custom JAX operation defined by subclassing `HiPrim` from the experimental `jax.experimental.hijax` module (see {doc}`/301/custom-derivatives` for the full story).
-On the primitive, we define a handful of methods:
+외부 함수를 변환하는 방법을 JAX에 알려 주기 위해 이 함수를 *hijax 프리미티브*로 감쌉니다. hijax 프리미티브는 실험적 모듈 `jax.experimental.hijax`의 `HiPrim`을 상속하여 정의하는 커스텀 JAX 연산입니다(자세한 내용은 {doc}`/301/custom-derivatives` 참고).
+이 프리미티브에는 다음과 같은 몇 가지 메서드를 정의합니다:
 
-* `expand` implements the operation in terms of other ("lojax") JAX operations. Here, that's just a call to {func}`~jax.ffi.ffi_call`, and it is what runs when the primitive isn't being transformed.
-* `vjp_fwd` and `vjp_bwd_retval` together define the reverse-mode automatic differentiation rule (used by {func}`~jax.grad`, {func}`~jax.vjp`, and friends).
-* `jvp` defines the forward-mode rule (used by {func}`~jax.jvp`). Unlike {func}`~jax.custom_vjp`, a single hijax primitive can supply *both* forward- and reverse-mode AD rules.
-* `batch` defines the {func}`~jax.vmap` rule.
+* `expand`는 해당 연산을 다른 JAX 연산("lojax")으로 구현합니다. 여기서는 단순히 {func}`~jax.ffi.ffi_call`을 호출하며, 프리미티브가 변환되지 않을 때 실행됩니다.
+* `vjp_fwd`와 `vjp_bwd_retval`은 함께 역방향 모드 자동 미분 규칙을 정의합니다({func}`~jax.grad`, {func}`~jax.vjp` 등에서 사용).
+* `jvp`는 순방향 모드 규칙을 정의합니다({func}`~jax.jvp`에서 사용). {func}`~jax.custom_vjp`와 달리 hijax 프리미티브 하나로 순방향 모드와 역방향 모드 자동 미분 규칙을 *모두* 제공할 수 있습니다.
+* `batch`는 {func}`~jax.vmap` 규칙을 정의합니다.
 
 ```{note}
-Hijax is a new and experimental API. The details of the interface may change in future releases of JAX.
+Hijax는 새로운 실험적 API입니다. 인터페이스의 세부 사항은 향후 JAX 릴리스에서 바뀔 수 있습니다.
 ```
 
-To support differentiation, we use two additional FFI targets for the forward and backward passes:
+미분을 지원하기 위해 순방향 패스와 역방향 패스에 해당하는 FFI 타깃 두 개를 추가로 사용합니다:
 
-1. `rms_norm_fwd` returns two outputs: (a) the "primal" result, and (b) the "residuals" which are saved for use on the backward pass, and
-2. `rms_norm_bwd` takes the residuals and the output cotangents, and returns the input cotangents.
+1. `rms_norm_fwd`는 두 개의 출력을 반환합니다. (a) "프라이멀(primal)" 결과와 (b) 역방향 패스에서 사용하기 위해 저장하는 "잔차(residual)"입니다.
+2. `rms_norm_bwd`는 잔차와 출력 코탄젠트(cotangent)를 받아 입력 코탄젠트를 반환합니다.
 
-We won't get into the details of the RMS normalization backward pass, but take a look at the [C++ source code](https://github.com/jax-ml/jax/blob/main/examples/ffi/src/jax_ffi_example/rms_norm.cc) to see how these functions are implemented on the back end.
+RMS 정규화 역방향 패스의 세부 내용은 다루지 않겠지만, 백엔드에서 이 함수들을 어떻게 구현했는지 궁금하다면 [C++ 소스 코드](https://github.com/jax-ml/jax/blob/main/examples/ffi/src/jax_ffi_example/rms_norm.cc)를 살펴보세요.
 
-Note that the residual computed by `rms_norm_fwd` has a different shape than the primal output (it stores one value per row), so its {func}`~jax.ffi.ffi_call` returns two outputs with different shapes.
-We'll access these two FFI targets through small helper functions, `rms_norm_fwd` and `rms_norm_bwd`, and call those from the primitive's AD rules:
+`rms_norm_fwd`가 계산하는 잔차는 프라이멀 출력과 형태가 다릅니다(행마다 값을 하나씩 저장합니다). 따라서 여기에 쓰인 {func}`~jax.ffi.ffi_call`은 형태가 서로 다른 출력 두 개를 반환합니다.
+이 두 FFI 타깃은 작은 헬퍼 함수 `rms_norm_fwd`와 `rms_norm_bwd`를 통해 접근하고, 프리미티브의 자동 미분 규칙에서 이 함수들을 호출하겠습니다:
 
 ```{code-cell}
 from jax.experimental.hijax import HiPrim
@@ -325,14 +325,14 @@ jax.ffi.register_ffi_target(
 
 
 def rms_norm_fwd(x, eps):
-  # Returns the primal output `y` and the residual `res` (one value per row, so
-  # it has a different shape than `y`) that the backward pass needs.
+  # 프라이멀 출력 `y`와 역방향 패스에 필요한 잔차 `res`를 반환합니다
+  # (`res`는 행마다 값이 하나이므로 `y`와 형태가 다릅니다).
   out_type = (jax.typeof(x), jax.ShapeDtypeStruct(x.shape[:-1], x.dtype))
   return jax.ffi.ffi_call("rms_norm_fwd", out_type)(x, eps=eps)
 
 
 def rms_norm_bwd(res, x, ct):
-  # Maps the output cotangent `ct` back to the input cotangent.
+  # 출력 코탄젠트 `ct`를 입력 코탄젠트로 다시 매핑합니다.
   return jax.ffi.ffi_call("rms_norm_bwd", jax.typeof(x))(res, x, ct)
 
 
@@ -346,12 +346,12 @@ class RMSNorm(HiPrim):
     super().__init__()
 
   def expand(self, x):
-    # The plain implementation: a single FFI call, used when we aren't
-    # transforming.
+    # 기본 구현: 변환하지 않을 때 사용하는
+    # 단일 FFI 호출입니다.
     return jax.ffi.ffi_call("rms_norm", self.out_aval)(x, eps=self.eps)
 
   def vjp_fwd(self, nzs_in, x):
-    # `nzs_in` flags which inputs have nonzero tangents; we don't need it here.
+    # `nzs_in`은 어떤 입력의 탄젠트가 0이 아닌지 표시합니다. 여기서는 필요 없습니다.
     y, res = rms_norm_fwd(x, self.eps)
     return y, (res, x)
 
@@ -362,13 +362,13 @@ class RMSNorm(HiPrim):
   def jvp(self, primals, tangents):
     (x,), (dx,) = primals, tangents
     y, res = rms_norm_fwd(x, self.eps)
-    # RMS normalization has a symmetric Jacobian, so the same `rms_norm_bwd`
-    # kernel serves both the reverse-mode and the forward-mode rules.
+    # RMS 정규화의 야코비안은 대칭이므로, 같은 `rms_norm_bwd` 커널을
+    # 역방향 모드와 순방향 모드 규칙에 모두 사용할 수 있습니다.
     return y, rms_norm_bwd(res, x, dx)
 
   def batch(self, axis_data, args, dims):
-    # Our handler treats all leading axes as batch dimensions, so to support
-    # `vmap` we move the mapped axis to the front and reapply `rms_norm`.
+    # 핸들러가 앞쪽 축을 모두 배치 차원으로 취급하므로, `vmap`을 지원하려면
+    # 매핑된 축을 맨 앞으로 옮기고 `rms_norm`을 다시 적용하면 됩니다.
     x, = args
     bdim, = dims
     return rms_norm(jnp.moveaxis(x, bdim, 0), eps=self.eps), 0
@@ -378,39 +378,39 @@ def rms_norm(x, eps=1e-5):
   return RMSNorm(jax.typeof(x), eps)(x)
 ```
 
-Now `rms_norm` evaluates to the same values as before, but it also differentiates (in both forward and reverse mode) and batches:
+이제 `rms_norm`은 이전과 같은 값을 계산하면서 (순방향 모드와 역방향 모드 모두에서) 미분과 배치 처리도 지원합니다:
 
 ```{code-cell}
 x = jnp.linspace(-0.5, 0.5, 32).reshape((8, 4))
 np.testing.assert_allclose(rms_norm(x), rms_norm_ref(x), rtol=1e-5)
 np.testing.assert_allclose(jax.jit(rms_norm)(x), rms_norm_ref(x), rtol=1e-5)
 
-# Reverse-mode AD matches the reference implementation
+# 역방향 모드 자동 미분이 참조 구현과 일치합니다
 ct_y = jnp.ones_like(x)
 np.testing.assert_allclose(
   jax.vjp(rms_norm, x)[1](ct_y), jax.vjp(rms_norm_ref, x)[1](ct_y), rtol=1e-5)
 
-# Forward-mode AD does too
+# 순방향 모드 자동 미분도 일치합니다
 dx = jnp.ones_like(x)
 np.testing.assert_allclose(
   jax.jvp(rms_norm, (x,), (dx,))[1],
   jax.jvp(rms_norm_ref, (x,), (dx,))[1], rtol=1e-4, atol=1e-5)
 
-# As does `vmap`
+# `vmap`도 마찬가지입니다
 xs = jnp.linspace(-0.5, 0.5, 96).reshape((3, 8, 4))
 np.testing.assert_allclose(jax.vmap(rms_norm)(xs), jax.vmap(rms_norm_ref)(xs), rtol=1e-5)
 ```
 
-### Composing transformations
+### 변환 조합하기
 
-Each of {func}`~jax.grad`, {func}`~jax.jvp`, and {func}`~jax.vmap` works on its own, but _composing_ them doesn't work yet.
-For example, {func}`~jax.vmap` of {func}`~jax.grad` (a batched gradient) currently fails with a `NotImplementedError` saying that `vmap` isn't supported for the `ffi_call` primitive.
+{func}`~jax.grad`, {func}`~jax.jvp`, {func}`~jax.vmap`은 각각 단독으로는 동작하지만, 이들을 *조합*하면 아직 동작하지 않습니다.
+예를 들어 {func}`~jax.grad`에 {func}`~jax.vmap`을 적용하면(배치 처리된 기울기) 현재는 `ffi_call` 프리미티브에 대해 `vmap`이 지원되지 않는다는 `NotImplementedError`가 발생하며 실패합니다.
 
-The reason is that our AD rules call the `rms_norm_fwd` and `rms_norm_bwd` helpers, which call {func}`~jax.ffi.ffi_call` directly, and a raw {func}`~jax.ffi.ffi_call` has no batching rule of its own.
-So when {func}`~jax.vmap` tries to push through the differentiation rule, it eventually reaches an un-batchable {func}`~jax.ffi.ffi_call` and gives up.
+그 이유는 자동 미분 규칙이 `rms_norm_fwd`와 `rms_norm_bwd` 헬퍼를 호출하고 이 헬퍼들은 {func}`~jax.ffi.ffi_call`을 직접 호출하는데, 있는 그대로의 {func}`~jax.ffi.ffi_call`에는 자체 배치 규칙이 없기 때문입니다.
+그래서 {func}`~jax.vmap`이 미분 규칙을 통과하려고 하면 결국 배치 처리할 수 없는 {func}`~jax.ffi.ffi_call`에 이르러 포기하게 됩니다.
 
-The fix is to give those FFI calls a `batch` rule, by wrapping each one in its own small hijax primitive (exactly as we did for `rms_norm`).
-Because `RMSNorm`'s rules already call the `rms_norm_fwd` and `rms_norm_bwd` helpers by name, we only need to replace those two helpers; `RMSNorm` itself doesn't change:
+해결책은 (`rms_norm`에서 했던 것과 똑같이) 각 FFI 호출을 별도의 작은 hijax 프리미티브로 감싸서 `batch` 규칙을 부여하는 것입니다.
+`RMSNorm`의 규칙은 이미 `rms_norm_fwd`와 `rms_norm_bwd` 헬퍼를 이름으로 호출하고 있으므로 이 두 헬퍼만 교체하면 됩니다. `RMSNorm` 자체는 바뀌지 않습니다:
 
 ```{code-cell}
 class RMSNormFwd(HiPrim):
@@ -444,8 +444,8 @@ class RMSNormBwd(HiPrim):
     return jax.ffi.ffi_call("rms_norm_bwd", self.out_aval)(res, x, ct)
 
   def batch(self, axis_data, args, dims):
-    # Move each mapped axis to the front; an unmapped (`None`) input is constant
-    # across the batch, so broadcast it along a new leading axis.
+    # 매핑된 축을 각각 맨 앞으로 옮깁니다. 매핑되지 않은(`None`) 입력은 배치
+    # 전체에서 상수이므로 새로운 앞쪽 축을 따라 브로드캐스팅합니다.
     def to_front(a, d):
       if d is None:
         return jnp.broadcast_to(a, (axis_data.size, *a.shape))
@@ -458,7 +458,7 @@ def rms_norm_bwd(res, x, ct):
   return RMSNormBwd(jax.typeof(res), jax.typeof(x), jax.typeof(ct))(res, x, ct)
 ```
 
-With the helpers now batchable, the transformations compose. Here are `vmap` of `grad` and `vmap` of `jvp`, neither of which worked above:
+이제 헬퍼도 배치 처리가 가능하므로 변환을 조합할 수 있습니다. 다음은 `grad`에 `vmap`을 적용한 경우와 `jvp`에 `vmap`을 적용한 경우로, 둘 다 위에서는 동작하지 않았습니다:
 
 ```{code-cell}
 np.testing.assert_allclose(
@@ -471,34 +471,34 @@ np.testing.assert_allclose(
   rtol=1e-4, atol=1e-5)
 ```
 
-Note that this primitive supports only first-order AD. Higher-order AD (such as {func}`~jax.grad` of {func}`~jax.grad`) isn't available here, because the `rms_norm_fwd` and `rms_norm_bwd` primitives have no differentiation rules of their own (each `expand` is an opaque FFI call).
+이 프리미티브는 1차 자동 미분만 지원한다는 점에 유의하세요. `rms_norm_fwd`와 `rms_norm_bwd` 프리미티브에는 자체 미분 규칙이 없으므로(각 `expand`가 불투명한 FFI 호출입니다) 고차 자동 미분({func}`~jax.grad`에 {func}`~jax.grad`를 적용하는 등)은 여기서 사용할 수 없습니다.
 
 +++
 
-## Sharding
+## 샤딩
 
-Most large-scale users of JAX use its APIs for distributed computation across multiple devices.
-As discussed in {ref}`jax-201-sharding`, parallelism in JAX is controlled by sharding data across devices.
-The story is a little more complicated for FFI calls, though: since the internals of an FFI call are opaque to both JAX and XLA, an FFI call won't typically partition well when its inputs are sharded.
+JAX를 대규모로 사용하는 사용자는 대부분 JAX의 API로 여러 장치에 걸쳐 분산 계산을 수행합니다.
+{ref}`jax-201-sharding`에서 설명했듯이 JAX의 병렬 처리는 데이터를 여러 장치에 샤딩하는 방식으로 제어합니다.
+하지만 FFI 호출의 경우는 조금 더 복잡합니다. FFI 호출의 내부는 JAX와 XLA 모두에 불투명하므로, 입력이 샤딩되어 있을 때 FFI 호출은 보통 잘 분할되지 않습니다.
 
-To see why this matters, recall that our implementation treats all leading axes of the input as _batch_ dimensions, and normalizes along the last axis.
-If the data are sharded along a batch dimension (but replicated along the last axis), the normalization is embarrassingly parallel and no communication is required.
-XLA can take advantage of this for the pure-JAX `rms_norm_ref`, but it can't see inside our FFI call to do the same: if we naively shard the input, XLA will first gather the whole array onto every device with an `all-gather`, run the FFI call redundantly on the full data, and then slice out each device's portion.
+이것이 왜 중요한지 이해하기 위해, 앞의 구현이 입력의 앞쪽 축을 모두 *배치* 차원으로 취급하고 마지막 축을 따라 정규화한다는 점을 떠올려 보세요.
+데이터가 배치 차원을 따라 샤딩되어 있고 마지막 축을 따라서는 복제되어 있다면, 이 정규화는 완전히 독립적으로 병렬화할 수 있어(embarrassingly parallel) 통신이 전혀 필요 없습니다.
+XLA는 순수 JAX로 작성한 `rms_norm_ref`에서는 이 점을 활용할 수 있지만, FFI 호출은 내부를 들여다볼 수 없어 그렇게 하지 못합니다. 단순하게 입력을 샤딩하면 XLA는 먼저 `all-gather`로 전체 배열을 모든 장치에 모으고, 전체 데이터에 대해 FFI 호출을 중복 실행한 다음, 각 장치의 몫을 잘라 냅니다.
 
-We can do better by handling the sharding _inside_ the primitive, in its `expand` rule.
-When using JAX's explicit sharding mode (see {ref}`jax-201-sharding`), the output sharding of each operation is determined by the shardings of its inputs, and our primitive's `out_aval` carries that sharding.
-Inside `expand`, we use {func}`~jax.shard_map` to drop into manual ("per-device") mode, so that the FFI call only ever sees the local shard of the data.
-Because RMS normalization only reduces over the last (replicated) axis, running the FFI call on each shard independently computes exactly the right answer, with no communication.
+프리미티브 *내부*, 즉 `expand` 규칙에서 샤딩을 처리하면 더 잘할 수 있습니다.
+JAX의 명시적 샤딩 모드({ref}`jax-201-sharding` 참고)를 사용할 때는 각 연산의 출력 샤딩이 입력의 샤딩에 따라 결정되며, 프리미티브의 `out_aval`이 그 샤딩 정보를 담고 있습니다.
+`expand` 안에서 {func}`~jax.shard_map`을 사용해 수동("장치별") 모드로 내려가면, FFI 호출은 데이터의 로컬 샤드만 보게 됩니다.
+RMS 정규화는 (복제된) 마지막 축에 대해서만 축약하므로, 각 샤드에서 독립적으로 FFI 호출을 실행해도 통신 없이 정확히 올바른 답을 얻습니다.
 
-First, let's create a mesh and make it the active mesh:
+먼저 메시를 만들고 활성 메시로 설정합니다:
 
 ```{code-cell}
-assert len(jax.devices()) == 4  # Set using the XLA_FLAGS environment variable
+assert len(jax.devices()) == 4  # XLA_FLAGS 환경 변수로 설정됨
 jax.set_mesh(jax.make_mesh((4,), ("x",)))
 ```
 
-Then we redefine our primitive so that `expand` wraps the FFI call in a {func}`~jax.shard_map`.
-To keep the example focused on sharding we only show the forward pass here, but the same `shard_map` wrapping can be applied to the `vjp_fwd` and `vjp_bwd_retval` rules above to make the differentiated program partition well too.
+그런 다음 `expand`가 FFI 호출을 {func}`~jax.shard_map`으로 감싸도록 프리미티브를 다시 정의합니다.
+예제가 샤딩에 집중할 수 있도록 여기서는 순방향 패스만 보여 주지만, 위의 `vjp_fwd`와 `vjp_bwd_retval` 규칙도 똑같이 `shard_map`으로 감싸면 미분된 프로그램도 잘 분할되게 만들 수 있습니다.
 
 ```{code-cell}
 class RMSNorm(HiPrim):
@@ -519,7 +519,7 @@ def rms_norm(x, eps=1e-5):
   return RMSNorm(jax.typeof(x), eps)(x)
 ```
 
-Sharding the input along its batch dimension, the compiled program runs the FFI call directly on each shard, with no `all-gather`, `all-reduce`, or other collectives:
+입력을 배치 차원을 따라 샤딩하면, 컴파일된 프로그램은 `all-gather`, `all-reduce`를 비롯한 어떤 집합 연산(collective)도 없이 각 샤드에서 FFI 호출을 직접 실행합니다:
 
 ```{code-cell}
 x_batch_shd = jax.device_put(x, jax.P("x"))
@@ -529,19 +529,19 @@ hlo = jax.jit(rms_norm).lower(x_batch_shd).compile().as_text()
 assert "all-" not in hlo
 ```
 
-## FFI calls on a GPU
+## GPU에서의 FFI 호출
 
-So far, we have been interfacing only with foreign functions running on the CPU, but JAX's FFI also supports calls to GPU code.
-Since this documentation page is automatically generated on a machine without access to a GPU, we can't execute any GPU-specific examples here, but we will go over the key points.
+지금까지는 CPU에서 실행되는 외부 함수만 다루었지만, JAX의 FFI는 GPU 코드 호출도 지원합니다.
+이 문서 페이지는 GPU가 없는 머신에서 자동으로 생성되므로 GPU 전용 예제를 여기서 실행할 수는 없지만, 핵심 사항을 짚어 보겠습니다.
 
-When defining our FFI wrapper for CPU, the function signature that we used was:
+CPU용 FFI 래퍼를 정의할 때 사용한 함수 시그니처는 다음과 같았습니다:
 
 ```c++
 ffi::Error RmsNormImpl(float eps, ffi::Buffer<ffi::F32> x,
                        ffi::ResultBuffer<ffi::F32> y)
 ```
 
-To update this to interface with a CUDA kernel, this signature becomes:
+CUDA 커널과 연동하도록 수정하면 시그니처는 다음과 같이 바뀝니다:
 
 ```c++
 ffi::Error RmsNormImpl(cudaStream_t stream, float eps,
@@ -549,7 +549,7 @@ ffi::Error RmsNormImpl(cudaStream_t stream, float eps,
                        ffi::ResultBuffer<ffi::F32> y)
 ```
 
-And the handler definition is updated to include a `Ctx` in its binding:
+그리고 핸들러 정의의 바인딩에 `Ctx`를 추가합니다:
 
 ```c++
 XLA_FFI_DEFINE_HANDLER(
@@ -562,9 +562,9 @@ XLA_FFI_DEFINE_HANDLER(
 );
 ```
 
-Then `RmsNormImpl` can use the CUDA stream to launch CUDA kernels.
+그러면 `RmsNormImpl`은 이 CUDA 스트림을 사용해 CUDA 커널을 실행할 수 있습니다.
 
-On the front end, the registration code would be updated to specify the appropriate platform:
+프런트엔드에서는 등록 코드가 적절한 플랫폼을 지정하도록 수정합니다:
 
 ```python
 jax.ffi.register_ffi_target(
@@ -574,11 +574,11 @@ jax.ffi.register_ffi_target(
 
 +++
 
-### Supporting multiple platforms
+### 여러 플랫폼 지원하기
 
-Suppose we have registered both the CPU target `rms_norm` and the GPU target `rms_norm_cuda`.
-To support running our function on either platform, we can choose the FFI target inside `expand`, based on the platform that the computation will run on.
-In explicit sharding mode the active mesh carries an abstract description of the target device, whose `platform` we can query to pick the right target name. Note that this returns the lowercase XLA platform name (such as `"cuda"`), while the `platform` argument to {func}`~jax.ffi.register_ffi_target` is case-insensitive, so the `"CUDA"` registration above matches the `"cuda"` lookup here:
+CPU 타깃 `rms_norm`과 GPU 타깃 `rms_norm_cuda`를 모두 등록했다고 해 봅시다.
+함수를 두 플랫폼 어디서든 실행할 수 있게 하려면, 계산이 실행될 플랫폼에 따라 `expand` 안에서 FFI 타깃을 선택하면 됩니다.
+명시적 샤딩 모드에서는 활성 메시가 대상 장치에 대한 추상적인 정보를 담고 있으며, 그 `platform`을 조회하여 알맞은 타깃 이름을 고를 수 있습니다. 이때 반환되는 값은 (`"cuda"`처럼) 소문자로 된 XLA 플랫폼 이름입니다. 반면 {func}`~jax.ffi.register_ffi_target`의 `platform` 인자는 대소문자를 구분하지 않으므로, 위에서 `"CUDA"`로 등록한 타깃이 여기서 `"cuda"`로 조회한 결과와 일치합니다:
 
 ```{code-cell}
 class RMSNorm(HiPrim):
@@ -601,12 +601,12 @@ def rms_norm(x, eps=1e-5):
   return RMSNorm(jax.typeof(x), eps)(x)
 
 
-# On this CPU-only machine, the `cpu` target is selected:
+# CPU만 있는 이 머신에서는 `cpu` 타깃이 선택됩니다:
 np.testing.assert_allclose(rms_norm(x), rms_norm_ref(x), rtol=1e-5)
 ```
 
-Even without a GPU, we can confirm that the `cuda` target would be selected when lowering for a GPU.
-To do this, we lower (but don't compile or run) the function under an abstract mesh that stands in for a GPU device:
+GPU가 없더라도, GPU용으로 로우어링(lowering)할 때 `cuda` 타깃이 선택되는지 확인할 수 있습니다.
+이를 위해 GPU 장치를 대신하는 추상 메시 아래에서 함수를 로우어링합니다(컴파일하거나 실행하지는 않습니다):
 
 ```{code-cell}
 gpu_device = jax.sharding.AbstractDevice("gpu", 1, "cuda")
@@ -617,18 +617,18 @@ with jax.sharding.use_abstract_mesh(gpu_mesh):
 print(hlo)
 ```
 
-As you can see in the lowered program above, the FFI call now targets `rms_norm_cuda`, even though it was traced on a CPU-only machine.
+위의 로우어링된 프로그램에서 볼 수 있듯이, CPU만 있는 머신에서 트레이싱했는데도 FFI 호출은 이제 `rms_norm_cuda`를 대상으로 합니다.
 
 +++
 
-## The deprecated `vmap_method` argument
+## 지원 중단 예정인 `vmap_method` 인자
 
-The approach above, where {func}`~jax.vmap` support comes from a hijax primitive's `batch` rule, is the recommended way to make a foreign function batchable.
-But you may encounter older code that instead passes a `vmap_method` string argument directly to {func}`~jax.ffi.ffi_call`.
-This argument is deprecated in favor of the hijax primitive approach; this section describes what it did.
+외부 함수를 배치 처리할 수 있게 만드는 권장 방법은 위에서처럼 hijax 프리미티브의 `batch` 규칙으로 {func}`~jax.vmap`을 지원하는 것입니다.
+하지만 그 대신 {func}`~jax.ffi.ffi_call`에 `vmap_method` 문자열 인자를 직접 전달하는 오래된 코드를 만날 수도 있습니다.
+이 인자는 hijax 프리미티브 방식으로 대체되어 지원 중단될 예정(deprecated)이며, 이 섹션에서는 이 인자가 어떤 역할을 했는지 설명합니다.
 
-When `vmap_method` was specified, a bare {func}`~jax.ffi.ffi_call` could be mapped under {func}`~jax.vmap` without defining a custom primitive.
-For example, the batching behavior of our RMS normalization example used to be written like this:
+`vmap_method`를 지정하면 커스텀 프리미티브를 정의하지 않고도 {func}`~jax.ffi.ffi_call`만으로 {func}`~jax.vmap` 아래에서 매핑할 수 있었습니다.
+예를 들어 앞의 RMS 정규화 예제의 배치 처리 동작은 예전에는 다음과 같이 작성했습니다:
 
 ```python
 def rms_norm(x, eps=1e-5):
@@ -639,24 +639,24 @@ def rms_norm(x, eps=1e-5):
   )(x, eps=np.float32(eps))
 ```
 
-The allowed values, which mirror those of {func}`~jax.pure_callback`, were:
+허용되는 값은 {func}`~jax.pure_callback`의 값과 같으며 다음과 같았습니다:
 
-* `"sequential"`: apply the foreign function to one batch element at a time, in a loop (using {func}`~jax.lax.map`). This is the most general but slowest option.
-* `"sequential_unrolled"`: like `"sequential"`, but the loop is unrolled.
-* `"expand_dims"`: insert a new leading batch dimension and call the foreign function once; the handler is responsible for interpreting the extra dimension.
-* `"broadcast_all"`: broadcast all of the inputs to a common batch shape and call the foreign function once (appropriate here, since our handler already treats leading axes as batch dimensions).
-* `"legacy_vectorized"`: a legacy mode retained for backwards compatibility.
+* `"sequential"`: 반복문 안에서 ({func}`~jax.lax.map`을 사용해) 외부 함수를 배치 원소 하나씩에 적용합니다. 가장 범용적이지만 가장 느린 옵션입니다.
+* `"sequential_unrolled"`: `"sequential"`과 같지만 반복문을 펼칩니다(unroll).
+* `"expand_dims"`: 앞쪽에 새 배치 차원을 삽입하고 외부 함수를 한 번 호출합니다. 추가된 차원을 해석하는 책임은 핸들러에 있습니다.
+* `"broadcast_all"`: 모든 입력을 공통 배치 형태로 브로드캐스팅하고 외부 함수를 한 번 호출합니다(핸들러가 이미 앞쪽 축을 배치 차원으로 취급하므로 이 예제에 적합합니다).
+* `"legacy_vectorized"`: 하위 호환성을 위해 유지되는 레거시 모드입니다.
 
-See the {func}`~jax.pure_callback` documentation for more on the semantics of each method.
-If you have code that relies on `vmap_method`, the recommended migration is to wrap the {func}`~jax.ffi.ffi_call` in a hijax primitive and implement a `batch` rule, as described in {ref}`the transformations section <jax-401-ffi-call-vmap>` above.
+각 방식의 의미에 대한 자세한 내용은 {func}`~jax.pure_callback` 문서를 참고하세요.
+`vmap_method`에 의존하는 코드가 있다면, 위의 {ref}`변환 섹션 <jax-401-ffi-call-vmap>`에서 설명한 대로 {func}`~jax.ffi.ffi_call`을 hijax 프리미티브로 감싸고 `batch` 규칙을 구현하는 방식으로 마이그레이션하는 것을 권장합니다.
 
 +++
 
-## Advanced topics
+## 고급 주제
 
-This tutorial covers most of the basic steps that are required to get up and running with JAX's FFI, but advanced use cases may require more features.
-We will leave these topics to future tutorials, but here are some possibly useful references:
+이 튜토리얼은 JAX의 FFI를 시작하는 데 필요한 기본 단계를 대부분 다루지만, 고급 사용 사례에는 더 많은 기능이 필요할 수 있습니다.
+이런 주제는 향후 튜토리얼로 미루되, 도움이 될 만한 참고 자료를 소개합니다:
 
-* **Supporting multiple dtypes**: In this tutorial's example, we restricted to only support `float32` inputs and outputs, but many use cases require supporting multiple different input types. One option to handle this is to register different FFI targets for all supported input types and then use Python to select the appropriate target for {func}`jax.ffi.ffi_call` depending on the input types. But this approach could quickly get unwieldy, depending on the combinatorics of the supported cases. So it is also possible to define the C++ handler to accept `ffi::AnyBuffer` instead of `ffi::Buffer<Dtype>`. Then, the input buffer will include an `element_type()` method which can be used to define the appropriate dtype dispatching logic in the backend.
+* **여러 dtype 지원**: 이 튜토리얼의 예제에서는 `float32` 입력과 출력만 지원하도록 제한했지만, 실제로는 여러 입력 타입을 지원해야 하는 경우가 많습니다. 이를 처리하는 한 가지 방법은 지원하는 모든 입력 타입에 대해 서로 다른 FFI 타깃을 등록한 다음, Python에서 입력 타입에 따라 {func}`jax.ffi.ffi_call`에 사용할 적절한 타깃을 선택하는 것입니다. 하지만 지원하는 경우의 조합 수에 따라 이 방식은 금세 감당하기 어려워질 수 있습니다. 그래서 C++ 핸들러가 `ffi::Buffer<Dtype>` 대신 `ffi::AnyBuffer`를 받도록 정의할 수도 있습니다. 그러면 입력 버퍼가 `element_type()` 메서드를 갖게 되고, 이를 사용해 백엔드에서 적절한 dtype 디스패치 로직을 정의할 수 있습니다.
 
-* **Stateful foreign functions**: It is also possible to use the FFI to wrap functions with associated state. There is a [low-level example included in the XLA test suite](https://github.com/openxla/xla/blob/737a7da3c5405583dc95773ac0bb11b1349fc9ea/xla/service/gpu/custom_call_test.cc#L794-L845), and a future tutorial will include more details.
+* **상태를 가진 외부 함수**: FFI를 사용해 연관된 상태가 있는 함수를 감쌀 수도 있습니다. [XLA 테스트 모음에 포함된 저수준 예제](https://github.com/openxla/xla/blob/737a7da3c5405583dc95773ac0bb11b1349fc9ea/xla/service/gpu/custom_call_test.cc#L794-L845)가 있으며, 향후 튜토리얼에서 더 자세히 다룰 예정입니다.
