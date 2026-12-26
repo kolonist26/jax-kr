@@ -1,13 +1,11 @@
-JAX Internal Implementation Notes
-=================================
+JAX 내부 구현 노트
+==================
 
-This section of the documentation describes implementation details that
-are too elaborate to fit in code comments, or in internal function docstrings.
+이 절에서는 코드 주석이나 내부 함수의 docstring에 담기에는 너무 자세한 구현 세부 사항을 설명합니다.
 
-Like code comments, the material here should be used with caution because it
-is prone to become stale.
+코드 주석과 마찬가지로 여기 있는 내용은 시간이 지나면 실제 구현과 어긋나기 쉬우므로 주의해서 사용하세요.
 
 .. toctree::
   :maxdepth: 1
 
-  Handling of closed-over constants <constants>
+  클로저로 캡처된 상수의 처리 <constants>
