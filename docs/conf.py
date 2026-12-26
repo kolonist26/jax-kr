@@ -26,6 +26,7 @@
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
+import functools
 import inspect
 import operator
 import os
@@ -33,6 +34,8 @@ from pathlib import Path
 import sys
 from typing import ForwardRef
 import urllib.request
+
+import pydata_sphinx_theme.toctree
 
 # Workaround to avoid expanding type aliases. See:
 # https://github.com/sphinx-doc/sphinx/issues/6518#issuecomment-589613836
@@ -586,6 +589,39 @@ class _DisambiguatePyXrefs(SphinxPostTransform):
                 if exact := [n for n in canonicals if _lookup_py_obj(n) is resolved]:
                     node['reftarget'] = min(exact, key=lambda n: (n.count('.'), n))
                     break
+
+
+# Most of the generated API pages are in no toctree (see `remove_from_toctrees`), so they all
+# have the same sidebar. The theme renders it again for each of the ~1600 pages, which takes
+# most of the build time and exceeds the Read the Docs limit. Render it once and reuse it.
+# This wraps the theme's function, not a later `html-page-context` handler, because the theme
+# already renders the sidebar in the handler that follows it.
+_api_sidebars = {}
+_add_toctree_functions = pydata_sphinx_theme.toctree.add_toctree_functions
+
+@functools.cache
+def _pages_in_toctrees(env):
+  return {docname for toc in env.tocs.values()
+          for toctree in toc.findall(addnodes.toctree)
+          for _, docname in toctree['entries']}
+
+def _add_toctree_functions_with_reuse(app, pagename, templatename, context, doctree):
+  _add_toctree_functions(app, pagename, templatename, context, doctree)
+  # A page that is in a toctree is marked as the current one in its own sidebar.
+  if (not pagename.startswith('_autosummary/')
+      or pagename in _pages_in_toctrees(app.env)):
+    return
+  render = context['generate_toctree_html']
+
+  def reuse(**kwargs):
+    key = tuple(sorted(kwargs.items()))
+    if key not in _api_sidebars:
+      _api_sidebars[key] = str(render(**kwargs))
+    return _api_sidebars[key]
+
+  context['generate_toctree_html'] = reuse
+
+pydata_sphinx_theme.toctree.add_toctree_functions = _add_toctree_functions_with_reuse
 
 
 def setup(app):
