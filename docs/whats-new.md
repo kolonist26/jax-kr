@@ -1,51 +1,30 @@
 (whats-new)=
-# Newly documented
+# 새로 추가된 문서
 
-Features documented for the first time. See also the
-{doc}`changelog`.
+처음으로 문서화된 기능들입니다. {doc}`changelog`도 함께 참고하세요.
 
-## August 2026
+## 2026년 8월
 
-- **{doc}`Autodiff and sharding <301/sharding-ad>`.** How cotangent shardings
-  follow from primal shardings in explicit mode, and controlling backward-pass
-  communication with *unreduced* and *reduced* shardings.
+- **{doc}`자동 미분과 샤딩 <301/sharding-ad>`.** 명시적 모드에서 코탄젠트의 샤딩이 프라이멀의 샤딩으로부터 어떻게 정해지는지, 그리고 *unreduced* 및 *reduced* 샤딩으로 역방향 패스의 통신을 제어하는 방법을 설명합니다.
 
-- **{ref}`Refs: mutable arrays <jax-101-refs>`.** {func}`jax.new_ref
-  <jax.ref.new_ref>` creates an array *ref* that can be read and written in
-  place, composing with transformations. In-place updates under `jit` in
-  {ref}`jax-201-jit-refs`; autodiff with refs in {ref}`jax-301-refs`.
+- **{ref}`Ref: 가변 배열 <jax-101-refs>`.** {func}`jax.new_ref <jax.ref.new_ref>`는 제자리에서 읽고 쓸 수 있는 배열 *ref*를 만들며, 이는 변환과도 조합됩니다. `jit` 안에서의 제자리 업데이트는 {ref}`jax-201-jit-refs`에서, ref를 사용한 자동 미분은 {ref}`jax-301-refs`에서 다룹니다.
 
-- **{doc}`First-class VJP objects <301/vjp-objects>`.** The callable returned
-  by {func}`jax.vjp` is a pytree. A recipe for getting the forward and
-  backward passes as separate functions.
+- **{doc}`일급 VJP 객체 <301/vjp-objects>`.** {func}`jax.vjp`가 반환하는 호출 가능 객체는 pytree입니다. 순방향 패스와 역방향 패스를 별도의 함수로 얻는 방법을 소개합니다.
 
-- **{ref}`saveable_args <jax-301-saveable-args>`** on `jax.vjp`. Exclude
-  argument values (like weights) from what a VJP saves.
+- `jax.vjp`의 **{ref}`saveable_args <jax-301-saveable-args>`.** 가중치 같은 인자 값을 VJP가 저장하는 대상에서 제외합니다.
 
-- **{doc}`Custom derivatives with hijax primitives <301/custom-derivatives>`.**
-  One primitive can carry rules for both differentiation modes and batching.
-  More capable alternative to `jax.custom_vjp` and `jax.custom_jvp`.
+- **{doc}`hijax 프리미티브를 사용한 커스텀 미분 <301/custom-derivatives>`.** 하나의 프리미티브에 두 가지 미분 모드와 배치 처리에 대한 규칙을 모두 담을 수 있습니다. `jax.custom_vjp`와 `jax.custom_jvp`보다 강력한 대안입니다.
 
-- **{ref}`Backward-pass logging <jax-301-bwd-logging>`.** Plumb data out of
-  backward passes, e.g. for gradient diagnostics.
+- **{ref}`역방향 패스 로깅 <jax-301-bwd-logging>`.** 기울기 진단 등을 위해 역방향 패스에서 데이터를 꺼내 옵니다.
 
-- **{ref}`Structured residuals <jax-301-structured-residuals>`.** Organize
-  what the forward pass saves for the backward pass.
+- **{ref}`구조화된 잔차 <jax-301-structured-residuals>`.** 순방향 패스가 역방향 패스를 위해 저장하는 값을 체계적으로 구성합니다.
 
-- **{doc}`New JAX types with hijax <301/hijax-types>`.** Define new types
-  with their own tangent types, batching behaviors, and sharding. Consume
-  with your own hijax primitives.
+- **{doc}`hijax로 만드는 새로운 JAX 타입 <301/hijax-types>`.** 고유한 탄젠트 타입, 배치 처리 동작, 샤딩을 갖는 새로운 타입을 정의하고, 직접 만든 hijax 프리미티브에서 사용합니다.
 
-- **{ref}`FFI with hijax <jax-401-ffi>`.** The foreign function interface
-  docs are rewritten around hijax primitives, so foreign calls can carry
-  their own rules for batching, differentiation, and sharding — composing
-  with `vmap`, `grad`, and partitioned inputs.
+- **{ref}`hijax를 사용한 FFI <jax-401-ffi>`.** 외부 함수 인터페이스 문서를 hijax 프리미티브 중심으로 다시 작성했습니다. 덕분에 외부 호출이 배치 처리, 미분, 샤딩에 대한 자체 규칙을 가질 수 있으며, `vmap`, `grad`, 분할된 입력과 조합됩니다.
 
-- **{doc}`Fault tolerance <501/fault-tolerance>`.** Surviving machine
-  failures in multi-host jobs with `jax.live_devices`.
+- **{doc}`내결함성 <501/fault-tolerance>`.** `jax.live_devices`를 사용해 멀티 호스트 작업에서 머신 장애를 견디는 방법을 설명합니다.
 
-- **{doc}`Compiler control <201/controlling-xla>`.** Compilation effort
-  levels per `jit`-compiled function, and per-operation XLA metadata.
+- **{doc}`컴파일러 제어 <201/controlling-xla>`.** `jit`으로 컴파일한 함수별 컴파일 노력 수준과 연산별 XLA 메타데이터를 다룹니다.
 
-- **{ref}`Matrix multiplication precision control <jax-201-precision>`.** How
-  to control matrix multiplication algorithms, on each operation and globally.
+- **{ref}`행렬 곱셈 정밀도 제어 <jax-201-precision>`.** 행렬 곱셈 알고리즘을 연산별로, 그리고 전역으로 제어하는 방법을 설명합니다.
