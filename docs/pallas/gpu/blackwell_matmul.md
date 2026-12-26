@@ -1,50 +1,35 @@
-# Writing high-performance matrix multiplication kernels for Blackwell
+# Blackwell용 고성능 행렬 곱셈 커널 작성하기
 
-In this guide, we'll progressively iterate on a matrix multiplication kernel.
-The first implementation will be very simple, but also quite slow.
-However, in just a few simple steps it can be modified into a state-of-the-art
-kernel, matching or exceeding highly optimized implementations such as cuBLAS
-and CUTLASS.
+이 가이드에서는 행렬 곱셈 커널 하나를 단계적으로 개선해 나갑니다. 첫 번째 구현은 매우 단순하지만 꽤 느립니다. 하지만 간단한 단계 몇 개만 거치면 cuBLAS나 CUTLASS처럼 고도로 최적화된 구현과 대등하거나 더 빠른 최고 수준의 커널로 바꿀 수 있습니다.
 
 ```{warning}
-The utilization shown in the table below might be different than what you see online,
-but the differences can likely be explained by a different input data distribution.
-All our benchmarks here use arrays with iid normal float16 entries, which turn out
-to be one of the slower distributions you can choose. You can reproduce
-the numbers for yourself by running [our test file](https://github.com/jax-ml/jax/blob/main/tests/pallas/mgpu_examples_test.py) after changing the `BENCHMARK` variable to `True`.
+아래 표의 활용도는 온라인에서 보는 수치와 다를 수 있지만, 그 차이는 입력 데이터 분포가 다르기 때문일 가능성이 큽니다. 여기의 모든 벤치마크는 서로 독립이고 동일한 정규 분포를 따르는(iid normal) float16 원소로 채운 배열을 사용하는데, 이는 선택할 수 있는 분포 중 느린 편에 속합니다. `BENCHMARK` 변수를 `True`로 바꾼 뒤 [테스트 파일](https://github.com/jax-ml/jax/blob/main/tests/pallas/mgpu_examples_test.py)을 실행하면 이 수치를 직접 재현해 볼 수 있습니다.
 
-**tl;dr** don't believe matmul benchmarks if they don't specify input data distribution.
+**요약:** 입력 데이터 분포를 명시하지 않은 matmul 벤치마크는 믿지 마세요.
 ```
 
-| Implementation                  | TensorCore utilization | % of cuBLAS utilization |
+| 구현                  | 텐서 코어 활용도 | cuBLAS 대비 활용도(%) |
 |---------------------------------|------------------------|-------------------------|
-| 0. Basic kernel                 | 37.62%                 | 59.4%                   |
-| 1. Warp specialization          | 45.47%                 | 71.7%                   |
-| 2. Tiled epilogue               | 55.82%                 | 88.1%                   |
-| 3. Collective (2CTA) MMA        | 59.41%                 | 93.7%                   |
-| 4. Persistent kernel            | 61.46%                 | 97.0%                   |
-| 5. Dedicated epilogue warpgroup | 63.38%                 | 100.0%                  |
-| 6. Grid tiling                  | 69.44%                 | 109.6%                  |
+| 0. 기본 커널                 | 37.62%                 | 59.4%                   |
+| 1. 워프 특수화          | 45.47%                 | 71.7%                   |
+| 2. 타일링된 에필로그               | 55.82%                 | 88.1%                   |
+| 3. 집합(2CTA) MMA        | 59.41%                 | 93.7%                   |
+| 4. 지속형 커널            | 61.46%                 | 97.0%                   |
+| 5. 에필로그 전용 워프그룹 | 63.38%                 | 100.0%                  |
+| 6. 그리드 타일링                  | 69.44%                 | 109.6%                  |
 | cuBLAS                          | 63.38%                 | 100.0%                  |
 | CUTLASS                         | 69.30%                 | 109.3%                  |
 
-The cuBLAS baseline is obtained by measuring the performance of `jax.dot`. The
-CUTLASS performance is measured by taking the best result from the following
-`cutlass_profiler` invocation (excluding sparse matmuls):
+cuBLAS 기준값은 `jax.dot`의 성능을 측정한 것입니다. CUTLASS 성능은 다음과 같이 `cutlass_profiler`를 실행해 나온 최고 결과입니다(희소 matmul 제외):
 ```
 cutlass_profiler --dist=gaussian,mean:0,stddev:1,scale:-1 --output=results.csv --accumulator-type=f32 --m=4096 --k=4096 --n=8192 --kernels='*sm100*' --A=f16 --B=f16 --C=void --D=f16
 ```
 
-At each step, we will showcase either the full implementation of the kernel, or
-the difference between the code listings shown in the previous and current steps.
-Full implementations can be found in [our test file](https://github.com/jax-ml/jax/blob/main/tests/pallas/mgpu_examples_test.py). You can also find the a full standalone
-optimized kernel implementation [in the Pallas ops package](https://github.com/jax-ml/jax/blob/main/jax/experimental/pallas/ops/gpu/blackwell_matmul_mgpu.py).
+각 단계에서는 커널의 전체 구현을 보여 주거나, 이전 단계와 현재 단계의 코드 차이만 보여 줍니다. 전체 구현은 [테스트 파일](https://github.com/jax-ml/jax/blob/main/tests/pallas/mgpu_examples_test.py)에서 확인할 수 있습니다. 독립적으로 쓸 수 있는 최적화된 전체 커널 구현은 [Pallas ops 패키지](https://github.com/jax-ml/jax/blob/main/jax/experimental/pallas/ops/gpu/blackwell_matmul_mgpu.py)에도 있습니다.
 
-## 0. Basic kernel
+## 0. 기본 커널
 
-We begin with a simple single-CTA (block) single-warpgroup example.
-For convenience, we split the tuning parameters of the kernel into a separate
-class:
+단일 CTA(블록), 단일 워프그룹(warpgroup)을 사용하는 간단한 예제부터 시작합니다. 편의상 커널의 튜닝 매개변수는 별도의 클래스로 분리합니다:
 
 ```python
 @dataclasses.dataclass(frozen=True)
@@ -55,13 +40,9 @@ class TuningConfig:
   max_concurrent_steps: int
 ```
 
-`tile_m`, `tile_n` and `tile_k` specify the size of the matmul performed at
-every step of the pipeline. In general, `tile_k` should ideally be equal to
-128 divided by the bytewidth of the input element type. `max_concurrent_steps`
-specifies the depth of memory prefetch in the compute/memory pipeline, which is
-frequently called the number of stages in other implementations.
+`tile_m`, `tile_n`, `tile_k`는 파이프라인의 각 스텝에서 수행하는 matmul의 크기를 지정합니다. 일반적으로 `tile_k`는 128을 입력 원소 타입의 바이트 폭으로 나눈 값과 같은 것이 이상적입니다. `max_concurrent_steps`는 계산/메모리 파이프라인에서 메모리를 미리 가져오는(prefetch) 깊이를 지정하며, 다른 구현에서는 흔히 스테이지(stage) 수라고 부릅니다.
 
-The kernel implementation begins with a bit of setup:
+커널 구현은 약간의 설정 코드로 시작합니다:
 
 ```python
 def matmul0(a, b, config: TuningConfig):
@@ -86,18 +67,9 @@ def matmul0(a, b, config: TuningConfig):
   max_concurrent_steps = config.max_concurrent_steps
 ```
 
-We unpack the config variables for easier access, set the tiling and swizzling
-transforms to get the SMEM data format to match [what's expected by MMA instructions](#memory-space-a-b-mma).
+설정 변수들을 쓰기 편하게 풀어 놓고, SMEM 데이터 형식이 [MMA 명령어가 요구하는 형식](#memory-space-a-b-mma)과 일치하도록 타일링 및 스위즐링 변환을 설정합니다.
 
-The kernel implementation itself is relatively short. The first part sets up
-a [compute/memory pipeline](./pipelining.md) using {py:func}`plgpu.emit_pipeline <jax.pallas.mosaic_gpu.emit_pipeline>`. At each step, the compute function (`do_mma`) consumes a
-`(tile_m, tile_k)` slice of LHS and `(tile_k, tile_n)` slice of RHS. As mentioned
-before, we specify `transforms`, as well `delay_release=1`. This last parameter
-ensures that the input windows (`a_smem`, `b_smem`) passed into `do_mma` will not
-be overwritten at least until the next invocation of `do_mma` completes. This is
-necessary because we only await the completion of the MMA from the one step
-in the following step, which is why `arrive_barrier_slot` and `wait_barrier_slot`
-flip between 0 and 1 at each invocation.
+커널 구현 자체는 비교적 짧습니다. 첫 부분에서는 {py:func}`plgpu.emit_pipeline <jax.pallas.mosaic_gpu.emit_pipeline>`을 사용해 [계산/메모리 파이프라인](./pipelining.md)을 구성합니다. 각 스텝에서 계산 함수(`do_mma`)는 LHS의 `(tile_m, tile_k)` 슬라이스와 RHS의 `(tile_k, tile_n)` 슬라이스를 소비합니다. 앞서 언급했듯이 `transforms`를 지정하고, `delay_release=1`도 함께 지정합니다. 이 마지막 매개변수는 `do_mma`에 전달된 입력 윈도(`a_smem`, `b_smem`)가 적어도 `do_mma`의 다음 호출이 끝날 때까지는 덮어써지지 않도록 보장합니다. 한 스텝의 MMA가 완료되기를 그다음 스텝에서야 기다리기 때문에 이 설정이 필요합니다. `arrive_barrier_slot`과 `wait_barrier_slot`이 호출마다 0과 1을 번갈아 오가는 것도 같은 이유입니다.
 
 ```python
   def kernel(a_gmem, b_gmem, out_gmem, acc_tmem, acc_smem, consumed_barriers):
@@ -119,7 +91,7 @@ flip between 0 and 1 at each invocation.
       )
       plgpu.barrier_wait(consumed_barriers.at[wait_barrier_slot])
 
-    # Make sure the wait succeeds in the first iteration.
+    # 첫 번째 반복에서 대기가 성공하도록 합니다.
     plgpu.barrier_arrive(consumed_barriers.at[1])
     block_kwargs = dict(transforms=transforms, delay_release=1)
     plgpu.emit_pipeline(
@@ -133,14 +105,11 @@ flip between 0 and 1 at each invocation.
     )(a_gmem, b_gmem)
 ```
 
-The kernel itself ends with an epilogue. We await the completion of the last MMA
-issued by the pipeline before doing anything. Then, we load the final accumulator
-from TMEM, write it to SMEM ([remembering to call `plgpu.commit_smem`](#commit-smem)),
-and copy it back to GMEM using TMA.
+커널은 에필로그(epilogue)로 끝납니다. 다른 작업을 하기 전에 먼저 파이프라인이 발행한 마지막 MMA가 완료되기를 기다립니다. 그런 다음 최종 누적기(accumulator)를 TMEM에서 로드하여 SMEM에 쓰고([`plgpu.commit_smem`을 잊지 말고 호출하세요](#commit-smem)), TMA를 사용해 다시 GMEM으로 복사합니다.
 
 ```python
   def kernel(...):
-    ...  # compute pipeline as above
+    ...  # 위와 같은 계산 파이프라인
     final_barrier = 1 - (k_iters % 2)
     plgpu.barrier_wait(consumed_barriers.at[final_barrier])
     acc_smem[...] = plgpu.async_load_tmem(acc_tmem).astype(dtype)
@@ -149,19 +118,16 @@ and copy it back to GMEM using TMA.
     plgpu.wait_smem_to_gmem(0, wait_read_only=True)
 ```
 
-What remains is to actually turn the kernel into a function that can be called
-with JAX arrays. We use {py:func}`plgpu.kernel <jax.pallas.mosaic_gpu.kernel>`
-for that. The grid is for now simply 2D and iterates over the output tiles. We
-allocate intermediates used by the kernel:
-1. The TMEM buffer used as an accumulator
-2. The SMEM buffer used to stage the accumulator before its copy to GMEM
-3. The barrier used to await the completion of MMA operations.
+이제 남은 일은 이 커널을 JAX 배열로 호출할 수 있는 함수로 바꾸는 것입니다. 여기에는 {py:func}`plgpu.kernel <jax.pallas.mosaic_gpu.kernel>`을 사용합니다. 그리드는 지금은 단순한 2D이며 출력 타일을 순회합니다. 커널이 사용하는 다음 중간 버퍼들을 할당합니다:
+1. 누적기로 사용하는 TMEM 버퍼
+2. 누적기를 GMEM으로 복사하기 전에 준비해 두는 SMEM 버퍼
+3. MMA 연산의 완료를 기다리는 데 사용하는 배리어(barrier)
 
 ```python
 def matmul0(a, b, config):
-  ... # Setup code from the first snippet
+  ... # 첫 번째 코드 조각의 설정 코드
   def kernel(...):
-    ... # The whole kernel body
+    ... # 커널 본문 전체
 
   f = plgpu.kernel(
       kernel,
@@ -179,45 +145,27 @@ def matmul0(a, b, config):
   return f(a, b)
 ```
 
-Omitting the setup code, that's just 50 lines! Unfortunately, it's not very
-fast just yet, but it does achieve half the utilization of cuBLAS already!
+설정 코드를 빼면 겨우 50줄입니다! 아쉽게도 아직 아주 빠르지는 않지만, 벌써 cuBLAS 활용도의 절반을 달성합니다!
 
-## 1. Warp specialization
+## 1. 워프 특수화
 
 ```{note}
-Recall that on Blackwell a single Pallas:MGPU thread of execution corresponds to
-a warpgroup of CUDA lanes/threads.
+Blackwell에서 Pallas:MGPU 실행 스레드 하나는 CUDA 레인/스레드로 이루어진 워프그룹 하나에 해당한다는 점을 기억하세요.
 ```
 
-The kernel above uses a single warpgroup to do everything: from fetching the data,
-through issuing MMA operations, to storing the results into GMEM. While one would
-think that the asynchronicity in TensorCore execution should allow us to overlap
-the overheads of async copies (TMA) and control-flow, it does not seem to be the
-case.
+위 커널은 데이터를 가져오는 일부터 MMA 연산을 발행하고 결과를 GMEM에 저장하는 일까지 모든 작업을 워프그룹 하나로 처리합니다. 텐서 코어(TensorCore)가 비동기로 실행되니 비동기 복사(TMA)와 제어 흐름의 오버헤드를 겹쳐서 처리할 수 있을 것 같지만, 실제로는 그렇지 않은 것으로 보입니다.
 
-A common solution to this problem in the Hopper generation of GPUs was to utilize
-_warpgroup_ specialization. In Pallas terms, `plgpu.kernel` can be called with
-`num_threads=2`, meaning that each program in the grid would result in two calls
-to the body. The thread index is then often queried using `lax.axis_index` and
-used to select one of multiple different roles, such as _only_ issuing async
-copies or _only_ running the MMA operations.
+Hopper 세대 GPU에서 이 문제를 해결하는 일반적인 방법은 *워프그룹* 특수화를 활용하는 것이었습니다. Pallas에서는 `plgpu.kernel`을 `num_threads=2`로 호출할 수 있으며, 이 경우 그리드의 각 프로그램마다 본문이 두 번 호출됩니다. 그런 다음 보통 `lax.axis_index`로 스레드 인덱스를 조회하여, 비동기 복사*만* 발행하거나 MMA 연산*만* 실행하는 등의 여러 역할 중 하나를 선택합니다.
 
-This solution also works in the Blackwell generation, but it is in fact even
-simpler. Since both the async copy (TMA) as well as the `tcgen05` MMA instruction [only require a single CUDA lane to issue them](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-issue-granularity),
-we don't even need to use multiple _warpgroups_. We can simply break up a single
-warpgroup into _four warps_ and specialize those!
+이 해결책은 Blackwell 세대에서도 통하지만, 사실 더 간단하게 만들 수 있습니다. 비동기 복사(TMA)와 `tcgen05` MMA 명령어는 모두 [CUDA 레인 하나만으로 발행할 수 있으므로](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-issue-granularity), *워프그룹*을 여러 개 사용할 필요조차 없습니다. 워프그룹 하나를 *워프 네 개*로 나누어 각각을 특수화하면 됩니다!
 
-In Mosaic GPU, this can be achieved using `plgpu.warp_map`.
-For each Pallas thread that calls `plgpu.warp_map`, the body will be invoked
-exactly four times. `plgpu.warp_map` synchronizes all warps both at entry and at exit.
-Note that only scalar operations are allowed in the body.
+Mosaic GPU에서는 `plgpu.warp_map`으로 이를 구현할 수 있습니다. `plgpu.warp_map`을 호출하는 Pallas 스레드마다 본문이 정확히 네 번 호출됩니다. `plgpu.warp_map`은 진입할 때와 빠져나올 때 모두 전체 워프를 동기화합니다. 본문에서는 스칼라 연산만 허용된다는 점에 유의하세요.
 
-This will be the biggest rewrite to this kernel we'll perform in this whole
-sequence, which is why we'll list the entire kernel source once again.
+이번 변경은 이 연속된 과정에서 커널을 가장 크게 고쳐 쓰는 단계이므로, 커널의 전체 소스를 다시 한번 싣습니다.
 
 ```python
 def matmul1(a, b, config: TuningConfig):
-  ... # Setup code remains unmodified
+  ... # 설정 코드는 그대로입니다
 
   def kernel(a_gmem, b_gmem, out_gmem,
              a_smem, b_smem, acc_tmem, acc_smem,
@@ -235,7 +183,7 @@ def matmul1(a, b, config: TuningConfig):
         def _loop_body(ki, _):
           slot = lax.rem(ki, max_concurrent_steps)
           @pl.when(ki >= max_concurrent_steps)
-          def _():  # Make sure the data has been consumed before overwriting.
+          def _():  # 덮어쓰기 전에 데이터가 소비되었는지 확인합니다.
             plgpu.barrier_wait(consumed_barriers.at[slot])
           k_slice = pl.ds(ki * tile_k, tile_k)
           plgpu.copy_gmem_to_smem(
@@ -251,7 +199,7 @@ def matmul1(a, b, config: TuningConfig):
       def _compute():
         def _loop_body(ki, _):
           slot = lax.rem(ki, max_concurrent_steps)
-          plgpu.barrier_wait(load_barriers.at[slot])  # Wait for data to arrive.
+          plgpu.barrier_wait(load_barriers.at[slot])  # 데이터가 도착할 때까지 기다립니다.
           plgpu.tcgen05_mma(
               acc_tmem,
               a_smem.at[slot],
@@ -269,45 +217,24 @@ def matmul1(a, b, config: TuningConfig):
     plgpu.wait_smem_to_gmem(0, wait_read_only=True)
 ```
 
-The kernel has exactly the same structure as before: we first perform the compute,
-which is followed by the epilogue. The epilogue remains the same (we only use a
-different barrier to await the completion), so we will not discuss it further.
+커널의 구조는 이전과 똑같습니다. 먼저 계산을 수행하고, 이어서 에필로그를 실행합니다. 에필로그는 그대로이므로(완료를 기다리는 배리어만 다릅니다) 더 다루지 않겠습니다.
 
-The `plgpu.emit_pipeline` call and the `do_mma` function has been replaced by
-a single `plgpu.warp_map` invocation. You can see that immediately after entering
-its body, each Pallas thread (now representing a warp!) finds out which of the
-four threads it is. We then use thread with index 0 to _only_ issue async
-copies that fetch the MMA operands in a loop, while thread with index 1 enters
-another loop in which it repeatedly calls `plgpu.tcgen05_mma`.
+`plgpu.emit_pipeline` 호출과 `do_mma` 함수는 `plgpu.warp_map` 호출 하나로 대체되었습니다. 본문에 들어가자마자 각 Pallas 스레드(이제는 워프를 나타냅니다!)가 네 스레드 중 자신이 몇 번째인지 확인하는 것을 볼 수 있습니다. 인덱스가 0인 스레드는 루프에서 MMA 피연산자를 가져오는 비동기 복사*만* 발행하고, 인덱스가 1인 스레드는 또 다른 루프에 들어가 `plgpu.tcgen05_mma`를 반복해서 호출합니다.
 
-One interesting aspect here is the synchronization. We keep an array of
-`load_barriers`, each tracking progress of an outstanding GMEM->SMEM copy.
-The compute thread must await their completion before feeding the respective
-operands to the MMA operation. Going in the other direction, the thread responsible
-for async copies must await the completion of MMAs that consume operands before
-it can overwrite the memory by issuing another async copy. This is tracked through
-`consumed_barriers`. Finally, when the compute thread is done issuing all MMA
-operations, it calls `plgpu.tcgen05_commit_arrive(mma_done_barrier)`, requesting
-the TensorCore to complete the `mma_done_barrier` once all the MMA operations complete.
+여기서 흥미로운 점은 동기화입니다. 아직 완료되지 않은 GMEM->SMEM 복사의 진행 상황을 각각 나타내는 `load_barriers` 배열을 유지합니다. 계산 스레드는 해당 피연산자를 MMA 연산에 넣기 전에 이 복사들이 완료되기를 기다려야 합니다. 반대 방향으로는, 비동기 복사를 담당하는 스레드가 또 다른 비동기 복사를 발행해 메모리를 덮어쓰기 전에 그 피연산자를 소비하는 MMA가 완료되기를 기다려야 합니다. 이는 `consumed_barriers`로 추적합니다. 마지막으로 계산 스레드는 모든 MMA 연산의 발행을 마치면 `plgpu.tcgen05_commit_arrive(mma_done_barrier)`를 호출하여, 모든 MMA 연산이 완료되었을 때 `mma_done_barrier`를 완료 처리하도록 텐서 코어에 요청합니다.
 
-We can now turn our attention to the `plgpu.kernel` definition. The only difference
-to the prior version is that we explicitly allocate two additional SMEM buffers
-that hold the MMA operands (previously they were implicitly allocated by
-`plgpu.emit_pipeline`), as well as the additional barriers. Note that the
-`load_barriers` have `num_arrivals=2`, because we issue two async copies on the
-same barrier. `orders_tensor_core` is necessary to specify on barriers that are
-meant to indicate the completion of TensorCore operations.
+이제 `plgpu.kernel` 정의를 살펴보겠습니다. 이전 버전과의 유일한 차이는 MMA 피연산자를 담는 SMEM 버퍼 두 개(이전에는 `plgpu.emit_pipeline`이 암묵적으로 할당했습니다)와 추가 배리어들을 명시적으로 할당한다는 점입니다. 같은 배리어에 대해 비동기 복사를 두 번 발행하므로 `load_barriers`에는 `num_arrivals=2`를 지정합니다. 텐서 코어 연산의 완료를 나타내는 배리어에는 `orders_tensor_core`를 반드시 지정해야 합니다.
 
 ```python
 def matmul1(a, b, config: TuningConfig):
-  ... # Setup code remains unmodified
+  ... # 설정 코드는 그대로입니다
 
   def kernel(...):
-    ... # Kernel code above
+    ... # 위의 커널 코드
 
   f = plgpu.kernel(
       kernel,
-      ...,  # Other parameters remain unchanged
+      ...,  # 다른 매개변수는 그대로입니다
       scratch_types=dict(
         a_smem=plgpu.SMEM(
             (max_concurrent_steps, tile_m, tile_k), dtype, transforms=transforms
@@ -333,25 +260,20 @@ def matmul1(a, b, config: TuningConfig):
   return f(a, b)
 ```
 
-This relatively simple modification already gives us a meaningful bump in performance,
-getting us up to almost 70% of cuBLAS performance.
+비교적 간단한 이 수정만으로도 성능이 눈에 띄게 올라, cuBLAS 성능의 거의 70%에 도달합니다.
 
-## 2. Tiled epilogue
+## 2. 타일링된 에필로그
 
-This time, we turn our attention away from the compute portion of the kernel and
-instead focus on its epilogue. We can improve its efficiency by pipelining
-the copy from TMEM to SMEM together with a transfer from SMEM to GMEM. To do this,
-we change our `scratch_types` to allocate two smaller buffers instead of an
-SMEM window that can hold the entire output (which also decreases our SMEM usage):
+이번에는 커널의 계산 부분이 아니라 에필로그에 집중합니다. TMEM에서 SMEM으로의 복사를 SMEM에서 GMEM으로의 전송과 함께 파이프라이닝하면 에필로그의 효율을 높일 수 있습니다. 이를 위해 출력 전체를 담을 수 있는 SMEM 윈도 대신 더 작은 버퍼 두 개를 할당하도록 `scratch_types`를 변경합니다(SMEM 사용량도 줄어듭니다):
 
 ```python
 def matmul2(a, b, config):
-  ... # Setup and kernel code
+  ... # 설정 및 커널 코드
   f = plgpu.kernel(
       ...
       scratch_types=dict(
         ...
-        # Previously: plgpu.SMEM((tile_m, tile_n), dtype, transforms=transforms),
+        # 이전: plgpu.SMEM((tile_m, tile_n), dtype, transforms=transforms),
         acc_smem=plgpu.SMEM(
             (2, tile_m, config.epilogue_tile_n), dtype, transforms=transforms
         ),
@@ -360,22 +282,21 @@ def matmul2(a, b, config):
   )
 ```
 
-Then, in the kernel, we loop over the output columns in chunks of `epilogue_tile_n`,
-and progressively send out the output to GMEM:
+그런 다음 커널에서 출력 열을 `epilogue_tile_n` 크기의 덩어리로 나누어 순회하면서, 출력을 점진적으로 GMEM으로 내보냅니다:
 
 ```python
 def matmul2(a, b, config):
-  ... # Setup code remains unchanged
+  ... # 설정 코드는 그대로입니다
 
   def kernel(...):
-    ... # Compute part remains unchanged
+    ... # 계산 부분은 그대로입니다
 
     plgpu.barrier_wait(mma_done_barrier)
     out_gmem_window = out_gmem.at[m_slice, n_slice]
     for ni in range(tile_n // config.epilogue_tile_n):
       acc_smem_ni = acc_smem.at[ni % 2]
       ni_slice = pl.ds(ni * config.epilogue_tile_n, config.epilogue_tile_n)
-      # Make sure that previous copy is done before we overwrite.
+      # 덮어쓰기 전에 이전 복사가 끝났는지 확인합니다.
       plgpu.wait_smem_to_gmem(1, wait_read_only=True)
       acc_smem_ni[...] = plgpu.async_load_tmem(acc_tmem.at[:, ni_slice]).astype(dtype)
       plgpu.commit_smem()
@@ -383,30 +304,22 @@ def matmul2(a, b, config):
     plgpu.wait_smem_to_gmem(0, wait_read_only=True)
 ```
 
-## 3. Collective (2CTA) MMA
+## 3. 집합(2CTA) MMA
 
-If you benchmark our latest kernel, you'll quickly find out that it can't utilize
-its compute units well, because they are constantly waiting on the memory to deliver
-the MMA operands. This means that our kernel is memory bound, because it has too
-low _arithmetic intensity_: the number of flops we perform for each byte we load
-is too small.
+지금까지 만든 커널을 벤치마크해 보면 계산 유닛을 제대로 활용하지 못한다는 사실을 금방 알 수 있습니다. 계산 유닛이 메모리가 MMA 피연산자를 전달해 주기를 끊임없이 기다리기 때문입니다. 즉, 이 커널은 *산술 집약도*(arithmetic intensity)가 너무 낮아 메모리 바운드(memory bound) 상태입니다. 로드하는 바이트당 수행하는 flop 수가 너무 적다는 뜻입니다.
 
-One very effective trick of the Blackwell architecture that allows us to double
-our arithmetic intensity are [collective MMAs](#collective-mma).
-The core idea is quite simple: we use a cluster of two blocks (on two SMs) to
-compute a single matmul. Each block only loads half of each operand, but the MMA
-operation exchanges the data from SMEM of each block as its running.
+산술 집약도를 두 배로 높일 수 있는 Blackwell 아키텍처의 매우 효과적인 기법이 [집합 MMA](#collective-mma)입니다. 핵심 아이디어는 아주 간단합니다. (두 SM에 있는) 블록 두 개로 이루어진 클러스터를 사용해 matmul 하나를 계산하는 것입니다. 각 블록은 각 피연산자를 절반만 로드하지만, MMA 연산이 실행되면서 각 블록의 SMEM에 있는 데이터를 교환합니다.
 
-We'll start with the kernel configuration changes again:
+이번에도 커널 설정의 변경부터 시작하겠습니다:
 
 ```python
 def matmul3(a, b, config):
-  ...  # Setup code
+  ...  # 설정 코드
   cluster_tile_m = 2 * tile_m
   cluster_tile_n = 2 * tile_n
   m_iters = m // cluster_tile_m
   n_iters = n // cluster_tile_n
-  ... # Setup code and kernel
+  ... # 설정 코드와 커널
 
   f = plgpu.kernel(
       ...
@@ -416,7 +329,7 @@ def matmul3(a, b, config):
       cluster_names=("cluster",),
       scratch_types=dict(
           ...
-          # Previously: plgpu.TMEM((tile_m, tile_n), jnp.float32),
+          # 이전: plgpu.TMEM((tile_m, tile_n), jnp.float32),
           acc_tmem=plgpu.TMEM(
               (tile_m, cluster_tile_n), jnp.float32, collective=True
           ),
@@ -425,15 +338,11 @@ def matmul3(a, b, config):
   )
 ```
 
-We add the `cluster` parameter to `plgpu.kernel` to indicate that we intend to
-have pairs of programs collaborate (as CUDA block clusters). We also append
-`collective=True` to our TMEM allocation, to ensure that it will be allowed to
-be used by collective MMAs and double its number of columns (to `cluster_tile_n`).
+`plgpu.kernel`에 `cluster` 매개변수를 추가하여 프로그램들이 (CUDA 블록 클러스터로서) 둘씩 짝을 지어 협력하게 한다는 것을 나타냅니다. 또한 TMEM 할당에 `collective=True`를 덧붙여 집합 MMA에서 사용할 수 있게 하고, 열 수를 두 배(`cluster_tile_n`)로 늘립니다.
 
-Another notable change is that our pair of blocks will ultimately compute a
-4x larger output tile, which is why we shrink the grid correspondingly.
+또 하나 눈여겨볼 변경은 블록 쌍이 결과적으로 4배 큰 출력 타일을 계산한다는 점이며, 그에 맞춰 그리드도 줄입니다.
 
-We first update the entry of the kernel:
+먼저 커널의 진입부를 수정합니다:
 
 ```python
   def kernel(...):
@@ -444,11 +353,7 @@ We first update the entry of the kernel:
     n_slice = pl.ds(n_index * cluster_tile_n, cluster_tile_n)
 ```
 
-The only changes here are that we use `cluster_tile_m` and `cluster_tile_n` to
-compute the slice of the output the two blocks will collectively compute, and
-we also check if the current invocation corresponds to the first (leader) block
-in the cluster. This is important, because _only the leader block is supposed to
-issue MMA instructions_:
+여기서 달라진 점은 두 블록이 함께 계산할 출력 슬라이스를 구할 때 `cluster_tile_m`과 `cluster_tile_n`을 사용한다는 것과, 현재 호출이 클러스터의 첫 번째(리더) 블록에 해당하는지 확인한다는 것뿐입니다. *MMA 명령어는 리더 블록만 발행해야 하므로* 이 확인이 중요합니다:
 
 ```python
     @plgpu.warp_map
@@ -457,7 +362,7 @@ issue MMA instructions_:
       @pl.when(warp_id == 0)
       def _memory():
         def _loop_body(ki, _):
-          ...  # Wait for the data to be consumed, as previously.
+          ...  # 이전과 같이 데이터가 소비될 때까지 기다립니다.
           plgpu.copy_gmem_to_smem(
               ..., collective_axes="cluster", leader_tracked=plgpu.CopyPartition.PARTITIONED(0)
           )
@@ -469,7 +374,7 @@ issue MMA instructions_:
       @pl.when(jnp.logical_and(warp_id == 1, is_lead_block))
       def _compute():
         def _loop_body(ki, _):
-          ...  # Wait for the data to arrive, as previously.
+          ...  # 이전과 같이 데이터가 도착할 때까지 기다립니다.
           plgpu.tcgen05_mma(
               ...,
               collective_axis="cluster",
@@ -478,34 +383,21 @@ issue MMA instructions_:
         plgpu.tcgen05_commit_arrive(mma_done_barrier, collective_axis="cluster")
 ```
 
-You can see a few modifications here. First of all, both blocks must issue the
-async copies. In both blocks we request a copy of the full window for the whole
-cluster, but the addition of `collective_axes="cluster"` indicates that the load
-is performed jointly by both blocks. `leader_tracked=CopyPartition.PARTITIONED(axis)` specifies which axis of
-the operand should be split across the cluster. We split the LHS rows and RHS
-columns.
+여기서 몇 가지 수정 사항을 볼 수 있습니다. 첫째, 두 블록 모두 비동기 복사를 발행해야 합니다. 두 블록 모두에서 클러스터 전체에 해당하는 윈도의 복사를 요청하지만, `collective_axes="cluster"`를 추가하면 두 블록이 로드를 공동으로 수행한다는 것을 나타냅니다. `leader_tracked=CopyPartition.PARTITIONED(axis)`는 피연산자의 어느 축을 클러스터에 걸쳐 나눌지 지정합니다. 여기서는 LHS의 행과 RHS의 열을 나눕니다.
 
 ```{warning}
-A partitioned collective copy only completes the barrier passed in to `copy_gmem_to_smem`
-in the leader block of the cluster! This is why you will see the kernel never
-awaits the loads in the second block.
+분할된 집합 복사는 클러스터의 리더 블록에서만 `copy_gmem_to_smem`에 전달된 배리어를 완료 처리합니다! 커널이 두 번째 블록에서 로드를 전혀 기다리지 않는 이유가 바로 이것입니다.
 ```
 
-Secondly, as mentioned before, we additionally predicate the `_compute` body so
-that only the leader block runs MMA instructions. All `tcgen05` calls additionally
-get a `collective_axis=` argument, to indicate that the completion of MMAs should
-complete the barriers in both blocks in the cluster.
+둘째, 앞서 언급했듯이 `_compute` 본문에 조건을 추가하여 리더 블록만 MMA 명령어를 실행하게 합니다. 모든 `tcgen05` 호출에는 `collective_axis=` 인자도 추가하여, MMA가 완료되면 클러스터의 두 블록 모두에서 배리어가 완료 처리되어야 한다는 것을 나타냅니다.
 
-Finally, we apply a small modification to the epilogue. Even though the two
-blocks in the cluster collectively compute a result of shape `(cluster_tile_m, cluster_tile_n)`,
-each individual block only holds a result of shape `(tile_m, cluster_tile_n)`.
-We change the output slicing code to need to slice out the right `out_gmem_window`:
+마지막으로 에필로그를 조금 수정합니다. 클러스터의 두 블록은 형태가 `(cluster_tile_m, cluster_tile_n)`인 결과를 함께 계산하지만, 각 블록은 형태가 `(tile_m, cluster_tile_n)`인 결과만 가지고 있습니다. 따라서 올바른 `out_gmem_window`를 잘라내도록 출력 슬라이싱 코드를 변경합니다:
 
 ```python
 def matmul3(a, b, config):
   ...
   def kernel(...):
-    ... # Compute
+    ... # 계산
 
     plgpu.barrier_wait(mma_done_barrier)
     out_m_index = m_index * 2 + lax.axis_index("cluster")
@@ -517,15 +409,9 @@ def matmul3(a, b, config):
   ...
 ```
 
-## 4. Persistent kernel
+## 4. 지속형 커널
 
-Our next step is to make the kernel persistent. This means that we'll only
-launch however many clusters we can actually run concurrently on the GPU (SM
-count divided by 2), and we'll have each cluster loop over a fixed number of
-output tiles.  This technique allows us to better amortize block
-(de)initialization costs (since they are only performed once on each SM) and
-achieve a small degree of overlap between the SMEM to GMEM copy in the epilogue
-with the compute on the next output tile.
+다음 단계는 커널을 지속형(persistent)으로 만드는 것입니다. 즉, GPU에서 실제로 동시에 실행할 수 있는 수(SM 수를 2로 나눈 값)만큼만 클러스터를 실행하고, 각 클러스터가 정해진 개수의 출력 타일을 순회하게 합니다. 이 기법을 쓰면 블록 초기화/해제가 SM마다 한 번씩만 수행되므로 그 비용을 더 잘 분산할 수 있고, 에필로그의 SMEM에서 GMEM으로의 복사를 다음 출력 타일의 계산과 조금이나마 겹칠 수 있습니다.
 
 ```python
 def matmul4(a, b, config):
@@ -540,10 +426,7 @@ def matmul4(a, b, config):
   )
 ```
 
-The change is relatively simple. We utilize the {py:func}`plgpu.nd_loop <jax.pallas.mosaic_gpu.nd_loop>`
-helper to specify that our iteration space is `(m_iters, n_iters)`, but we also
-request that it should be split across the cluster grid using the `collective_axes=`
-argument.
+변경은 비교적 간단합니다. {py:func}`plgpu.nd_loop <jax.pallas.mosaic_gpu.nd_loop>` 헬퍼를 사용하여 반복 공간이 `(m_iters, n_iters)`임을 지정하고, `collective_axes=` 인자로 이 공간을 클러스터 그리드에 걸쳐 나누도록 요청합니다.
 
 ```python
 def matmul4(a, b, config):
@@ -558,15 +441,10 @@ def matmul4(a, b, config):
       m_slice = ...
       n_slice = ...
 
-      ...  # Compute + epilogue
+      ...  # 계산 + 에필로그
 ```
 
-The only meaningful modification in the compute portion of the kernel body is
-to ensure that the first few waits on `consumed_barriers` in the memory warp
-are only skipped when processing the first output tile (as indicated by
-`loop_info.local_index == 0`). When processing the second (or later) tile, the SMEM buffers
-were used to compute the previous output tile, so we need to ensure that those
-computations have completed before we overwrite them:
+커널 본문의 계산 부분에서 의미 있는 수정은 하나뿐입니다. 메모리 워프에서 `consumed_barriers`에 대한 처음 몇 번의 대기를 첫 번째 출력 타일을 처리할 때만(`loop_info.local_index == 0`으로 알 수 있습니다) 건너뛰게 하는 것입니다. 두 번째 이후의 타일을 처리할 때는 SMEM 버퍼가 이전 출력 타일을 계산하는 데 사용되었으므로, 버퍼를 덮어쓰기 전에 그 계산이 완료되었는지 확인해야 합니다:
 
 ```python
 def matmul4(a, b, config):
@@ -584,37 +462,28 @@ def matmul4(a, b, config):
           def _loop_body(ki, _):
             slot = lax.rem(ki, max_concurrent_steps)
             @pl.when(jnp.logical_or(ki >= max_concurrent_steps, loop_info.local_index > 0))
-            def _():  # Make sure the data has been consumed before overwriting.
+            def _():  # 덮어쓰기 전에 데이터가 소비되었는지 확인합니다.
               plgpu.barrier_wait(consumed_barriers.at[slot])
 ```
 
-Finally, we modify the kernel epilogue by appending a single line:
+마지막으로 커널 에필로그에 한 줄을 덧붙입니다:
 ```python
 def matmul4(a, b, config):
   ...
   def kernel(...):
     ...
     def _mn_loop(...):
-      ...  # Compute + epilogue
-      plgpu.wait_load_tmem()  # Load must complete before MMA can overwrite TMEM.
+      ...  # 계산 + 에필로그
+      plgpu.wait_load_tmem()  # MMA가 TMEM을 덮어쓰기 전에 로드가 완료되어야 합니다.
 ```
 
-As the comment indicates, since [TMEM loads are asynchronous](#tmem-loads),
-we must await their completion before we move on to the next output tile and
-overwrite our TMEM allocation by issuing another MMA.
+주석에 적혀 있듯이 [TMEM 로드는 비동기적](#tmem-loads)이므로, 다음 출력 타일로 넘어가 또 다른 MMA를 발행하여 할당된 TMEM을 덮어쓰기 전에 로드가 완료되기를 기다려야 합니다.
 
-## 5. Dedicated epilogue warpgroup
+## 5. 에필로그 전용 워프그룹
 
-While persistence was useful by itself, it also unlocks another optimization.
-When the single Pallas thread in our kernel finishes the compute portion of the
-kernel, it performs the entire epilogue. However, this means that it can't issue
-any more work for the TensorCore until it's done!
+지속형으로 만든 것은 그 자체로도 유용했지만, 또 다른 최적화도 가능하게 해 줍니다. 이 커널의 유일한 Pallas 스레드는 커널의 계산 부분을 마치면 에필로그 전체를 수행합니다. 하지만 이는 에필로그가 끝날 때까지 텐서 코어에 더 이상 작업을 발행할 수 없다는 뜻입니다!
 
-This leads us to a simple solution: just use 2 Pallas threads (warpgroups)! The
-first one will only focus on fetching the MMA operands and issuing the MMA
-operations, while the second one will only perform the epilogue! Of course, to
-enable them to run concurrently, we need to double-buffer the TMEM used for
-the accumulator, and use additional barriers to synchronize:
+그래서 간단한 해결책이 나옵니다. Pallas 스레드(워프그룹)를 2개 쓰면 됩니다! 첫 번째 스레드는 MMA 피연산자를 가져오고 MMA 연산을 발행하는 일에만 집중하고, 두 번째 스레드는 에필로그만 수행합니다! 물론 두 스레드가 동시에 실행될 수 있으려면 누적기에 사용하는 TMEM을 이중 버퍼링하고, 동기화를 위한 배리어를 추가로 사용해야 합니다:
 
 ```python
 def matmul5(a, b, config):
@@ -626,13 +495,13 @@ def matmul5(a, b, config):
       thread_name="wg",
       scratch_types=dict(
           ...
-          # Previously: plgpu.TMEM((tile_m, cluster_tile_n), jnp.float32, collective=True),
+          # 이전: plgpu.TMEM((tile_m, cluster_tile_n), jnp.float32, collective=True),
           acc_tmem=plgpu.TMEM(
               (tile_m, 2 * cluster_tile_n), jnp.float32, collective=True
           ),
           ...
-          # mma_done_barrier (now 2 barriers) + a new store_done_barrier (also 2 barriers)
-          # Previously: plgpu.Barrier(num_arrivals=1, num_barriers=1, orders_tensor_core=True),
+          # mma_done_barrier(이제 배리어 2개) + 새로운 store_done_barrier(역시 배리어 2개)
+          # 이전: plgpu.Barrier(num_arrivals=1, num_barriers=1, orders_tensor_core=True),
           mma_done_barrier=plgpu.Barrier(
               num_arrivals=1, num_barriers=2, orders_tensor_core=True
           ),
@@ -646,8 +515,7 @@ def matmul5(a, b, config):
   )
 ```
 
-The kernel begins similarly to what we had before. We renamed `acc_tmem` to `acc_tmem_slots`
-and switch between its halves as we step through the loop over the output tiles:
+커널의 시작 부분은 이전과 비슷합니다. `acc_tmem`의 이름을 `acc_tmem_slots`로 바꾸고, 출력 타일에 대한 루프를 진행하면서 그 절반씩을 번갈아 사용합니다:
 
 ```python
 def matmul(a, b, config):
@@ -668,19 +536,10 @@ def matmul(a, b, config):
       ...
 ```
 
-The compute portion is additionally predicated on `wg_idx == 0`. There are also
-two important changes to how we use the barriers. First of all, if we want to
-reuse our TMEM allocation for MMA (which happens only for `loop_info.local_index >= 2`),
-we need to wait on the `store_done_barrier` for the TMEM half we want to reuse
-(as indicated by `acc_slot`). Secondly, once we want to request the TensorCore
-to arrive on the `mma_done_barrier` upon completion, we again need to select one
-of the two barriers that corresponds to the currently used half of TMEM.
+계산 부분에는 `wg_idx == 0`이라는 조건이 추가됩니다. 배리어를 사용하는 방식에도 중요한 변경이 두 가지 있습니다. 첫째, TMEM 할당을 MMA에 재사용하려면(`loop_info.local_index >= 2`일 때만 발생합니다) 재사용할 TMEM 절반(`acc_slot`으로 나타냅니다)에 해당하는 `store_done_barrier`를 기다려야 합니다. 둘째, 완료 시 `mma_done_barrier`에 도착(arrive)하도록 텐서 코어에 요청할 때도 두 배리어 중 현재 사용 중인 TMEM 절반에 해당하는 것을 선택해야 합니다.
 
 ```{warning}
-Note that even though only one of the blocks in the cluster issues MMAs, they
-both await the `store_done_barrier`. This is only necessary, because arriving on
-the same barrier twice without a `wait` in between sometimes leads to hardware
-assertions.
+클러스터에서 MMA를 발행하는 블록은 하나뿐이지만, `store_done_barrier`는 두 블록 모두 기다린다는 점에 유의하세요. 이렇게 해야 하는 이유는 오로지 중간에 `wait` 없이 같은 배리어에 두 번 도착하면 하드웨어 어서션이 발생할 때가 있기 때문입니다.
 ```
 
 ```python
@@ -699,21 +558,19 @@ def matmul(a, b, config):
 
           @pl.when(warp_id == 0)
           def _memory():
-            ... # Memory code remains unchanged
+            ... # 메모리 코드는 그대로입니다
 
-          # Wait for store to complete (except for the first two steps).
+          # 저장이 완료될 때까지 기다립니다(처음 두 스텝 제외).
           @pl.when(jnp.logical_and(warp_id == 1, loop_info.local_index >= 2))
           def _wait_store():
             plgpu.barrier_wait(store_done_barrier.at[acc_slot])
           @pl.when(jnp.logical_and(warp_id == 1, is_lead_block))
           def _compute():
-            ... # Compute loop remains unchanged
+            ... # 계산 루프는 그대로입니다
             plgpu.tcgen05_commit_arrive(mma_done_barrier.at[acc_slot], collective_axis="cluster")
 ```
 
-Finally, we modify the epilogue, by only having the second warpgroup execute
-it, and by making the warpgroup signal the completion of the store by arriving
-on the `store_done_barrier` associated with the half of TMEM it used.
+마지막으로 에필로그를 수정하여 두 번째 워프그룹만 실행하게 하고, 이 워프그룹이 자신이 사용한 TMEM 절반에 해당하는 `store_done_barrier`에 도착하여 저장이 완료되었음을 알리게 합니다.
 
 ```python
 def matmul(a, b, config):
@@ -721,70 +578,50 @@ def matmul(a, b, config):
   def kernel(...):
     ...
     def _mn_loop(...):
-      ... # Compute
+      ... # 계산
 
       @pl.when(wg_idx == 1)
       def _store_wg():
-        ... # Unmodified epilogue
-        plgpu.wait_load_tmem()  # Load must complete before we signal.
+        ... # 수정하지 않은 에필로그
+        plgpu.wait_load_tmem()  # 신호를 보내기 전에 로드가 완료되어야 합니다.
         plgpu.barrier_arrive(store_done_barrier.at[acc_slot])
 ```
 
-## 6. Grid tiling
+## 6. 그리드 타일링
 
-Our final change to this kernel is to change the order in which we produce the
-output blocks to better utilize L2. As mentioned before, the compute units are
-extremely fast compared to the memory system and so we could use all the help
-we can get to try to keep them busy.
+이 커널의 마지막 변경은 L2를 더 잘 활용하도록 출력 블록을 만들어 내는 순서를 바꾸는 것입니다. 앞서 언급했듯이 계산 유닛은 메모리 시스템에 비해 극도로 빠르므로, 계산 유닛을 계속 바쁘게 만들려면 쓸 수 있는 수단은 모두 써야 합니다.
 
 ```{note}
-This is trick goes by many different names. CUTLASS calls it "rasterization order",
-ThunderKittens calls it "supergrouping", while the Triton tutorials call it
-"program re-ordering". We use the name "grid tiling".
+이 기법은 여러 이름으로 불립니다. CUTLASS는 "rasterization order", ThunderKittens는 "supergrouping", Triton 튜토리얼은 "program re-ordering"이라고 부릅니다. 이 문서에서는 "그리드 타일링(grid tiling)"이라는 이름을 사용합니다.
 ```
 
-Our strategy for this is inspired by CUTLASS and works as follows. First, you
-select which of the two dimensions in your iteration space is the faster changing
-(we call it `grid_minor_dim`). Then, you select the tile size along that dimension
-(`grid_tile_width`). Instead of traversing the whole minor dimension of the grid
-before incrementing the more major index, we do it every time we traverse
-`grid_tile_width` elements. Once we run out of elements, we move on to the next
-tile. But there's a twist! Instead of jumping to the beginning of the second tile,
-we start from the end and work our way back. This ensures that as we switch the
-tiles, we can reuse some of the recent blocks of one of the operands.
+여기서 쓰는 전략은 CUTLASS에서 영감을 받았으며 다음과 같이 동작합니다. 먼저 반복 공간의 두 차원 중 더 빠르게 변하는 차원을 선택합니다(이를 `grid_minor_dim`이라고 부릅니다). 그런 다음 그 차원의 타일 크기(`grid_tile_width`)를 선택합니다. 그리드의 보조(minor) 차원 전체를 순회한 뒤에 주(major) 인덱스를 증가시키는 대신, `grid_tile_width`개의 원소를 순회할 때마다 증가시킵니다. 원소를 모두 소진하면 다음 타일로 넘어갑니다. 그런데 여기에 한 가지 묘미가 있습니다! 두 번째 타일의 처음으로 건너뛰지 않고, 끝에서 시작해 거꾸로 거슬러 올라옵니다. 이렇게 하면 타일이 바뀔 때 한쪽 피연산자의 최근 블록 일부를 재사용할 수 있습니다.
 
-Since this strategy is so common, we provide a helper for it: {py:func}`plgpu.planar_snake <jax.pallas.mosaic_gpu.planar_snake>`.
-When using the helper, the changes to the kernel are quite trivial:
+이 전략은 매우 흔히 쓰이므로 헬퍼 {py:func}`plgpu.planar_snake <jax.pallas.mosaic_gpu.planar_snake>`를 제공합니다. 이 헬퍼를 사용하면 커널의 변경은 아주 간단합니다:
 
 ```python
 def matmul(a, b, config):
   ...
   def kernel(...):
     ...
-    # We now only iterate over a 1D loop (but we still split it across clusters).
+    # 이제 1D 루프만 순회합니다(하지만 여전히 클러스터들에 나눕니다).
     @plgpu.nd_loop((m_iters * n_iters,), collective_axes="cluster_grid")
     def _mn_loop(loop_info: plgpu.NDLoopInfo):
       (lin_idx,) = loop_info.index
       m_index, n_index = plgpu.planar_snake(
-          lin_idx,  # Linear index.
-          (m_iters, n_iters),  # The 2D iteration space.
-          config.grid_minor_dim,  # 0 or 1, indicates the fastest changing dim.
-          config.grid_tile_width,  # The width of tiles along the fastest changing dim.
+          lin_idx,  # 선형 인덱스.
+          (m_iters, n_iters),  # 2D 반복 공간.
+          config.grid_minor_dim,  # 0 또는 1, 가장 빠르게 변하는 차원을 나타냅니다.
+          config.grid_tile_width,  # 가장 빠르게 변하는 차원의 타일 폭.
       )
-      ... # Rest of the code remains unmodified
+      ... # 나머지 코드는 그대로입니다
 ```
 
-This simple trick is _incredibly effectful_ and is crucial in achieving state of
-the art performance.
+이 간단한 기법은 *놀라울 정도로 효과적*이며, 최고 수준의 성능을 달성하는 데 결정적인 역할을 합니다.
 
-## Final kernel
+## 최종 커널
 
-You've reached the end of this tutorial, congratulations! In the previous
-sections, we focused only on the differences between the different kernels and
-rarely listed the complete source. This is useful to hide the irrelevant details
-when extending the implementation, but it can also be helpful to see the full
-source. So here it is! The whole implementation is less than 150 lines and
-reaches SOTA performance (at least on the shape used in our benchmarks).
+이 튜토리얼의 끝에 도달했습니다. 축하합니다! 앞의 섹션들에서는 커널 사이의 차이에만 집중했고 전체 소스는 거의 싣지 않았습니다. 구현을 확장해 나갈 때는 관련 없는 세부 사항을 감추는 편이 유용하지만, 전체 소스를 보는 것도 도움이 될 수 있습니다. 그래서 여기에 싣습니다! 전체 구현은 150줄이 채 안 되며, (적어도 벤치마크에 사용한 형태에서는) SOTA 성능에 도달합니다.
 
 ```python
 def matmul6(a, b, config: TuningConfig):
@@ -840,7 +677,7 @@ def matmul6(a, b, config: TuningConfig):
             def _loop_body(ki, _):
               slot = lax.rem(ki, max_concurrent_steps)
               @pl.when(jnp.logical_or(ki >= max_concurrent_steps, loop_info.local_index > 0))
-              def _():  # Make sure the data has been consumed before overwriting.
+              def _():  # 덮어쓰기 전에 데이터가 소비되었는지 확인합니다.
                 plgpu.barrier_wait(consumed_barriers.at[slot])
               k_slice = pl.ds(ki * tile_k, tile_k)
               plgpu.copy_gmem_to_smem(
@@ -854,7 +691,7 @@ def matmul6(a, b, config: TuningConfig):
 
             lax.fori_loop(0, k_iters, _loop_body, None)
 
-          # Wait for store to complete (except for the first two steps).
+          # 저장이 완료될 때까지 기다립니다(처음 두 스텝 제외).
           @pl.when(jnp.logical_and(warp_id == 1, loop_info.local_index >= 2))
           def _wait_store():
             plgpu.barrier_wait(store_done_barrier.at[acc_slot])
@@ -862,7 +699,7 @@ def matmul6(a, b, config: TuningConfig):
           def _compute():
             def _loop_body(ki, _):
               slot = lax.rem(ki, max_concurrent_steps)
-              plgpu.barrier_wait(load_barriers.at[slot])  # Wait for data to arrive.
+              plgpu.barrier_wait(load_barriers.at[slot])  # 데이터가 도착할 때까지 기다립니다.
               plgpu.tcgen05_mma(
                   mn_acc_tmem,
                   a_smem.at[slot],
@@ -879,7 +716,7 @@ def matmul6(a, b, config: TuningConfig):
 
       @pl.when(wg_idx == 1)
       def _store_wg():
-        # Ensure that copies from the previous mn step have completed.
+        # 이전 mn 스텝의 복사가 완료되었는지 확인합니다.
         plgpu.wait_smem_to_gmem(0, wait_read_only=True)
         plgpu.barrier_wait(mma_done_barrier.at[acc_slot])
         out_m_index = m_index * 2 + lax.axis_index("cluster")
@@ -888,12 +725,12 @@ def matmul6(a, b, config: TuningConfig):
         for ni in range(cluster_tile_n // config.epilogue_tile_n):
           acc_smem_ni = acc_smem.at[ni % 2]
           ni_slice = pl.ds(ni * config.epilogue_tile_n, config.epilogue_tile_n)
-          # Make sure that previous copy is done before we overwrite.
+          # 덮어쓰기 전에 이전 복사가 끝났는지 확인합니다.
           plgpu.wait_smem_to_gmem(1, wait_read_only=True)
           acc_smem_ni[...] = plgpu.async_load_tmem(mn_acc_tmem.at[:, ni_slice]).astype(dtype)
           plgpu.commit_smem()
           plgpu.copy_smem_to_gmem(acc_smem_ni, out_gmem_window.at[:, ni_slice])
-        plgpu.wait_load_tmem()  # Load must complete before we signal.
+        plgpu.wait_load_tmem()  # 신호를 보내기 전에 로드가 완료되어야 합니다.
         plgpu.barrier_arrive(store_done_barrier.at[acc_slot])
     plgpu.wait_smem_to_gmem(0, wait_read_only=True)
 

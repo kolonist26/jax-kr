@@ -1,65 +1,34 @@
-Writing TPU kernels with Pallas
-===============================
+Pallas로 TPU 커널 작성하기
+==========================
 
-This page focuses on the details that are important when attempting to run
-Pallas kernels on Google TPUs. For one, the TPU backend is still in an
-experimental phase, and only a subset of JAX NumPy will be accepted.
-Furthermore, writing performant code for TPUs might require thinking carefully
-about the native capabilities of the hardware. While many patterns that are
-unnatural to the hardware will be accepted, they might end up requiring
-software emulation, and can slow down the computation.
+이 페이지에서는 Google TPU에서 Pallas 커널을 실행할 때 중요한 세부 사항을 중점적으로 다룹니다. 우선 TPU 백엔드는 아직 실험 단계이며, JAX NumPy의 일부만 받아들입니다. 또한 TPU에서 성능이 좋은 코드를 작성하려면 하드웨어의 고유한 기능을 신중하게 고려해야 할 수 있습니다. 하드웨어에 자연스럽지 않은 패턴도 많이 받아들여지지만, 소프트웨어 에뮬레이션이 필요해져 계산이 느려질 수 있습니다.
 
 .. warning::
-  This feature should still be considered experimental as work is still in
-  progress (in particular on improving the error messages).
+  이 기능은 아직 작업이 진행 중이므로(특히 오류 메시지를 개선하고 있습니다) 여전히 실험적인 것으로 간주해야 합니다.
 
 .. note::
-  While all the features described here are experimental, we remain very serious
-  about maintaining their correctness. As such, it might not be uncommon to
-  see a "not implemented" error while attempting to write TPU kernels. But, if
-  a kernel is accepted by the compiler, it *must* return the expected results.
+  여기서 설명하는 기능은 모두 실험적이지만, 정확성을 유지하는 데는 매우 진지하게 임하고 있습니다. 따라서 TPU 커널을 작성하다 보면 "not implemented" 오류를 심심치 않게 볼 수 있습니다. 하지만 컴파일러가 받아들인 커널이라면 *반드시* 예상한 결과를 반환해야 합니다.
 
-  If you see unexpected outputs, please compare them against a kernel run with
-  ``interpret=pltpu.InterpretParams()`` passed in to ``@pl.kernel``. If the
-  results diverge, please file a `bug report <https://github.com/jax-ml/jax/issues/new/choose>`_.
+  예상하지 못한 출력이 나오면 ``@pl.kernel``\ 에 ``interpret=pltpu.InterpretParams()``\ 를 전달해 실행한 커널의 결과와 비교해 보세요. 결과가 다르면 `버그 리포트 <https://github.com/jax-ml/jax/issues/new/choose>`_\ 를 제출해 주세요.
 
-What is a TPU?
---------------
+TPU란 무엇인가요?
+-----------------
 
 .. image:: https://lh3.googleusercontent.com/PBWR5LFWaz8Nx4F7vRstDjt_nvUYdfxe9H3O9i3KMam_RmmwIOQMr1GAq3RUfowET2cK5kAcb_zGpw=e14-rw-lo-sc0xffffff-w2540
    :width: 400
    :align: center
-   :alt: A TPUv4 board
+   :alt: TPUv4 보드
 
-A Tensor Processing Unit (TPU) is a hardware accelerator developed at Google
-specifically for machine learning workloads. Unlike GPUs—which execute thousands
-of scalar threads concurrently under a SIMT model—TPUs are highly sequential
-machines built around wide 2D vector registers and systolic matrix units (closer
-in control flow to a vectorized CPU). At the same time, a TensorCore schedules
-key operations asynchronously in the background relative to its scalar
-instruction stream:
+텐서 처리 장치(Tensor Processing Unit, TPU)는 Google이 머신러닝 워크로드를 위해 특별히 개발한 하드웨어 가속기입니다. SIMT 모델에서 수천 개의 스칼라 스레드를 동시에 실행하는 GPU와 달리, TPU는 폭이 넓은 2차원 벡터 레지스터와 시스톨릭(systolic) 행렬 유닛을 중심으로 만들어진 매우 순차적인 기계입니다(제어 흐름은 벡터화된 CPU에 더 가깝습니다). 동시에 TensorCore는 다음과 같은 핵심 연산을 자신의 스칼라 명령어 스트림과는 비동기로 백그라운드에서 스케줄링합니다:
 
-* **DMA engines** transfer blocks asynchronously between off-chip High
-  Bandwidth Memory (``pltpu.HBM``) and fast on-chip memory—vector memory
-  (``pltpu.VMEM``) and scalar memory (``pltpu.SMEM``)—because compute units
-  cannot read or write ``HBM`` directly.
-* **Matrix Multiply Units (MXUs)** execute high-throughput systolic matrix
-  multiplications.
-* **Vector Processing Units (VPUs)** and **Cross-Lane Units (XLUs)** execute
-  2D vector arithmetic, reductions, transpositions, and lane permutations.
-* **Scalar Units** manage control flow, loop counters, and dynamic address
-  calculations out of ``SMEM``.
+* **DMA 엔진**\ 은 오프칩 고대역폭 메모리(``pltpu.HBM``)와 빠른 온칩 메모리인 벡터 메모리(``pltpu.VMEM``) 및 스칼라 메모리(``pltpu.SMEM``) 사이에서 블록을 비동기로 전송합니다. 계산 유닛은 ``HBM``\ 을 직접 읽거나 쓸 수 없기 때문입니다.
+* **행렬 곱셈 유닛(Matrix Multiply Unit, MXU)**\ 은 처리량이 높은 시스톨릭 행렬 곱셈을 실행합니다.
+* **벡터 처리 유닛(Vector Processing Unit, VPU)**\ 과 **크로스 레인 유닛(Cross-Lane Unit, XLU)**\ 은 2차원 벡터 산술, 리덕션, 전치, 레인 치환을 실행합니다.
+* **스칼라 유닛**\ 은 ``SMEM``\ 을 이용해 제어 흐름, 루프 카운터, 동적 주소 계산을 관리합니다.
 
-Modern TPU chips (such as TPU v5p, v6e, and v7) contain one or more dense
-**TensorCores** and may also include **SparseCores** dedicated to irregular
-gather/scatter workloads and collectives. For per-generation capacities, peak
-FLOP/s, and runtime inspection via ``pltpu.get_tpu_info()``, see
-:ref:`pallas_tpu_hardware_reference`.
+최신 TPU 칩(TPU v5p, v6e, v7 등)에는 밀집 연산용 **TensorCore**\ 가 하나 이상 들어 있으며, 불규칙한 gather/scatter 워크로드와 집합 연산(collective)을 전담하는 **SparseCore**\ 가 들어 있을 수도 있습니다. 세대별 용량과 최대 FLOP/s, ``pltpu.get_tpu_info()``\ 로 실행 중에 정보를 확인하는 방법은 :ref:`pallas_tpu_hardware_reference`\ 를 참고하세요.
 
-If you're interested in learning more about the TPU architecture
-in detail, we recommend reading a collection of papers published over the
-years. While many of them talk about specific TPU generations, many of the
-ideas described transfer to later generations as well.
+TPU 아키텍처를 더 자세히 알고 싶다면 여러 해에 걸쳐 발표된 논문들을 읽어 보기를 권합니다. 특정 TPU 세대를 다루는 논문이 많지만, 거기서 설명하는 아이디어 중 상당수는 이후 세대에도 적용됩니다.
 
 * `A Domain-Specific Supercomputer for Training Deep Neural Networks <https://dl.acm.org/doi/10.1145/3360307>`_
 * `The Design Process for Google's Training Chips: TPUv2 and TPUv3 <https://ieeexplore.ieee.org/document/9351692>`_
@@ -69,118 +38,55 @@ ideas described transfer to later generations as well.
 
 .. _pallas_tpu_noteworthy_properties:
 
-Noteworthy properties and restrictions
---------------------------------------
+주목할 만한 특성과 제약
+-----------------------
 
-Memory spaces, ``emit_pipeline``, and grid iteration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+메모리 공간, ``emit_pipeline``, 그리드 반복
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Inputs and outputs of a ``@pl.kernel`` reside in ``pltpu.HBM`` by default (see
-:ref:`pallas_refs`), which compute units cannot access directly and which is
-much larger than on-chip ``pltpu.VMEM``. While small buffers can be staged with
-``scratch_types`` and ``pltpu.sync_copy``, processing tiled blocks sequentially
-stalls the TensorCore on high-latency ``HBM`` transfers, and writing a manual
-double-buffered loop with async DMAs and semaphores is verbose and error-prone.
+``@pl.kernel``\ 의 입력과 출력은 기본적으로 ``pltpu.HBM``\ 에 위치합니다(:ref:`pallas_refs` 참고). 계산 유닛은 여기에 직접 접근할 수 없으며, 크기는 온칩 ``pltpu.VMEM``\ 보다 훨씬 큽니다. 작은 버퍼라면 ``scratch_types``\ 와 ``pltpu.sync_copy``\ 로 옮겨 올 수 있지만, 타일로 나눈 블록을 순차적으로 처리하면 지연 시간이 긴 ``HBM`` 전송 때문에 TensorCore가 멈추게 됩니다. 그렇다고 비동기 DMA와 세마포어로 이중 버퍼 루프를 직접 작성하면 코드가 장황해지고 실수하기도 쉽습니다.
 
-``pltpu.emit_pipeline`` automates software-pipelined double buffering (see
-:ref:`pallas_tpu_pipelining`): given a ``grid`` and
-:ref:`BlockSpecs <pallas_blockspec>`, every invocation of the pipeline body
-receives ``pltpu.VMEM`` ``Ref``\s for the current block slices while the DMA
-engine overlaps prefetching the next input blocks and draining completed output
-blocks with compute.
+``pltpu.emit_pipeline``\ 은 소프트웨어 파이프라이닝 방식의 이중 버퍼링을 자동화합니다(:ref:`pallas_tpu_pipelining` 참고). ``grid``\ 와 :ref:`BlockSpec <pallas_blockspec>`\ 이 주어지면 파이프라인 본문은 호출될 때마다 현재 블록 슬라이스에 대한 ``pltpu.VMEM`` ``Ref``\ 를 받고, 그동안 DMA 엔진은 다음 입력 블록을 미리 가져오고 완성된 출력 블록을 내보내는 작업을 계산과 겹쳐서 수행합니다.
 
 .. note::
-  Not all block shapes are supported. On TPU, only blocks with rank at least 1
-    are supported. Furthermore, the last two dimensions of your block shape
-    must be divisible by 8 and 128 respectively, or be equal to the respective
-    dimensions of the overall array.
+  모든 블록 형태가 지원되는 것은 아닙니다. TPU에서는 랭크가 1 이상인 블록만 지원합니다. 또한 블록 형태의 마지막 두 차원은 각각 8과 128로 나누어떨어지거나, 전체 배열의 해당 차원과 같아야 합니다.
 
-What's more, compared to GPUs, TPUs are actually highly sequential machines.
-Ergo, the grid is generally not processed in parallel, but sequentially,
-in lexicographic order (though see the `Multicore TPU configurations`_ section
-for exceptions). This unlocks some interesting capabilities:
+게다가 GPU와 비교하면 TPU는 사실 매우 순차적인 기계입니다. 따라서 그리드는 일반적으로 병렬이 아니라 사전식 순서(lexicographic order)로 순차적으로 처리됩니다(다만 예외는 `멀티코어 TPU 구성`_ 섹션을 참고하세요). 이 덕분에 몇 가지 흥미로운 일이 가능해집니다:
 
-* When two (lexicographically) consecutive grid indices use the same slice of
-  an input, the HBM transfer for the second iteration is skipped, as the data is
-  already available.
+* (사전식 순서로) 연속된 두 그리드 인덱스가 입력의 같은 슬라이스를 사용하면, 데이터가 이미 준비되어 있으므로 두 번째 반복의 HBM 전송은 생략됩니다.
 
-* Multiple invocations of the pipeline body can write to the same slice of the
-  output, without any risk of race conditions. However, we do require that all
-  invocations that write to a particular slice are consecutive.
+* 파이프라인 본문의 여러 호출이 경쟁 상태의 위험 없이 출력의 같은 슬라이스에 쓸 수 있습니다. 다만 특정 슬라이스에 쓰는 호출은 모두 연속되어야 합니다.
 
-The "consecutive" restriction on the output usually means that some prefix
-of the grid dimensions always varies the slice of the output an invocation needs
-to access, while the output window remains constant for the remaining suffix.
+출력에 대한 "연속" 제약은 보통 그리드 차원의 앞부분 일부가 바뀔 때는 호출이 접근해야 하는 출력 슬라이스가 항상 바뀌고, 나머지 뒷부분이 바뀔 때는 출력 윈도우가 그대로 유지된다는 뜻입니다.
 
-For example, when implementing a Pallas TPU kernel for matrix multiplication,
-one would generally use a 3 dimensional grid: the first two dimensions would
-correspond to slicing along the first axis of the left operand and the second
-axis of the second operand. The third and *last* grid axis would tile the
-reduction dimension. The grid axis corresponding to the reduction dimension has
-to be the last one, since the output window does not vary along this axis.
-The output reference can be then used as an accumulator for partial results.
+예를 들어 행렬 곱셈을 위한 Pallas TPU 커널을 구현할 때는 일반적으로 3차원 그리드를 사용합니다. 처음 두 차원은 왼쪽 피연산자의 첫 번째 축과 두 번째 피연산자의 두 번째 축을 따라 슬라이스하는 데 해당합니다. 세 번째이자 *마지막* 그리드 축은 리덕션 차원을 타일로 나눕니다. 리덕션 차원에 해당하는 그리드 축은 반드시 마지막이어야 합니다. 이 축을 따라서는 출력 윈도우가 바뀌지 않기 때문입니다. 그러면 출력 참조를 부분 결과의 누적기로 사용할 수 있습니다.
 
 .. note::
-  VMEM is fairly large for such a low-level memory hierarchy (16 MiB+ per
-  TensorCore), making it possible to use large block sizes. Oftentimes, larger
-  block sizes improve hardware utilization. However, specifying block sizes
-  that (together with double-buffering slots and any spilled vector registers)
-  exceed VMEM capacity will produce a compiler out-of-memory error.
+  VMEM은 이렇게 낮은 수준의 메모리 계층치고는 꽤 커서(TensorCore당 16 MiB 이상) 큰 블록 크기를 사용할 수 있습니다. 블록 크기가 클수록 하드웨어 활용률이 좋아지는 경우가 많습니다. 하지만 (이중 버퍼링 슬롯과 스필(spill)된 벡터 레지스터까지 합쳐서) VMEM 용량을 초과하는 블록 크기를 지정하면 컴파일러가 메모리 부족 오류를 냅니다.
 
-Array Layouts
+배열 레이아웃
 ^^^^^^^^^^^^^
 
-Dimension ordering of arrays is meaningful in Pallas. 
-In JAX programs, the ordering of intermediate arrays inside ``jax.jit`` usually
-has no impact on performance, as the compiler is free to rearrange them.
-However, as Pallas is meant to expose lower-level capabilities, the dimension
-order can have great impact on the quality of generated code.
+Pallas에서는 배열의 차원 순서가 의미를 갖습니다. JAX 프로그램에서는 컴파일러가 중간 배열을 자유롭게 재배열할 수 있으므로, ``jax.jit`` 안에서 중간 배열의 차원 순서는 보통 성능에 영향을 주지 않습니다. 하지만 Pallas는 더 낮은 수준의 기능을 드러내기 위한 것이므로 차원 순서가 생성되는 코드의 품질에 큰 영향을 줄 수 있습니다.
 
-TPUs perform the bulk of the computation on 2D vector registers, which are typically of
-size 8x128 for 32-bit values (as of TPU v6).
-When a vector value is loaded from VMEM into registers (e.g. ``x = x_ref[...]``),
-the last two dimensions of the array will be tiled into the registers.
-Pallas will only ever consider mapping the last two dimensions of
-intermediate arrays to the 8x128 vector register dimensions (sublanes and lanes
-respectively).
+TPU는 계산의 대부분을 2차원 벡터 레지스터에서 수행하며, 이 레지스터의 크기는 32비트 값 기준으로 보통 8x128입니다(TPU v6 기준). 벡터 값을 VMEM에서 레지스터로 로드하면(예: ``x = x_ref[...]``) 배열의 마지막 두 차원이 타일로 나뉘어 레지스터에 들어갑니다. Pallas는 중간 배열의 마지막 두 차원만 8x128 벡터 레지스터 차원(각각 서브레인과 레인)에 대응시킵니다.
 
-Here is a graphical example of how a 12x320 array can be tiled using 6 8x128
-tiles:
+다음 그림은 12x320 배열을 8x128 타일 6개로 나누는 예를 보여 줍니다:
 
 .. image:: ../../_static/pallas/vector_layout_example.svg
    :align: center
-   :alt: Example of tiling a 12x320 array into six 8x128 vector register tiles
+   :alt: 12x320 배열을 8x128 벡터 레지스터 타일 6개로 나누는 예
 
-Tiled layouts have several important ramifications for kernel writers:
+타일 레이아웃은 커널 작성자에게 몇 가지 중요한 영향을 줍니다:
 
-* The last two axes of an array are treated differently than other
-  axes. For example, reductions, reshapes, and transposes are generally
-  more expensive when involving the last two axes. Some reshapes
-  involving the last two dimensions are not supported and will result in a compiler
-  error, but are "free" and performed at compile time for other dimensions.
-* While sometimes unavoidable, it is generally wasteful to have singleton
-  dimensions in the last two axes, since they will occupy 1 element out of
-  the entire tile dimension. Consuming too many registers can
-  also potentially cause register spills into VMEM which degrades kernel
-  performance.
-* Related to the above point, all vector computation is padded up to the tile
-  size. Adding two 1x1 arrays costs as much as adding two 8x128 arrays, and
-  adding two 8x128x1x1 arrays will be 1024 times as expensive as adding two
-  8x128 arrays, since the 8x128x1x1 array will be padded to 8x128x8x128.
+* 배열의 마지막 두 축은 다른 축과 다르게 취급됩니다. 예를 들어 리덕션, 형태 변경, 전치는 마지막 두 축이 관련되면 일반적으로 비용이 더 큽니다. 마지막 두 차원이 관련된 일부 형태 변경은 지원되지 않아 컴파일러 오류가 발생하지만, 다른 차원에 대한 형태 변경은 "공짜"이며 컴파일 시점에 수행됩니다.
+* 때로는 피할 수 없지만, 마지막 두 축에 크기가 1인 차원을 두는 것은 일반적으로 낭비입니다. 전체 타일 차원에서 원소 1개만 차지하기 때문입니다. 레지스터를 너무 많이 사용하면 레지스터가 VMEM으로 스필되어 커널 성능이 떨어질 수도 있습니다.
+* 위 내용과 관련하여, 모든 벡터 계산은 타일 크기까지 패딩됩니다. 1x1 배열 두 개를 더하는 비용은 8x128 배열 두 개를 더하는 비용과 같습니다. 8x128x1x1 배열은 8x128x8x128로 패딩되므로, 8x128x1x1 배열 두 개를 더하는 것은 8x128 배열 두 개를 더하는 것보다 비용이 1024배 큽니다.
 
-Multicore TPU configurations
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+멀티코어 TPU 구성
+^^^^^^^^^^^^^^^^^
 
-In newer TPU generations, the two cores on a chip are often abstracted as a
-single device. Every ``@pl.kernel`` invocation requires a ``mesh``, and to
-take advantage of multiple cores, Pallas has to break the sequential grid
-execution guarantees and parallelize one of the grid axes over a multi-core
-``TensorCoreMesh``. By default, ``pltpu.TensorCoreMesh(axis_name='core')``
-spans all TensorCores on the TPU device (e.g. ``num_cores=2`` on dual-core
-chips; pass ``num_cores=1`` for single-core execution). Pass
-``core_axis_name`` and ``dimension_semantics`` to ``pltpu.emit_pipeline`` to
-partition parallel grid axes across that mesh axis (or partition manually via
-``jax.lax.axis_index('core')``):
+최신 TPU 세대에서는 칩에 있는 두 코어가 단일 장치로 추상화되는 경우가 많습니다. ``@pl.kernel`` 호출에는 항상 ``mesh``\ 가 필요하며, 여러 코어를 활용하려면 Pallas는 그리드가 순차적으로 실행된다는 보장을 깨고 그리드 축 중 하나를 멀티코어 ``TensorCoreMesh``\ 에 걸쳐 병렬화해야 합니다. 기본적으로 ``pltpu.TensorCoreMesh(axis_name='core')``\ 는 TPU 장치의 모든 TensorCore에 걸쳐 있습니다(예: 듀얼 코어 칩에서는 ``num_cores=2``. 단일 코어로 실행하려면 ``num_cores=1``\ 을 전달하세요). 병렬 그리드 축을 이 메시 축에 걸쳐 분할하려면 ``pltpu.emit_pipeline``\ 에 ``core_axis_name``\ 과 ``dimension_semantics``\ 를 전달하세요(또는 ``jax.lax.axis_index('core')``\ 로 직접 분할하세요):
 
 .. code:: python
 
@@ -202,42 +108,20 @@ partition parallel grid axes across that mesh axis (or partition manually via
         ),
     )(x_hbm, o_hbm)
 
-``dimension_semantics`` is a tuple, with as many entries as there are axes in the
-grid. Only ``PARALLEL`` dimensions can be partitioned over cores. As a rule of
-thumb, the dimensions are ``PARALLEL``, unless the output window does not vary.
-As such, ``dimension_semantics`` is always a number of ``PARALLEL`` axes
-followed by a number of ``ARBITRARY`` axes.
+``dimension_semantics``\ 는 그리드의 축 수만큼 항목을 갖는 튜플입니다. ``PARALLEL`` 차원만 코어에 걸쳐 분할할 수 있습니다. 경험칙으로는 출력 윈도우가 바뀌지 않는 경우가 아니라면 차원은 ``PARALLEL``\ 입니다. 따라서 ``dimension_semantics``\ 는 항상 여러 개의 ``PARALLEL`` 축 뒤에 여러 개의 ``ARBITRARY`` 축이 오는 형태입니다.
 
-While partitioning a kernel over a 2-core TPU device often leads to a 2x
-speedup, it can be in fact significantly smaller. This is especially true if
-different instances of the body have highly varying cost. If all of the expensive
-steps get mapped to one core, but all cheap steps are assigned to the other, the
-second core will be sitting idle until the first one completes its tasks.
+코어가 2개인 TPU 장치에 커널을 분할하면 흔히 2배 빨라지지만, 실제로는 향상 폭이 훨씬 작을 수도 있습니다. 본문의 인스턴스마다 비용 차이가 큰 경우 특히 그렇습니다. 비용이 큰 스텝이 모두 한 코어에 배정되고 비용이 작은 스텝은 모두 다른 코어에 배정되면, 첫 번째 코어가 작업을 마칠 때까지 두 번째 코어는 유휴 상태로 남습니다.
 
-Pallas TPU generally favors partitioning axes of a size that is a multiple of the
-number of TPU cores, and prefers to partition leading grid axes.
+Pallas TPU는 일반적으로 크기가 TPU 코어 수의 배수인 축을 분할하는 것을 선호하며, 그중에서도 앞쪽 그리드 축을 분할하는 것을 선호합니다.
 
-Placing operands in SMEM
-^^^^^^^^^^^^^^^^^^^^^^^^
+피연산자를 SMEM에 배치하기
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Most of the compute on the TPU will happen on the vector unit. Still, there are
-many cases where it is useful to perform a number of scalar operations, e.g., to
-carry out control-flow. For that reason, TPUs come with a separate
-scalar unit, and a separate scalar memory (``pltpu.SMEM``) attached to it.
-As a rule of thumb, any data used to perform control-flow decisions should
-be placed in SMEM.
+TPU에서 대부분의 계산은 벡터 유닛에서 이루어집니다. 그래도 제어 흐름을 수행하는 경우처럼 여러 스칼라 연산을 수행하는 것이 유용할 때가 많습니다. 그래서 TPU에는 별도의 스칼라 유닛과 여기에 연결된 별도의 스칼라 메모리(``pltpu.SMEM``)가 있습니다. 경험칙으로는 제어 흐름을 결정하는 데 사용하는 데이터는 모두 SMEM에 두어야 합니다.
 
-SMEM is a low-latency memory that supports random access, but lets you only
-read and write 32-bit values with a single instruction (very small compared to
-the 4 KiB granularity of VMEM transactions, but much more flexible due to lack
-of alignment requirements!).
+SMEM은 무작위 접근을 지원하는 지연 시간이 짧은 메모리이지만, 명령어 하나로 32비트 값만 읽고 쓸 수 있습니다(4 KiB 단위로 이루어지는 VMEM 트랜잭션에 비하면 매우 작지만, 정렬 요구 사항이 없어서 훨씬 더 유연합니다!).
 
-The scalar memory is also very useful when implementing kernels that do not
-access the tiles of inputs in a regular pattern, such as when writing
-block-sparse kernels. In Pallas, allocate an ``SMEM`` buffer via
-``scratch_types`` on ``@pl.kernel``, copy metadata from ``HBM`` into ``SMEM``
-using ``pltpu.sync_copy``, and read from the ``SMEM`` ``Ref`` inside
-``BlockSpec`` ``index_map`` closures passed to ``pltpu.emit_pipeline``:
+스칼라 메모리는 블록 희소 커널을 작성할 때처럼 입력의 타일에 규칙적인 패턴으로 접근하지 않는 커널을 구현할 때도 매우 유용합니다. Pallas에서는 ``@pl.kernel``\ 의 ``scratch_types``\ 로 ``SMEM`` 버퍼를 할당하고, ``pltpu.sync_copy``\ 로 메타데이터를 ``HBM``\ 에서 ``SMEM``\ 으로 복사한 다음, ``pltpu.emit_pipeline``\ 에 전달하는 ``BlockSpec``\ 의 ``index_map`` 클로저 안에서 ``SMEM`` ``Ref``\ 를 읽으면 됩니다:
 
 .. code:: python
 
@@ -261,172 +145,119 @@ using ``pltpu.sync_copy``, and read from the ``SMEM`` ``Ref`` inside
         out_specs=pl.BlockSpec((8, 128), lambda i: (i, 0)),
     )(x_hbm, o_hbm)
 
-See :ref:`pallas_scalar_prefetch_guide` for examples on using this
-feature.
+이 기능을 사용하는 예제는 :ref:`pallas_scalar_prefetch_guide`\ 를 참고하세요.
 
-Supported data types
+지원하는 데이터 타입
 ^^^^^^^^^^^^^^^^^^^^
 
-At the moment Pallas TPU supports the following data types:
+현재 Pallas TPU는 다음 데이터 타입을 지원합니다:
 
 * ``jnp.float32``
 * ``jnp.bfloat16``
-* ``jnp.int*``  (all precisions, except for ``jnp.int4`` in general arithmetic)
-* ``jnp.uint*``  (all precisions)
+* ``jnp.int*``  (모든 정밀도. 단, 일반 산술에서 ``jnp.int4``\ 는 제외)
+* ``jnp.uint*``  (모든 정밀도)
 * ``jnp.bool_``
 
-Computation placement
-^^^^^^^^^^^^^^^^^^^^^
+계산이 배치되는 위치
+^^^^^^^^^^^^^^^^^^^^
 
-All scalar (i.e. 0D) arrays will be stored in scalar registers, and operations
-on them will be executed on the scalar core.  All other operations (even on
-single-element, but 1D+ arrays) will be executed on the vector core.
+모든 스칼라(즉 0차원) 배열은 스칼라 레지스터에 저장되며, 이에 대한 연산은 스칼라 코어에서 실행됩니다. 그 외의 모든 연산은 (원소가 하나뿐이더라도 1차원 이상인 배열에 대한 연산이라면) 벡터 코어에서 실행됩니다.
 
-Supported operations
---------------------
+지원하는 연산
+-------------
 
-Matrix multiplication
-^^^^^^^^^^^^^^^^^^^^^
+행렬 곱셈
+^^^^^^^^^
 
-Matrix multiplication always produces results in the float32 format.
-If your inputs are not float32, we recommend using ``lax.dot`` with
-``preferred_element_type`` set to ``jnp.float32``.
+행렬 곱셈은 항상 float32 형식으로 결과를 만듭니다. 입력이 float32가 아니라면 ``preferred_element_type``\ 을 ``jnp.float32``\ 로 설정한 ``lax.dot``\ 을 사용하기를 권합니다.
 
-When using ``lax.dot_general``, it is possible to fuse transpositions of
-the last two dimensions of matrix multiplication operands into the operation,
-which can improve overall kernel performance.
+``lax.dot_general``\ 을 사용하면 행렬 곱셈 피연산자의 마지막 두 차원에 대한 전치를 연산에 융합할 수 있으며, 이로써 커널의 전체 성능이 좋아질 수 있습니다.
 
-Precision control
-"""""""""""""""""
+정밀도 제어
+"""""""""""
 
-Pallas TPU lowering is aware of ``jax.default_matmul_precision``. For best
-performance (and lowest precision), use ``bfloat16``. If you care about
-numerical accuracy, you might want to set the precision to ``float32``.
+Pallas TPU 로우어링은 ``jax.default_matmul_precision``\ 을 인식합니다. 최고의 성능(과 가장 낮은 정밀도)을 원하면 ``bfloat16``\ 을 사용하세요. 수치 정확도가 중요하다면 정밀도를 ``float32``\ 로 설정하는 것이 좋습니다.
 
 .. warning::
-  Even if you pass in 32-bit operands to a matrix multiplication, they will be
-  rounded to ``bfloat16`` unless ``float32`` precision is requested.
+  행렬 곱셈에 32비트 피연산자를 전달하더라도, ``float32`` 정밀도를 요청하지 않으면 ``bfloat16``\ 으로 반올림됩니다.
 
 .. warning::
-  ``jnp.float8_e4m3fn`` matrix multiplication is not natively supported on
-  TPUv5 and TPUv6e and is emulated for efficiency. As a result, it is not
-  guaranteed to be bitwise equivalent to native execution; in particular,
-  ``NaN`` inputs may not propagate as ``NaN``. If your kernel requires strict
-  ``NaN`` propagation on these generations, cast ``jnp.float8_e4m3fn`` operands
-  to ``jnp.bfloat16`` before calling ``lax.dot`` or ``lax.dot_general``.
+  ``jnp.float8_e4m3fn`` 행렬 곱셈은 TPUv5와 TPUv6e에서 네이티브로 지원되지 않으며, 효율성을 위해 에뮬레이션됩니다. 따라서 네이티브 실행과 비트 단위로 동등하다고 보장되지 않습니다. 특히 ``NaN`` 입력이 ``NaN``\ 으로 전파되지 않을 수 있습니다. 이런 세대에서 커널에 엄격한 ``NaN`` 전파가 필요하다면, ``lax.dot``\ 이나 ``lax.dot_general``\ 을 호출하기 전에 ``jnp.float8_e4m3fn`` 피연산자를 ``jnp.bfloat16``\ 으로 캐스팅하세요.
 
-Transposition
-^^^^^^^^^^^^^
+전치
+^^^^
 
-If the value has at least 4 dimensions, arbitrary transpositions of all but
-the last two axes are free.
-Otherwise, only the transposition of the last two axes is implemented.
-Note that some transpositions of the last two dimensions can be fused into
-matrix multiplication.
+값의 차원이 4개 이상이면 마지막 두 축을 제외한 모든 축에 대한 임의의 전치는 비용이 들지 않습니다. 그렇지 않으면 마지막 두 축의 전치만 구현되어 있습니다. 마지막 두 차원에 대한 일부 전치는 행렬 곱셈에 융합될 수 있습니다.
 
-Accessing memory
-^^^^^^^^^^^^^^^^
+메모리 접근
+^^^^^^^^^^^
 
-Arbitrary slices of references can be read or updated, subject to implementation
-constraints. Currently, no restrictions are placed on inputs that are 32-bit wide,
-but only some slicing patterns are supported for narrower types. Reads and
-writes that are aligned to multiples of, and have a length that is a multiple
-of 8 and 128 respectively in the last two dimensions are always supported.
+구현상의 제약을 지키는 한 참조의 임의 슬라이스를 읽거나 업데이트할 수 있습니다. 현재 폭이 32비트인 입력에는 제약이 없지만, 폭이 더 좁은 타입에는 일부 슬라이싱 패턴만 지원됩니다. 마지막 두 차원에서 각각 8과 128의 배수에 정렬되고 길이도 각각 8과 128의 배수인 읽기와 쓰기는 항상 지원됩니다.
 
-Reads and writes to vector memory generally happen on tiles of shape ``(8, 128)``.
-As such, when reading or writing to references that have at least two dimensions,
-the best performance is achieved when the base offset of the memory access
-has indices divisible by the tiling, and the size of the read region is a
-multiple of the tile size.
+벡터 메모리에 대한 읽기와 쓰기는 일반적으로 형태가 ``(8, 128)``\ 인 타일 단위로 이루어집니다. 따라서 차원이 2개 이상인 참조를 읽거나 쓸 때는, 메모리 접근의 기준 오프셋 인덱스가 타일 크기로 나누어떨어지고 읽는 영역의 크기가 타일 크기의 배수일 때 성능이 가장 좋습니다.
 
-Elementwise operations
-^^^^^^^^^^^^^^^^^^^^^^
+원소별 연산
+^^^^^^^^^^^
 
-Many elementwise operations are supported. It is worth noting that the hardware
-generally only supports elementwise computation using 32-bit types. When loading
-operands that use lower-precision types, they should generally be upcast to a
-32-bit type before applying elementwise ops.
+많은 원소별 연산이 지원됩니다. 하드웨어는 일반적으로 32비트 타입의 원소별 계산만 지원한다는 점을 알아 두세요. 정밀도가 더 낮은 타입의 피연산자를 로드할 때는 일반적으로 원소별 연산을 적용하기 전에 32비트 타입으로 업캐스팅해야 합니다.
 
-It is worth noting that they can vary *significantly* in their cost. As such, we
-outline three categories of supported operations: cheap (🟢), medium (🌕) and
-expensive (🔴).
+원소별 연산의 비용은 연산에 따라 *크게* 다를 수 있습니다. 따라서 지원되는 연산을 저비용(🟢), 중간 비용(🌕), 고비용(🔴)의 세 가지 범주로 나누어 정리합니다.
 
 ============================ ========
- Operation                    Cost
+ 연산                         비용
 ============================ ========
- ``jnp.add``, ``+``            🟢
- ``jnp.sub``, ``-``            🟢
- ``jnp.mul``, ``*``            🟢
- ``/``, ``//``, ``%``          🌕
- ``jnp.max``, ``jnp.min``      🟢
- ``jnp.where`` (select)        🟢
- ``jnp.abs``                   🟢
- ``|``, ``^``, ``&``, ``~``    🟢
- ``<<``, ``>>``                🟢
- Comparisons (``==``, ...)     🟢
- Type casts (``.astype``)      🟢
- ``jnp.exp``                   🌕
- ``jnp.tanh``                  🌕
- ``jnp.pow``                   🌕
- ``jnp.sin``                   🔴
- ``jnp.cos``                   🔴
+ ``jnp.add``, ``+``           🟢
+ ``jnp.sub``, ``-``           🟢
+ ``jnp.mul``, ``*``           🟢
+ ``/``, ``//``, ``%``         🌕
+ ``jnp.max``, ``jnp.min``     🟢
+ ``jnp.where`` (select)       🟢
+ ``jnp.abs``                  🟢
+ ``|``, ``^``, ``&``, ``~``   🟢
+ ``<<``, ``>>``               🟢
+ 비교(``==``, ...)            🟢
+ 타입 변환(``.astype``)       🟢
+ ``jnp.exp``                  🌕
+ ``jnp.tanh``                 🌕
+ ``jnp.pow``                  🌕
+ ``jnp.sin``                  🔴
+ ``jnp.cos``                  🔴
 ============================ ========
 
-Many JAX functions are implemented in terms of other JAX primitives, so this
-list might not be comprehensive. For example, ``jax.nn.relu`` is implemented
-in terms of comparisons and ``jnp.where`` and works in Pallas kernels too.
+많은 JAX 함수가 다른 JAX 프리미티브로 구현되어 있으므로 이 목록이 전부는 아닐 수 있습니다. 예를 들어 ``jax.nn.relu``\ 는 비교 연산과 ``jnp.where``\ 로 구현되어 있으며 Pallas 커널에서도 동작합니다.
 
-Array constructors
-^^^^^^^^^^^^^^^^^^
+배열 생성자
+^^^^^^^^^^^
 
-All constant array constructors are supported (``jnp.ones``, ``jnp.zeros``,
-``jnp.full``).
+모든 상수 배열 생성자를 지원합니다(``jnp.ones``, ``jnp.zeros``, ``jnp.full``).
 
-Reductions
-^^^^^^^^^^
+리덕션
+^^^^^^
 
-``sum``, ``max``, ``min`` (for floating point values) reductions are supported, as well
-as ``any`` and ``all`` for boolean values. Integer reductions are not supported.
+(부동소수점 값에 대한) ``sum``, ``max``, ``min`` 리덕션과 불리언 값에 대한 ``any``, ``all``\ 을 지원합니다. 정수 리덕션은 지원하지 않습니다.
 
-Reductions over the last array dimension are generally the slowest.
-Reductions over the second last dimension are faster, but still slower than
-over the leading dimensions.
+배열의 마지막 차원에 대한 리덕션이 일반적으로 가장 느립니다. 뒤에서 두 번째 차원에 대한 리덕션은 그보다 빠르지만, 앞쪽 차원에 대한 리덕션보다는 여전히 느립니다.
 
-Broadcasting
+브로드캐스팅
 ^^^^^^^^^^^^
 
-The performance characteristics of broadcasting are very similar to those
-of reductions. Broadcasting along all but the two trailing dimensions is
-always supported and free. Broadcasting along the second to last dimension is
-slower, while broadcasting along the last dimension is the slowest.
+브로드캐스팅의 성능 특성은 리덕션과 매우 비슷합니다. 마지막 두 차원을 제외한 모든 차원을 따르는 브로드캐스팅은 항상 지원되며 비용이 들지 않습니다. 뒤에서 두 번째 차원을 따르는 브로드캐스팅은 그보다 느리고, 마지막 차원을 따르는 브로드캐스팅이 가장 느립니다.
 
-Reshapes
-^^^^^^^^
+형태 변경
+^^^^^^^^^
 
-As usual, reshapes in all dimensions but the last two dimensions are supported
-and free.
+늘 그렇듯이 마지막 두 차원을 제외한 모든 차원의 형태 변경은 지원되며 비용이 들지 않습니다.
 
-The only two supported cases when a reshape can modify the last two dimensions
-of an array are when (1) some leading dimensions are flattened onto the second
-to last dimension, or (2) it adds a dimension that was just removed by a
-reduction.
+형태 변경으로 배열의 마지막 두 차원을 수정할 수 있는 경우는 두 가지뿐입니다. (1) 앞쪽 차원 일부를 뒤에서 두 번째 차원으로 평탄화하는 경우, (2) 리덕션으로 방금 제거된 차원을 추가하는 경우입니다.
 
-Random Number Generation
-^^^^^^^^^^^^^^^^^^^^^^^^
+난수 생성
+^^^^^^^^^
 
-Pallas supports the most commonly used functions from the ``jax.random`` module,
-such as ``uniform``, ``normal``, and ``bernoulli``, using ``threefry2x32`` keys
-(which can be passed into or generated inside a kernel), as well as dedicated
-TPU hardware PRNG primitives. See :doc:`prng` for details and examples.
+Pallas는 ``threefry2x32`` 키(커널에 전달하거나 커널 안에서 생성할 수 있습니다)를 사용하는 ``uniform``, ``normal``, ``bernoulli`` 등 ``jax.random`` 모듈에서 가장 많이 쓰이는 함수들과 TPU 하드웨어 전용 PRNG 프리미티브를 지원합니다. 자세한 내용과 예제는 :doc:`prng`\ 를 참고하세요.
 
-Control flow
-^^^^^^^^^^^^
+제어 흐름
+^^^^^^^^^
 
-Supported control-flow primitives on TPU include ``jax.lax.cond`` (and the
-:func:`@pl.when <jax.pallas.when>` decorator), ``jax.lax.fori_loop`` (and the
-:func:`@pl.loop <jax.pallas.loop>` decorator, which accepts an optional
-``unroll`` factor), and ``jax.lax.while_loop``.
+TPU에서 지원하는 제어 흐름 프리미티브로는 ``jax.lax.cond``\ (및 :func:`@pl.when <jax.pallas.when>` 데코레이터), ``jax.lax.fori_loop``\ (및 선택적으로 ``unroll`` 배수를 받는 :func:`@pl.loop <jax.pallas.loop>` 데코레이터), ``jax.lax.while_loop``\ 가 있습니다.
 
-Overusing control flow can lead to significant regressions in low-level code
-generation, and it is recommended to try to squeeze as many computationally
-expensive operations into a single basic block as possible.
+제어 흐름을 과도하게 사용하면 저수준 코드 생성 품질이 크게 나빠질 수 있으므로, 계산 비용이 큰 연산을 가능한 한 많이 단일 기본 블록에 몰아넣는 것이 좋습니다.

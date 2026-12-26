@@ -1,105 +1,48 @@
-# Collective matrix multiplication
+# 집합 행렬 곱셈
 
-Tensor parallelism (TP) and data parallelism (DP) are the most frequently used
-parallelism techniques that make it possible to fit the ever larger models onto
-a number of accelerators. However, their joint use means that in our programs,
-we sometimes end up with data sharded in ways that don't make it directly
-possible to execute an operation without additional communication. One such
-problem frequently happens at the beginning of the MLP block of a Transformer.
-There, the input activations might be sharded on the batch axis (DP), while the
-weights might be partitioned on the output feature dimension (TP).
+텐서 병렬화(TP)와 데이터 병렬화(DP)는 점점 커지는 모델을 여러 가속기에 나눠 담기 위해 가장 많이 쓰는 병렬화 기법입니다. 하지만 두 기법을 함께 쓰다 보면, 추가 통신 없이는 연산을 바로 실행할 수 없는 방식으로 데이터가 샤딩되는 경우가 생깁니다. 트랜스포머(Transformer)의 MLP 블록이 시작되는 부분에서 이런 문제가 자주 발생합니다. 이 지점에서 입력 활성화 값은 배치 축으로 샤딩되어 있고(DP), 가중치는 출력 특징 차원으로 분할되어 있을 수 있습니다(TP).
 
-<center><img src="../../_static/pallas/distributed/collective_all_gather_operands.svg" alt="Left matrix is split into halves by rows, right matrix is split into halves by columns"></center>
+<center><img src="../../_static/pallas/distributed/collective_all_gather_operands.svg" alt="왼쪽 행렬은 행 기준으로, 오른쪽 행렬은 열 기준으로 절반씩 나뉘어 있습니다"></center>
 
-The contraction dimension is not sharded, so it might seem that we can just
-multiply the inputs, but there is a problem: the output can't be sharded along
-the same device axis on both of its dimensions!
+축약(contraction) 차원은 샤딩되어 있지 않으므로 입력을 그냥 곱하면 될 것 같지만, 문제가 있습니다. 출력의 두 차원을 같은 장치 축으로 샤딩할 수는 없습니다!
 
-There's a simple way to solve this problem: we can all-gather activations or
-weights (here we focus on the activation side), and then perform a local matrix
-multiplication with the other operand sharded. This simple strategy works, but
-it has a downside: we can't begin computing the matrix multiplication while the
-all-gather is running! That means we're underutilizing our hardware!
+이 문제를 푸는 간단한 방법이 있습니다. 활성화 값이나 가중치를 all-gather한 다음(여기서는 활성화 값 쪽에 집중합니다), 샤딩된 상태 그대로인 다른 피연산자와 로컬 행렬 곱셈을 수행하면 됩니다. 이 단순한 전략은 잘 동작하지만 단점이 있습니다. all-gather가 실행되는 동안에는 행렬 곱셈 계산을 시작할 수 없습니다! 하드웨어를 충분히 활용하지 못한다는 뜻입니다!
 
-To achieve better utilization, we'll show how simple it is to implement a
-Pallas:MGPU kernel that overlaps the cross-device communication with the
-matrix-multiplication, achieving almost optimal utilization on large enough
-problem shapes. Our implementation makes heavy use of the NVLINK interconnect,
-which allows us to perform high-bandwidth inter-GPU communication without
-involving the host.
+이 문서에서는 활용도를 높이기 위해 장치 간 통신을 행렬 곱셈과 겹쳐서 수행하는 Pallas:MGPU 커널을 얼마나 간단하게 구현할 수 있는지 보여 줍니다. 이 커널은 문제 크기가 충분히 크면 거의 최적에 가까운 활용도를 달성합니다. 구현에서는 호스트를 거치지 않고 고대역폭 GPU 간 통신을 수행할 수 있는 NVLINK 인터커넥트를 적극적으로 활용합니다.
 
-This approach already yields considerable performance improvements! If we
-consider a f16 matmul with M=1024, K=4096 and N=4096 and normally distributed
-data, our benchmarks indicate that it should take about 43us on a single H100.
-In the table below, we scale up the M dimension so that the per-shard shape is
-M=1024. We can compute an expected lower bound for the execution of our
-distributed kernel by multiplying that local runtime estimate by the number of
-devices and by adding about 6us for each round of communication (the memory
-fences associated with the synchronization are expensive). Benchmarking our
-kernel yields the following results:
+이 접근 방식만으로도 성능이 상당히 개선됩니다! M=1024, K=4096, N=4096이고 데이터가 정규 분포를 따르는 f16 matmul은 벤치마크 결과 H100 한 대에서 약 43us가 걸립니다. 아래 표에서는 샤드당 형태가 M=1024가 되도록 M 차원을 늘립니다. 이 로컬 실행 시간 추정치에 장치 수를 곱하고 통신 라운드마다 약 6us를 더하면(동기화에 따르는 메모리 펜스의 비용이 큽니다) 분산 커널 실행 시간의 예상 하한을 계산할 수 있습니다. 커널을 벤치마크한 결과는 다음과 같습니다:
 
-| Device count | Kernel time | TC utilization | Lower bound | TC utilization | Reference time | TC utilization |
+| 장치 수 | 커널 시간 | TC 활용도 | 하한 | TC 활용도 | 기준 시간 | TC 활용도 |
 |--------------|-------------|----------------|-------------|----------------|----------------|----------------|
 | 2            | 102us       | 68%            | 92us        | 75%            | 147us          | 47%            |
 | 4            | 212us       | 66%            | 190us       | 73%            | 290us          | 48%            |
 | 8            | 436us       | 64%            | 386us       | 72%            | 565us          | 49%            |
 
-As you can see there are still some opportunities for optimization here, but at
-least we're getting much better utilization compared to the baseline
-implementation of a NCCL all gather and cuBLAS matmul.
+보다시피 아직 최적화할 여지가 남아 있지만, 적어도 NCCL all gather와 cuBLAS matmul을 쓰는 기준 구현보다는 활용도가 훨씬 높습니다.
 
-## Algorithm overview: Ring All-Gather
+## 알고리즘 개요: 링 All-Gather
 
-To compute `AllGather(A) @ B`, we form a ring on the participating `D` devices.
-At each step, the device takes the last received shard (starting from its local
-shard), and passes it to the next device in the ring. While the send is
-happening, we compute the matrix multiplication between the last received `A` shard
-and the local `B` shard.
+`AllGather(A) @ B`를 계산하기 위해, 참여하는 `D`개의 장치로 링을 구성합니다. 각 스텝에서 장치는 마지막으로 받은 샤드(처음에는 자신의 로컬 샤드)를 링의 다음 장치로 전달합니다. 전송이 진행되는 동안에는 마지막으로 받은 `A` 샤드와 로컬 `B` 샤드의 행렬 곱셈을 계산합니다.
 
 ![all_gather](../../_static/pallas/distributed/all_gather.svg)
 
-More formally, the algorithm proceeds in `D` steps. In step `i` (`0 <= i < D`),
-device `d` receives shard `A_{(d + i) % D}` (we don't actually receive in the
-first step) from device `(d + 1) % D`, computes `A_{(d + i) % D} @ B_d`, and
-writes the result to a slice of the output buffer.  Concurrently with the
-compute, the device `d` sends shard `A_{(i + d) % D}` to device `(i - 1) % D`
-for its use in step `i + 1` (we don't send in the last step). After `D` steps,
-device `d` will have seen every shard of `A` and computed the full output.
+좀 더 형식적으로 설명하면, 이 알고리즘은 `D`개의 스텝으로 진행됩니다. 스텝 `i`(`0 <= i < D`)에서 장치 `d`는 장치 `(d + 1) % D`로부터 샤드 `A_{(d + i) % D}`를 받고(첫 스텝에서는 실제로 받지 않습니다), `A_{(d + i) % D} @ B_d`를 계산한 뒤, 결과를 출력 버퍼의 한 슬라이스에 씁니다. 이 계산과 동시에 장치 `d`는 샤드 `A_{(i + d) % D}`를 장치 `(i - 1) % D`로 보내 스텝 `i + 1`에서 쓸 수 있게 합니다(마지막 스텝에서는 보내지 않습니다). `D`개의 스텝이 끝나면 장치 `d`는 `A`의 모든 샤드를 거쳐 전체 출력을 계산한 상태가 됩니다.
 
-## Pallas primitives for inter-device communication
+## 장치 간 통신을 위한 Pallas 프리미티브
 
-We use three Pallas functions for inter-device communication:
+장치 간 통신에는 다음 세 가지 Pallas 함수를 사용합니다:
 
-*   **`plgpu.remote_ref(ref, device_id)`**: This function takes a reference to a
-    buffer in global memory (GMEM) and returns a reference to the same buffer on a
-    *different* device, specified by `device_id`. When communicating over NVLINK,
-    this reference can be read or written to directly, even though its data is located
-    in remote memory.
-*   **`pl.semaphore_signal(sem, device_id=...)`**: Increments a semaphore on a
-    target device. This is usually used to indicate completion of some process,
-    such as when we notify the remote device that the data it's waiting for has
-    been sent.
-*   **`pl.semaphore_wait(sem, value=..., decrement=...)`**: Blocks until a local
-    semaphore reaches a certain value. If decrement is `True` (default), the
-    value of the semaphore is decreased by the awaited amount. If it is `False`,
-    the operation is more efficient, but it does not modify the value of the
-    semaphore after the wait completes. This is frequently used to await signals
-    from a remote device.
+*   **`plgpu.remote_ref(ref, device_id)`**: 전역 메모리(GMEM)에 있는 버퍼에 대한 참조를 받아, `device_id`로 지정한 *다른* 장치에 있는 같은 버퍼에 대한 참조를 반환합니다. NVLINK로 통신할 때는 데이터가 원격 메모리에 있더라도 이 참조를 직접 읽거나 쓸 수 있습니다.
+*   **`pl.semaphore_signal(sem, device_id=...)`**: 대상 장치의 세마포어(semaphore)를 증가시킵니다. 보통 어떤 작업이 완료되었음을 나타낼 때 사용합니다. 예를 들어 원격 장치가 기다리는 데이터를 전송했다고 알릴 때 씁니다.
+*   **`pl.semaphore_wait(sem, value=..., decrement=...)`**: 로컬 세마포어가 특정 값에 도달할 때까지 블록합니다. decrement가 `True`(기본값)이면 세마포어의 값이 기다린 양만큼 감소합니다. `False`이면 연산이 더 효율적이지만, 대기가 끝난 뒤 세마포어의 값을 수정하지 않습니다. 원격 장치의 신호를 기다릴 때 자주 사용합니다.
 
-## Implementation with Pallas
+## Pallas로 구현하기
 
 ```{note}
-Here, we only present a simplified version of the kernel, which allows us to
-focus on the most interesting details. You can find [the full implementation in
-our examples directory](https://github.com/jax-ml/jax/blob/main/jax/experimental/pallas/ops/gpu/collective_matmul_mgpu.py).
+여기서는 가장 흥미로운 세부 사항에 집중할 수 있도록 단순화한 커널만 보여 줍니다. [전체 구현은 예제 디렉터리](https://github.com/jax-ml/jax/blob/main/jax/experimental/pallas/ops/gpu/collective_matmul_mgpu.py)에서 확인할 수 있습니다.
 ```
 
-First, we focus on the set-up of our kernel. For the compute part, we will reuse
-our optimized matmul kernel implementation from `hopper_matmul_mgpu`. Since the
-compute kernel will utilize warp-specialization, we use 3 Pallas threads. It
-is also persistent, which means that we launch a grid as large as the number of
-SMs (queried from `.core_count` on the JAX device). The compute kernel uses
-`pl.run_scoped` for SMEM allocations, so we don't use `scratch_shapes`.
+먼저 커널의 설정 부분부터 살펴보겠습니다. 계산 부분에는 `hopper_matmul_mgpu`의 최적화된 matmul 커널 구현을 재사용합니다. 이 계산 커널은 워프 특수화를 활용하므로 Pallas 스레드 3개를 사용합니다. 또한 지속형(persistent) 커널이므로, SM 개수(JAX 장치의 `.core_count`로 조회)만큼 큰 그리드를 실행합니다. 계산 커널은 SMEM 할당에 `pl.run_scoped`를 사용하므로 `scratch_shapes`는 쓰지 않습니다.
 
 ```python
 def all_gather_lhs_matmul(
@@ -128,60 +71,51 @@ def all_gather_lhs_matmul(
   result, _ = plgpu.kernel(
       kernel_body,
       out_shape=[
-          # The output (with M gathered)
+          # 출력 (M을 모은 형태)
           jax.ShapeDtypeStruct((axis_size * m_shard, n_shard), dtype),
-          # A scratch buffer for LHS all-gather
+          # LHS all-gather용 스크래치 버퍼
           jax.ShapeDtypeStruct((axis_size - 1, m_shard, k), dtype),
       ],
       grid=(num_sms,),
-      num_threads=3, # The matmul kernel uses 3 threads: 2 compute and 1 memory
+      num_threads=3, # matmul 커널은 스레드 3개를 사용합니다: 계산 2개, 메모리 1개
       thread_name="wg",
   )(lhs, rhs)
   return result
 ```
 
-The kernel above has two outputs. First one is the actual result of our
-primitive, while the second one is used as a scratch space to receive the left
-operands. Note that we could shrink the leading axis to be smaller than
-`axis_size - 1`, but at that point we would need to introduce backpressure to
-the sending devices, which requires additional expensive communication.
+위 커널에는 출력이 두 개 있습니다. 첫 번째는 이 프리미티브의 실제 결과이고, 두 번째는 왼쪽 피연산자를 받기 위한 스크래치 공간으로 사용됩니다. 맨 앞 축을 `axis_size - 1`보다 작게 줄일 수도 있지만, 그러면 보내는 장치에 백프레셔(backpressure)를 도입해야 하고 여기에는 비용이 큰 추가 통신이 필요합니다.
 
 ```{note}
-You can see how to deal with this backpressure in the [TPU distributed communication guide](../tpu/distributed.md#run-ahead-and-race-conditions).
+이 백프레셔를 다루는 방법은 [TPU 분산 통신 가이드](../tpu/distributed.md#앞서-실행run-ahead과-경쟁-상태)에서 볼 수 있습니다.
 ```
 
-Let us now look at the outline of the kernel body:
+이제 커널 본문의 윤곽을 살펴보겠습니다:
 
 ```python
 def all_gather_lhs_matmul(...):
   def kernel_body(lhs_local_ref, rhs_ref, out_ref, scratch_ref, out_smem, received_sem):
     wg_idx = lax.axis_index("wg")
     dev_id = lax.axis_index(axis_name)
-    # This device sends to dev_id - 1, forming a ring.
+    # 이 장치는 dev_id - 1로 전송하여 링을 구성합니다.
     send_dev_id = {axis_name: lax.rem(dev_id + axis_size - 1, axis_size)}
     send_scratch_ref = plgpu.remote_ref(scratch_ref, send_dev_id)
 
     def device_step(lhs_source_ref, device_offset):
-      # Invariant: lhs_source_ref contains A_{(dev_id + device_offset) % D}
-      # and is ready to be used for computation.
+      # 불변 조건: lhs_source_ref에는 A_{(dev_id + device_offset) % D}가 들어 있으며
+      # 계산에 사용할 준비가 되어 있습니다.
 
       ...
 
-    # We peel the first step to read data directly from lhs_local_ref.
+    # 첫 스텝을 루프에서 분리해 lhs_local_ref에서 데이터를 직접 읽습니다.
     device_step(lhs_local_ref, 0)
     @pl.loop(1, num_devices)
     def _device_loop(device_offset):
       device_step(scratch_ref.at[device_offset - 1], device_offset)
 ```
 
-We locate our position in the ring by querying `lax.axis_index(axis_name)` and
-compute the index of the next device, to which we will be sending the data
-(`send_dev_id`). Then, we loop over invocations of the `device_body` as many
-times as there are devices. We peel the first step of the loop, because we use
-the local reference as the source for the send in that step only (after that the
-sends originate from the data previously received in the scratch buffer).
+`lax.axis_index(axis_name)`을 조회하여 링에서의 위치를 파악하고, 데이터를 보낼 다음 장치의 인덱스(`send_dev_id`)를 계산합니다. 그런 다음 장치 수만큼 `device_body` 호출을 반복합니다. 루프의 첫 스텝을 분리(peel)하는 이유는 이 스텝에서만 로컬 참조를 전송의 원본으로 사용하기 때문입니다(그 이후에는 앞서 스크래치 버퍼로 받은 데이터를 전송합니다).
 
-We are ready to investigate the main loop now:
+이제 메인 루프를 살펴볼 준비가 되었습니다:
 
 ```python
 def all_gather_lhs_matmul(...):
@@ -191,41 +125,41 @@ def all_gather_lhs_matmul(...):
     ...
 
     def device_step(lhs_source_ref, device_offset):
-      # We are computing block (dev_id + device_offset) % D of the output.
+      # 출력의 (dev_id + device_offset) % D번째 블록을 계산합니다.
       out_device_idx = lax.rem(device_offset + dev_id, axis_size)
       out_device_m_slice = pl.ds(out_device_idx * m_shard, m_shard)
 
-      # In step `device_offset`, we send A_{(dev_id + device_offset) % D} to
-      # the next device in the ring, into scratch slot `device_offset`.
-      # We also don't send on the last step since that would return the data
-      # back to its original source.
+      # 스텝 `device_offset`에서는 A_{(dev_id + device_offset) % D}를
+      # 링의 다음 장치에 있는 스크래치 슬롯 `device_offset`으로 보냅니다.
+      # 마지막 스텝에서는 데이터가 원래 출처로 되돌아가게 되므로
+      # 전송하지 않습니다.
       next_scratch_slot = device_offset
-      is_send_wg = wg_idx == 0 # Only one warpgroup per CTA sends
+      is_send_wg = wg_idx == 0 # CTA마다 워프그룹 하나만 전송합니다
       has_send_space = next_scratch_slot < axis_size - 1
       should_send = is_send_wg & has_send_space
 
-      # This function will be called by hopper_matmul_mgpu.kernel in the body
-      # of its pipeline. We use it to take the tile of LHS loaded into SMEM and
-      # issue a TMA send to the next device in the ring.
+      # 이 함수는 hopper_matmul_mgpu.kernel이 파이프라인 본문에서
+      # 호출합니다. SMEM에 로드된 LHS 타일을 가져와 링의 다음 장치로
+      # TMA 전송을 발행하는 데 사용합니다.
       def send_lhs(m_idx, n_idx, k_idx, a_smem, b_smem, send_ref, should_send):
-        del b_smem  # Unused.
-        # We only send when n_idx == 0 to avoid sending the same data
-        # multiple times when revisiting the left operand.
+        del b_smem  # 사용하지 않음.
+        # 왼쪽 피연산자를 다시 방문할 때 같은 데이터를 여러 번 보내지
+        # 않도록 n_idx == 0일 때만 전송합니다.
         @pl.when(should_send & jnp.bool(n_idx == 0))
         def _():
           k_slice = pl.ds(k_idx * tile_k, tile_k)
           m_slice = pl.ds(m_idx * cta_tile_m, cta_tile_m)
           plgpu.copy_smem_to_gmem(a_smem, send_ref.at[m_slice, k_slice])
-          # Wait for previous copies to complete. We pass in delay_release=1
-          # to the pipeline in the matmul kernel to ensure that it doesn't
-          # overwrite the input until at least the next step completes, but it
-          # will not wait any longer.
+          # 이전 복사가 끝날 때까지 기다립니다. matmul 커널의 파이프라인에
+          # delay_release=1을 전달하여 적어도 다음 스텝이 끝날 때까지는
+          # 입력을 덮어쓰지 않게 하지만, 그보다 더 오래 기다리지는
+          # 않습니다.
           plgpu.wait_smem_to_gmem(1, wait_read_only=True)
 
       hopper_matmul_mgpu.kernel(
-          lhs_source_ref,  # LHS shard for this step
-          rhs_ref,  # RHS shard is always the same
-          out_ref.at[out_device_m_slice],  # Slice of output to update
+          lhs_source_ref,  # 이 스텝의 LHS 샤드
+          rhs_ref,  # RHS 샤드는 항상 같습니다
+          out_ref.at[out_device_m_slice],  # 업데이트할 출력 슬라이스
           out_smem,
           config=config,
           pipeline_callback=functools.partial(
@@ -236,44 +170,33 @@ def all_gather_lhs_matmul(...):
           delay_release=1,
       )
 
-      # Wait for the next scratch to arrive for the next step's computation.
-      # Each device signals its neighbor when it has finished sending.
+      # 다음 스텝의 계산에 쓸 스크래치가 도착할 때까지 기다립니다.
+      # 각 장치는 전송을 마치면 이웃 장치에 신호를 보냅니다.
       @pl.when(should_send)
       def _signal():
-        # Make sure our remote copy is done, then signal.
+        # 원격 복사가 끝났는지 확인한 다음 신호를 보냅니다.
         plgpu.wait_smem_to_gmem(0, wait_read_only=False)
         pl.semaphore_signal(received_sem, device_id=send_dev_id)
       @pl.when(has_send_space)
       def _wait():
-        # Here, we wait for the data to arrive from the previous device in the
-        # ring. At each step, will expect to receive a signal from each SM.
-        # We use decrement=False to make this operation slightly faster, but
-        # this also means that we need to scale the expected number of signals
-        # by the number of steps taken so far (as the value only increases).
+        # 여기서는 링의 이전 장치에서 데이터가 도착하기를 기다립니다.
+        # 각 스텝에서 모든 SM으로부터 신호를 하나씩 받을 것으로 예상합니다.
+        # 이 연산을 조금 더 빠르게 하려고 decrement=False를 사용하지만,
+        # 그러면 (값이 증가하기만 하므로) 예상 신호 수에 지금까지 진행한
+        # 스텝 수를 곱해야 합니다.
         pl.semaphore_wait(received_sem, value=(device_offset + 1) * num_sms, decrement=False)
 
     ...
 ```
 
-A few things happen here in a sequence:
-1. We begin by computing the slice of the
-  output that we will compute at this step of the loop.
-2. Then, we call into the optimized matmul kernel, but injecting it with a
-  `pipeline_callback`. We use it to take advantage of the fact that the compute
-  kernel has to fetch the left operand into SMEM, and we instruct the TMA engine
-  to asynchronously stream the local data to the next device. The traffic is
-  transparently routed through NVLINK by the hardware. It is worth noting that we
-  only issue sends from one of the compute threads and only when we visit the left
-  operand for the first time (it might be reloaded many times to compute many
-  output tiles).
-3. Finally, the sending thread makes sure that the sends have completed and
-   signals the `received_sem` on the receiving device to indicate that. After
-   that, all threads wait until they are sure that all the data for the next
-   step of the loop has been received (the wait is skipped on the last step).
+여기서는 다음 일들이 순서대로 일어납니다:
+1. 먼저 루프의 이번 스텝에서 계산할 출력 슬라이스를 구합니다.
+2. 그런 다음 최적화된 matmul 커널을 호출하되, `pipeline_callback`을 주입합니다. 계산 커널은 어차피 왼쪽 피연산자를 SMEM으로 가져와야 하므로, 이 콜백으로 그 점을 이용해 TMA 엔진이 로컬 데이터를 다음 장치로 비동기 스트리밍하도록 지시합니다. 이 트래픽은 하드웨어가 투명하게 NVLINK로 라우팅합니다. 전송은 계산 스레드 중 하나에서만, 그리고 왼쪽 피연산자를 처음 방문할 때만 발행한다는 점에 주목하세요(왼쪽 피연산자는 여러 출력 타일을 계산하기 위해 여러 번 다시 로드될 수 있습니다).
+3. 마지막으로, 전송을 맡은 스레드는 전송이 완료되었는지 확인하고 받는 장치의 `received_sem`에 신호를 보내 이를 알립니다. 그 후 모든 스레드는 루프의 다음 스텝에 필요한 데이터를 모두 받았다고 확신할 수 있을 때까지 기다립니다(마지막 스텝에서는 대기를 건너뜁니다).
 
-## Integrating the kernel with JAX
+## 커널을 JAX와 통합하기
 
-To invoke the kernel, you need to wrap it into `jax.shard_map`:
+커널을 호출하려면 `jax.shard_map`으로 감싸야 합니다:
 ```python
 m_shard, n_shard, k = 1024, 1024, 1024
 dtype = jnp.float16
@@ -285,7 +208,7 @@ with jax.set_mesh(mesh):
   a = jax.sharding.reshard(a, P("x", None))
   b = jax.sharding.reshard(b, P(None, "x"))
 
-  # Example config for 8xH100. You might need to retune to your shape.
+  # 8xH100용 예시 설정입니다. 사용하는 형태에 맞게 다시 튜닝해야 할 수도 있습니다.
   config = hopper_matmul_mgpu.TuningConfig(
       tile_m=128, tile_n=128, tile_k=64, max_concurrent_steps=4,
       grid_minor_dim=MatmulDimension.N, grid_tile_width=8,

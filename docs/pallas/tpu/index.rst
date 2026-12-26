@@ -1,16 +1,16 @@
 Pallas TPU
 ==========
-TPU specific documentation.
+TPU 전용 문서입니다.
 
 .. toctree::
-   :caption: Getting Started
+   :caption: 시작하기
    :maxdepth: 2
 
    quickstart
-   TPU Tutorial <tutorial/index>
+   TPU 튜토리얼 <tutorial/index>
 
 .. toctree::
-   :caption: Guides
+   :caption: 가이드
    :maxdepth: 1
 
    pipelining
@@ -23,7 +23,7 @@ TPU specific documentation.
    prng
 
 .. toctree::
-   :caption: Hardware & Operations Reference
+   :caption: 하드웨어와 연산 레퍼런스
    :maxdepth: 1
 
    details
