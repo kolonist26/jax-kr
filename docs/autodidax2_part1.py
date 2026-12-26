@@ -27,56 +27,43 @@
 #     name: python3
 # ---
 
-# # Autodidax2, part 1: JAX from scratch, again
+# # Autodidax2, 1부: 다시 밑바닥부터 만드는 JAX
 
-# If you want to understand how JAX works you could trying reading the code. But
-# the code is complicated, often for no good reason. This notebook presents a
-# stripped-back version without the cruft. It's a minimal version of JAX from
-# first principles. Enjoy!
+# JAX가 어떻게 동작하는지 이해하고 싶다면 코드를 읽어 볼 수도 있습니다. 하지만 코드는 복잡하고, 딱히 그럴 만한 이유가 없는 경우도 많습니다. 이 노트북은 군더더기를 걷어 낸 버전을 소개합니다. 기본 원리에서 출발해 만든 최소한의 JAX입니다. 즐겁게 읽어 보세요!
 
-# ## Main idea: context-sensitive interpretation
+# ## 핵심 아이디어: 컨텍스트에 따른 해석
 
-# JAX is two things:
-#   1. a set of primitive operations (roughly the NumPy API)
-#   2. a set of interpreters over those primitives (compilation, AD, etc.)
+# JAX는 두 가지로 이루어집니다:
+#   1. 프리미티브(primitive) 연산의 집합 (대략 NumPy API에 해당)
+#   2. 그 프리미티브에 대한 인터프리터의 집합 (컴파일, 자동 미분(AD) 등)
 #
-# In this minimal version of JAX we'll start with just two primitive operations,
-# addition and multiplication, and we'll add interpreters one by one. Suppose we
-# have a user-defined function like this:
+# 이 최소 버전의 JAX에서는 덧셈과 곱셈이라는 두 가지 프리미티브 연산만으로 시작해, 인터프리터를 하나씩 추가하겠습니다. 다음과 같은 사용자 정의 함수가 있다고 합시다:
 
 def foo(x):
   return mul(x, add(x, 3.0))
 
 
-# We want to be able to interpret `foo` in different ways without changing its
-# implementation: we want to evaluate it on concrete values, differentiate it,
-# stage it out to an IR, compile it and so on.
+# `foo`의 구현을 바꾸지 않고도 여러 가지 방식으로 해석할 수 있으면 좋겠습니다. 구체적인 값으로 평가하고, 미분하고, IR로 스테이징하고, 컴파일하는 등의 일을 하고 싶은 것입니다.
 
-# Here's how we'll do it. For each of these interpretations we'll define an
-# `Interpreter` object with a rule for handling each primitive operation. We'll
-# keep track of the *current* interpreter using a global context variable. The
-# user-facing functions `add` and `mul` will dispatch to the current
-# interpreter. At the beginning of the program the current interpreter will be
-# the "evaluating" interpreter which just evaluates the operations on ordinary
-# concrete data. Here's what this all looks like so far.
+# 방법은 이렇습니다. 각 해석마다, 프리미티브 연산별 처리 규칙을 갖춘 `Interpreter` 객체를 정의합니다. *현재* 인터프리터는 전역 컨텍스트 변수로 관리합니다. 사용자가 호출하는 함수 `add`와 `mul`은 현재 인터프리터로 디스패치합니다. 프로그램이 시작될 때 현재 인터프리터는 "평가" 인터프리터로, 평범한 구체적 데이터에 대해 연산을 평가하기만 합니다. 지금까지의 내용을 코드로 옮기면 다음과 같습니다.
 
 # +
 from enum import Enum, auto
 from contextlib import contextmanager
 from typing import Any
 
-# The full (closed) set of primitive operations
+# 프리미티브 연산의 전체 (닫힌) 집합
 class Op(Enum):
-  add = auto()  # addition on floats
-  mul = auto()  # multiplication on floats
+  add = auto()  # 부동소수점 덧셈
+  mul = auto()  # 부동소수점 곱셈
 
-# Interpreters have rules for handling each primitive operation.
+# 인터프리터에는 각 프리미티브 연산을 처리하는 규칙이 있습니다.
 class Interpreter:
   def interpret_op(self, op: Op, args: tuple[Any, ...]):
     assert False, "subclass should implement this"
 
-# Our first interpreter is the "evaluating interpreter" which performs ordinary
-# concrete evaluation.
+# 첫 번째 인터프리터는 "평가 인터프리터"로, 평범한 구체적 평가를
+# 수행합니다.
 class EvalInterpreter:
   def interpret_op(self, op, args):
     assert all(isinstance(arg, float) for arg in args)
@@ -90,10 +77,10 @@ class EvalInterpreter:
       case _:
         raise ValueError(f"Unrecognized primitive op: {op}")
 
-# The current interpreter is initially the evaluating interpreter.
+# 처음에 현재 인터프리터는 평가 인터프리터입니다.
 current_interpreter = EvalInterpreter()
 
-# A context manager for temporarily changing the current interpreter
+# 현재 인터프리터를 일시적으로 바꾸는 컨텍스트 매니저
 @contextmanager
 def set_interpreter(new_interpreter):
   global current_interpreter
@@ -104,86 +91,58 @@ def set_interpreter(new_interpreter):
   finally:
     current_interpreter = prev_interpreter
 
-# The user-facing functions `mul` and `add` dispatch to the current interpreter.
+# 사용자가 호출하는 함수 `mul`과 `add`는 현재 인터프리터로 디스패치합니다.
 def add(x, y): return current_interpreter.interpret_op(Op.add, (x, y))
 def mul(x, y): return current_interpreter.interpret_op(Op.mul, (x, y))
 
 
 # -
 
-# At this point we can call `foo` with ordinary concrete inputs and see the
-# results:
+# 이제 평범한 구체적 입력으로 `foo`를 호출해 결과를 볼 수 있습니다:
 
 print(foo(2.0))
 
-# ## Aside: forward-mode automatic differentiation
+# ## 여담: 순방향 모드 자동 미분
 
-# For our second interpreter we're going to try forward-mode automatic
-# differentiation (AD). Here's a quick introduction to forward-mode AD in case
-# this is the first time you've come across it. Otherwise skip ahead to the
-# "JVPInterprer" section.
+# 두 번째 인터프리터로는 순방향 모드 자동 미분(AD)을 만들어 보겠습니다. 순방향 모드 AD를 처음 접하는 분을 위해 간단히 소개합니다. 이미 알고 있다면 "JVP 인터프리터" 절로 건너뛰세요.
 
-# Suppose we're interested in the derivative of `foo(x)` evaluated at `x=2.0`.
-# We could approximate it with finite differences:
+# `x=2.0`에서 평가한 `foo(x)`의 도함수가 궁금하다고 합시다. 유한 차분으로 근사할 수 있습니다:
 
 print((foo(2.00001) - foo(2.0)) / 0.00001)
 
-# The answer is close to 7.0 as expected. But computing it this way required two
-# evaluations of the function (not to mention the roundoff error and truncation
-# error). Here's a funny thing though. We can almost get the answer with a
-# single evaluation:
+# 예상대로 답은 7.0에 가깝습니다. 하지만 이 방식으로 계산하려면 함수를 두 번 평가해야 했습니다(반올림 오차와 절단 오차는 말할 것도 없습니다). 그런데 재미있는 점이 있습니다. 한 번의 평가만으로도 답을 거의 얻을 수 있습니다:
 
 print(foo(2.00001))
 
-# The answer we're looking for, 7.0, is right there in the insignificant digits!
+# 우리가 찾는 답 7.0이 바로 저 하찮아 보이는 끝자리 숫자들 속에 있습니다!
 
-# Here's one way to think about what's happening. The initial argument to `foo`,
-# `2.00001`, carries two pieces of data: a "primal" value, 2.0, and a "tangent"
-# value, `1.0`. The representation of this primal-tangent pair, `2.00001`, is
-# the sum of the two, with the tangent scaled by a small fixed epsilon, `1e-5`.
-# Ordinary evaluation of `foo(2.00001)` propagates this primal-tangent pair,
-# producing `10.0000700001` as the result. The primal and tangent components are
-# well separated in scale so we can visually interpret the result as the
-# primal-tangent pair (10.0, 7.0), ignoring the ~1e-10 truncation error at
-# the end.
+# 무슨 일이 일어나고 있는지 이렇게 생각해 볼 수 있습니다. `foo`에 처음 전달한 인자 `2.00001`은 두 가지 데이터, 즉 "프라이멀(primal)" 값 2.0과 "탄젠트(tangent)" 값 `1.0`을 담고 있습니다. 이 프라이멀-탄젠트 쌍의 표현인 `2.00001`은 탄젠트에 고정된 작은 엡실론 `1e-5`를 곱해 프라이멀과 더한 값입니다. `foo(2.00001)`을 평범하게 평가하면 이 프라이멀-탄젠트 쌍이 전파되어 결과로 `10.0000700001`이 나옵니다. 프라이멀 성분과 탄젠트 성분은 크기가 충분히 떨어져 있으므로, 끝에 있는 약 1e-10의 절단 오차를 무시하면 결과를 눈으로 보고 프라이멀-탄젠트 쌍 (10.0, 7.0)으로 해석할 수 있습니다.
 
-# The idea with forward-mode differentiation is to do the same thing but exactly
-# and explicitly (eyeballing floats doesn't really scale). We'll represent the
-# primal-tangent pair as an actual pair instead of folding them both into a
-# single floating point number. For each primitive operation we'll have a rule
-# that describes how to propagate these primal tangent pairs. Let's work out the
-# rules for our two primitives.
+# 순방향 모드 미분의 아이디어는 같은 일을 하되 정확하고 명시적으로 하자는 것입니다(부동소수점 숫자를 눈으로 들여다보는 방법은 규모를 키우기 어렵습니다). 프라이멀-탄젠트 쌍을 부동소수점 숫자 하나에 합쳐 넣는 대신 실제 쌍으로 표현하겠습니다. 그리고 프리미티브 연산마다 이 프라이멀-탄젠트 쌍을 어떻게 전파할지 기술하는 규칙을 둡니다. 두 프리미티브의 규칙을 도출해 봅시다.
 
-# Addition is easy. Consider `x + y` where `x = xp + xt * eps` and `y = yp + yt * eps`
-# ("p" for "primal", "t" for "tangent"):
+# 덧셈은 쉽습니다. `x = xp + xt * eps`이고 `y = yp + yt * eps`일 때 `x + y`를 생각해 봅시다("p"는 "프라이멀(primal)", "t"는 "탄젠트(tangent)"를 뜻합니다):
 #
 #      x + y = (xp + xt * eps) + (yp + yt * eps)
-#            =   (xp + yp)             # primal component
-#              + (xt + yt) * eps       # tangent component
+#            =   (xp + yp)             # 프라이멀 성분
+#              + (xt + yt) * eps       # 탄젠트 성분
 #
-# The result is a first-order polynomial in `eps` and we can read off the
-# primal-tangent pair as (xp + yp, xt + yt).
+# 결과는 `eps`에 대한 1차 다항식이며, 여기서 프라이멀-탄젠트 쌍이 (xp + yp, xt + yt)임을 바로 읽어 낼 수 있습니다.
 
-# Multiplication is more interesting:
+# 곱셈은 더 흥미롭습니다:
 #
 #      x * y = (xp + xt * eps) * (yp + yt * eps)
-#            =    (xp * yp)                        # primal component
-#               + (xp * yt + xt * yp) * eps        # tangent component
-#               + (xt * yt)           * eps * eps  # quadratic component, vanishes in the eps->0 limit
+#            =    (xp * yp)                        # 프라이멀 성분
+#               + (xp * yt + xt * yp) * eps        # 탄젠트 성분
+#               + (xt * yt)           * eps * eps  # 이차 성분, eps->0 극한에서 사라짐
 #
-# Now we have a second order polynomial. But as epsilon goes to zero the
-# quadratic term vanishes and our primal-tangent pair
-# is just `(xp * yp, xp * yt + xt * yp)`
-# (In our earlier example with finite `eps` this term not vanishing is
-# why we had the 1e-10 "truncation error").
+# 이번에는 2차 다항식이 되었습니다. 하지만 엡실론이 0으로 가면 이차항이 사라지고 프라이멀-탄젠트 쌍은 그냥 `(xp * yp, xp * yt + xt * yp)`가 됩니다(앞에서 유한한 `eps`를 사용한 예제에 1e-10의 "절단 오차"가 있었던 것은 이 항이 사라지지 않았기 때문입니다).
 
-# Putting this into code, we can write down the forward-AD rules for addition
-# and multiplication and express `foo` in terms of these:
+# 이를 코드로 옮기면, 덧셈과 곱셈에 대한 순방향 AD 규칙을 작성하고 이 규칙으로 `foo`를 표현할 수 있습니다:
 
 # +
 from dataclasses import dataclass
 
-# A primal-tangent pair is conventionally called a "dual number"
+# 프라이멀-탄젠트 쌍은 관례적으로 "이원수(dual number)"라고 부릅니다
 @dataclass
 class DualNumber:
   primal  : float
@@ -203,23 +162,16 @@ print (foo_dual(DualNumber(2.0, 1.0)))
 
 # -
 
-# That works! But rewriting `foo` to use the `_dual` versions of addition and
-# multiplication was a bit tedious. Let's get back to the main program and use
-# our interpretation machinery to do the rewrite automatically.
+# 잘 됩니다! 하지만 덧셈과 곱셈의 `_dual` 버전을 사용하도록 `foo`를 다시 작성하는 일은 조금 지루했습니다. 이제 본 프로그램으로 돌아가, 앞에서 만든 해석 장치로 이 재작성을 자동으로 해 봅시다.
 
-# ## JVP Interpreter
+# ## JVP 인터프리터
 
-# We'll set up a new interpreter called `JVPInterpreter` ("JVP" for
-# "Jacobian-vector product") which propagates these dual numbers instead of
-# ordinary values. The `JVPInterpreter` has methods 'add' and 'mul' that operate
-# on dual number. They cast constant arguments to dual numbers as needed by
-# calling `JVPInterpreter.lift`. In our manually rewritten version above we did
-# that by replacing the literal `3.0` with `DualNumber(3.0, 0.0)`.
+# 평범한 값 대신 이 이원수를 전파하는 새 인터프리터 `JVPInterpreter`("JVP"는 "야코비안-벡터 곱(Jacobian-vector product)"의 약자)를 만들겠습니다. `JVPInterpreter`에는 이원수에 대해 동작하는 'add'와 'mul' 메서드가 있습니다. 이 메서드들은 필요에 따라 `JVPInterpreter.lift`를 호출해 상수 인자를 이원수로 변환합니다. 위에서 직접 다시 작성한 버전에서는 리터럴 `3.0`을 `DualNumber(3.0, 0.0)`으로 바꾸는 방식으로 이 일을 했습니다.
 
 # +
-# This is like DualNumber above except that is also has a pointer to the
-# interpreter it belongs to, which is needed to avoid "perturbation confusion"
-# in higher order differentiation.
+# 위의 DualNumber와 비슷하지만, 자신이 속한 인터프리터를 가리키는 포인터도
+# 있다는 점이 다릅니다. 이 포인터는 고차 미분에서 "섭동 혼동(perturbation
+# confusion)"을 피하는 데 필요합니다.
 @dataclass
 class TaggedDualNumber:
   interpreter : Interpreter
@@ -228,9 +180,9 @@ class TaggedDualNumber:
 
 class JVPInterpreter(Interpreter):
   def __init__(self, prev_interpreter: Interpreter):
-    # We keep a pointer to the interpreter that was current when this
-    # interpreter was first invoked. That's the context in which our
-    # rules should run.
+    # 이 인터프리터가 처음 호출되었을 때 현재 인터프리터였던 것을 가리키는
+    # 포인터를 보관합니다. 우리의 규칙은 바로 그 컨텍스트에서
+    # 실행되어야 합니다.
     self.prev_interpreter = prev_interpreter
 
   def interpret_op(self, op, args):
@@ -238,8 +190,8 @@ class JVPInterpreter(Interpreter):
     with set_interpreter(self.prev_interpreter):
       match op:
         case Op.add:
-          # Notice that we use `add` and `mul` here, which are the
-          # interpreter-dispatching functions defined earlier.
+          # 여기서 `add`와 `mul`을 사용한다는 점에 주목하세요. 앞에서 정의한,
+          # 인터프리터로 디스패치하는 함수들입니다.
           x, y = args
           return self.dual_number(
               add(x.primal, y.primal),
@@ -256,8 +208,8 @@ class JVPInterpreter(Interpreter):
   def dual_number(self, primal, tangent):
     return TaggedDualNumber(self, primal, tangent)
 
-  # Lift a constant value (constant with respect to this interpreter) to
-  # a TaggedDualNumber.
+  # 상수 값(이 인터프리터에 대해 상수인 값)을 TaggedDualNumber로
+  # 끌어올립니다(lift).
   def lift(self, x):
     if isinstance(x, TaggedDualNumber) and x.interpreter is self:
       return x
@@ -272,11 +224,11 @@ def jvp(f, primal, tangent):
   dual_number_out = jvp_interpreter.lift(result)
   return dual_number_out.primal, dual_number_out.tangent
 
-# Let's try it out:
+# 한번 써 봅시다:
 print(jvp(foo, 2.0, 1.0))
 
-# Because we were careful to consider nesting interpreters, higher-order AD
-# works out of the box:
+# 인터프리터가 중첩되는 경우를 세심하게 고려했기 때문에, 고차 AD가
+# 별도 작업 없이 바로 동작합니다:
 
 def derivative(f, x):
   _, tangent = jvp(f, x, 1.0)
@@ -297,30 +249,19 @@ print(nth_order_derivative(1, foo, 2.0))
 
 print(nth_order_derivative(2, foo, 2.0))
 
-# The rest are zero because `foo` is only a second-order polymonial
+# `foo`는 2차 다항식일 뿐이므로 나머지는 모두 0입니다
 print(nth_order_derivative(3, foo, 2.0))
 
 print(nth_order_derivative(4, foo, 2.0))
 
 
-# There are some subtleties worth discussing. First, how do you tell if
-# something is constant with respect to differentiation? It's tempting to say
-# "it's a constant if and only if it's not a dual number". But actually dual
-# numbers created by a *different* JVPInterpreter also need to be considered
-# constants with respect to the JVPInterpreter we're currently handling. That's
-# why we need the `x.interpreter is self` check in `JVPInterpreter.lift`. This
-# comes up in higher order differentiation when there are multiple JVPInterprers
-# in scope. The sort of bug where you accidentally interpret a dual number from
-# a different interpreter as non-constant is sometimes called "perturbation
-# confusion" in the literature. Here's an example program that would have given
-# the wrong answer if we hadn't had the `and x.interpreter is self` check in
-# `JVPInterpreter.lift`.
+# 여기에는 짚어 볼 만한 미묘한 점이 몇 가지 있습니다. 첫째, 어떤 것이 미분에 대해 상수인지 어떻게 알 수 있을까요? "이원수가 아닐 때, 그리고 그럴 때만 상수다"라고 말하고 싶을 수 있습니다. 하지만 실제로는 *다른* JVPInterpreter가 만든 이원수도 지금 처리 중인 JVPInterpreter에 대해서는 상수로 봐야 합니다. `JVPInterpreter.lift`에 `x.interpreter is self` 검사가 필요한 이유가 바로 이것입니다. 이런 상황은 여러 JVPInterpreter가 스코프에 있는 고차 미분에서 발생합니다. 다른 인터프리터의 이원수를 실수로 상수가 아닌 것으로 해석하는 이런 종류의 버그를 문헌에서는 "섭동 혼동(perturbation confusion)"이라고 부르기도 합니다. 다음은 `JVPInterpreter.lift`에 `and x.interpreter is self` 검사가 없었다면 잘못된 답을 냈을 예제 프로그램입니다.
 
 # +
 def f(x):
-  # g is constant in its (ignored) argument `y`. Its derivative should be zero
-  # but our AD will mess it up if we don't distinguish perturbations from
-  # different interpreters.
+  # g는 (무시되는) 인자 `y`에 대해 상수입니다. 도함수는 0이어야 하지만,
+  # 서로 다른 인터프리터에서 온 섭동을 구별하지 않으면
+  # AD가 잘못된 결과를 냅니다.
   def g(y):
     return x
   should_be_zero = derivative(g, 0.0)
@@ -329,85 +270,39 @@ def f(x):
 print(derivative(f, 0.0))
 # -
 
-# Another subtlety: `JVPInterpreter.add` and `JVPInterpreter.mul` describe
-# addition and multiplication on dual numbers in terms of addition and
-# multiplication on the primal and tangent components. But we don't use ordinary
-# `+` and `*` for this. Instead we use our own `add` and `mul` functions which
-# dispatch to the current interpreter. Before calling them we set the current
-# interpreter to be the *previous* interpreter, i.e. the interpreter that was
-# current when `JVPInterpreter` was first invoked. If we didn't do this we'd
-# have an infinite recursion, with `add` and `mul` dispatching to
-# `JVPInterpreter` endlessly. The advantage of using own `add` and `mul` instead
-# of ordinary `+` and `*` is that it means we can nest these interpreters and do
-# higher-order AD.
+# 미묘한 점이 하나 더 있습니다. `JVPInterpreter.add`와 `JVPInterpreter.mul`은 이원수의 덧셈과 곱셈을 프라이멀 성분과 탄젠트 성분의 덧셈과 곱셈으로 기술합니다. 하지만 여기에 평범한 `+`와 `*`를 쓰지는 않습니다. 대신 현재 인터프리터로 디스패치하는 자체 `add`와 `mul` 함수를 사용합니다. 이 함수들을 호출하기 전에 현재 인터프리터를 *이전* 인터프리터, 즉 `JVPInterpreter`가 처음 호출되었을 때 현재 인터프리터였던 것으로 설정합니다. 이렇게 하지 않으면 `add`와 `mul`이 `JVPInterpreter`로 끝없이 디스패치하면서 무한 재귀에 빠집니다. 평범한 `+`와 `*` 대신 자체 `add`와 `mul`을 사용하면 이런 인터프리터를 중첩해 고차 AD를 할 수 있다는 장점이 있습니다.
 
-# At this point you might be wondering: have we just reinvented operator
-# overloading? Python overloads the infix ops `+` and `*` to dispatch to the
-# argument's `__add__` and `__mul__`. Could we have just used that mechanism
-# instead of this whole interpreter business? Yes, actually. Indeed, the earlier
-# automatic differentiation (AD) literature uses the term "operator overloading"
-# to describe this style of AD implementation. One detail is that we can't rely
-# exclusively on Python built-in overloading because that only lets us overload
-# a handful of built-in infix ops whereas we eventually want to overload
-# numpy-level operations like `sin` and `cos`. So we need our own mechanism.
+# 이쯤 되면 이런 의문이 들 수 있습니다. 결국 연산자 오버로딩을 다시 발명한 것 아닌가요? Python은 중위 연산자 `+`와 `*`를 오버로딩해 인자의 `__add__`와 `__mul__`로 디스패치합니다. 이렇게 인터프리터를 동원하는 대신 그 메커니즘을 쓸 수는 없었을까요? 사실 쓸 수 있습니다. 실제로 초기 자동 미분(AD) 문헌에서는 이런 방식의 AD 구현을 "연산자 오버로딩"이라는 용어로 설명합니다. 한 가지 짚어 둘 점은 Python의 내장 오버로딩에만 의존할 수는 없다는 것입니다. 내장 오버로딩으로는 몇 안 되는 내장 중위 연산자만 오버로딩할 수 있지만, 궁극적으로는 `sin`과 `cos` 같은 numpy 수준의 연산도 오버로딩하고 싶기 때문입니다. 그래서 자체 메커니즘이 필요합니다.
 
-# But there's a more important difference: our dispatch is based on *context*
-# whereas traditional Python-style overloading is based on *data*. This is
-# actually a recent development for JAX. The earliest versions of JAX looked
-# more like traditional data-based overloading. An interpreter (a "trace" in JAX
-# jargon) for an operation would be chosen based on data attached to the
-# arguments to that operation. We've gradually made the interpreter-dispatch
-# decision rely more and more on context rather than data (omnistaging [link],
-# stackless [link]). The reason to prefer context-based interpretation over
-# data-based interpretation is that it makes the implementation much simpler.
+# 하지만 더 중요한 차이가 있습니다. 전통적인 Python 방식의 오버로딩은 *데이터*를 기준으로 하지만, 여기서의 디스패치는 *컨텍스트*를 기준으로 합니다. 사실 이는 JAX에서도 최근에 이루어진 변화입니다. 초창기 JAX는 전통적인 데이터 기반 오버로딩에 더 가까웠습니다. 어떤 연산에 대한 인터프리터(JAX 용어로는 "트레이스(trace)")를 그 연산의 인자에 붙어 있는 데이터를 바탕으로 선택했습니다. 이후 인터프리터 디스패치를 결정할 때 데이터보다 컨텍스트에 점점 더 의존하도록 서서히 바꿔 왔습니다(omnistaging [링크], stackless [링크]). 데이터 기반 해석보다 컨텍스트 기반 해석을 선호하는 이유는 구현이 훨씬 단순해지기 때문입니다.
 
-# All that said, we do *also* want to take advantage of Python's built-in
-# overloading mechanism. That way we get the syntactic convenience of using
-# infix operators `+` and `*` instead of writing out `add(..)` and `mul(..)`.
-# But we'll put that aside for now.
+# 그렇기는 해도 Python의 내장 오버로딩 메커니즘 *역시* 활용하고 싶습니다. 그러면 `add(..)`와 `mul(..)`을 일일이 쓰는 대신 중위 연산자 `+`와 `*`를 사용하는 문법적 편의를 누릴 수 있습니다. 하지만 이 문제는 당분간 미뤄 두겠습니다.
 
-# # 3. Staging to an untyped IR
+# # 3. 타입 없는 IR로 스테이징하기
 
-# The two program transformations we've seen so far -- evaluation and JVP --
-# both traverse the input program from top to bottom. They visit the operations
-# one by one in the same order as ordinary evaluation. A convenient thing about
-# top-to-bottom transformations is that they can be implemented eagerly, or
-# "online", meaning that we can evaluate the program from top to bottom and
-# perform the necessary transformations as we go. We never look at the entire
-# program at once.
+# 지금까지 살펴본 두 가지 프로그램 변환, 즉 평가와 JVP는 모두 입력 프로그램을 위에서 아래로 순회합니다. 평범한 평가와 같은 순서로 연산을 하나씩 방문합니다. 위에서 아래로 진행하는 변환은 즉시, 다시 말해 "온라인"으로 구현할 수 있어 편리합니다. 프로그램을 위에서 아래로 평가하면서 필요한 변환을 그때그때 수행할 수 있다는 뜻입니다. 프로그램 전체를 한꺼번에 볼 일은 없습니다.
 
-# But not all transformations work this way. For example, dead-code elimination
-# requires traversing from bottom to top, collecting usage statistics on the way
-# up and eliminating pure operations whose results have no uses. Another
-# bottom-to-top transformation is AD transposition, which we use to implement
-# reverse-mode AD. For these we need to first "stage" the program into an IR
-# (internal representation), a data structure representing the program, which we
-# can then traverse in any order we like. Building this IR from a Python program
-# will be the goal of our third and final interpreter.
+# 하지만 모든 변환이 이런 식으로 동작하지는 않습니다. 예를 들어 죽은 코드 제거(dead-code elimination)는 아래에서 위로 순회해야 합니다. 올라가면서 사용 통계를 수집하고, 결과가 쓰이지 않는 순수 연산을 제거합니다. 아래에서 위로 진행하는 또 다른 변환으로는 역방향 모드 AD를 구현하는 데 사용하는 AD 전치가 있습니다. 이런 변환에서는 먼저 프로그램을 IR(내부 표현)로 "스테이징"해야 합니다. IR은 프로그램을 나타내는 데이터 구조이며, 원하는 어떤 순서로든 순회할 수 있습니다. Python 프로그램에서 이 IR을 만드는 것이 세 번째이자 마지막 인터프리터의 목표입니다.
 
-# First, let's define the IR. We'll do an untypes ANF IR to start. A function
-# (we call IR functions "jaxprs" in JAX) will have a list of formal parameters,
-# a list of operations, and a return value. Each argument to an operation must
-# be an "atom", which is either a variable or a literal. The return value of the
-# function is also an atom.
+# 먼저 IR을 정의합시다. 우선은 타입 없는 ANF IR을 만들겠습니다. 함수(JAX에서는 IR 함수를 "jaxpr"이라고 부릅니다)에는 형식 매개변수 목록, 연산 목록, 반환값이 있습니다. 연산의 각 인자는 변수 또는 리터럴인 "원자(atom)"여야 합니다. 함수의 반환값도 원자입니다.
 
 # +
-Var = str           # Variables are just strings in this untyped IR
-Atom = Var | float  # Atoms (arguments to operations) can be variables or (float) literals
+Var = str           # 타입 없는 이 IR에서 변수는 그냥 문자열입니다
+Atom = Var | float  # 원자(연산의 인자)는 변수이거나 (float) 리터럴일 수 있습니다
 
-# Equation - a single line in our IR like `z = mul(x, y)`
+# 방정식 - `z = mul(x, y)` 같은 IR의 한 줄
 @dataclass
 class Equation:
-  var  : Var         # The variable name of the result
-  op   : Op          # The primitive operation we're applying
-  args : tuple[Atom] # The arguments we're applying the primitive operation to
+  var  : Var         # 결과의 변수 이름
+  op   : Op          # 적용하는 프리미티브 연산
+  args : tuple[Atom] # 프리미티브 연산을 적용할 인자들
 
-# We call an IR function a "Jaxpr", for "JAX expression"
+# IR 함수는 "JAX 표현식(JAX expression)"을 줄여 "Jaxpr"이라고 부릅니다
 @dataclass
 class Jaxpr:
-  parameters : list[Var]      # The function's formal parameters (arguments)
-  equations  : list[Equation] # The body of the function, a list of instructions/equations
-  return_val : Atom           # The function's return value
+  parameters : list[Var]      # 함수의 형식 매개변수(인자)
+  equations  : list[Equation] # 함수의 본문, 명령어/방정식의 목록
+  return_val : Atom           # 함수의 반환값
 
   def __str__(self):
     lines = []
@@ -421,15 +316,13 @@ class Jaxpr:
 
 # -
 
-# To build the IR from a Python function we define a `StagingInterpreter` that
-# takes each operation and adds it to a growing list of all the operations we've
-# seen so far:
+# Python 함수에서 IR을 만들기 위해 `StagingInterpreter`를 정의합니다. 이 인터프리터는 각 연산을 받아, 지금까지 본 모든 연산을 담아 점점 늘어나는 목록에 추가합니다:
 
 # +
 class StagingInterpreter(Interpreter):
   def __init__(self):
-    self.equations = []         # A mutable list of all the ops we've seen so far
-    self.name_counter = 0  # Counter for generating unique names
+    self.equations = []         # 지금까지 본 모든 연산의 가변 목록
+    self.name_counter = 0  # 고유한 이름을 생성하기 위한 카운터
 
   def fresh_var(self):
     self.name_counter += 1
@@ -450,17 +343,16 @@ def build_jaxpr(f, num_args):
 
 # -
 
-# Now we can construct an IR for a Python program and print it out:
+# 이제 Python 프로그램의 IR을 만들어 출력할 수 있습니다:
 
 print(build_jaxpr(foo, 1))
 
 
-# We can also evaluate our IR by writing an explicit interpreter that traverses
-# the operations one by one:
+# 연산을 하나씩 순회하는 명시적 인터프리터를 작성해 이 IR을 평가할 수도 있습니다:
 
 # +
 def eval_jaxpr(jaxpr, args):
-  # An environment mapping variables to values
+  # 변수를 값에 매핑하는 환경
   env = dict(zip(jaxpr.parameters, args))
   def eval_atom(x): return env[x] if isinstance(x, Var) else x
   for eqn in jaxpr.equations:
@@ -471,21 +363,10 @@ def eval_jaxpr(jaxpr, args):
 print(eval_jaxpr(build_jaxpr(foo, 1), (2.0,)))
 # -
 
-# We've written this interpreter in terms of `current_interpreter.interpret_op`
-# which means we've done a full round-trip: interpretable Python program to IR
-# to interpretable Python program. Since the result is "interpretable" we can
-# differentiate it again, or stage it out or anything we like:
+# 이 인터프리터는 `current_interpreter.interpret_op`를 사용해 작성했습니다. 따라서 해석 가능한 Python 프로그램에서 IR로, 다시 해석 가능한 Python 프로그램으로 완전히 한 바퀴를 돈 셈입니다. 결과가 "해석 가능"하므로 다시 미분하거나, 스테이징하거나, 원하는 무엇이든 할 수 있습니다:
 
 print(jvp(lambda x: eval_jaxpr(build_jaxpr(foo, 1), (x,)), 2.0, 1.0))
 
-# ## Up next...
+# ## 다음 편에서는...
 
-# That's it for part one of this tutorial. We've done two primitives, three
-# interpreters and the tracing mechanism that weaves them together. In the next
-# part we'll add types other than floats, error handling, compilation,
-# reverse-mode AD and higher-order primitives. Note that the second part is
-# structured differently. Rather than trying to have a top-to-bottom order that
-# obeys both code dependencies (e.g. data structures need to be defined before
-# they're used) and pedagogical dependencies (concepts need to be introduced
-# before they're implemented) we're going with a single file that can be approached
-# in any order.
+# 이 튜토리얼의 1부는 여기까지입니다. 프리미티브 두 개와 인터프리터 세 개, 그리고 이들을 엮는 트레이싱(tracing) 메커니즘을 만들었습니다. 다음 부에서는 float 이외의 타입, 오류 처리, 컴파일, 역방향 모드 AD, 고차 프리미티브를 추가합니다. 2부는 구성이 다르다는 점에 유의하세요. 코드 의존성(예: 데이터 구조는 사용하기 전에 정의해야 함)과 교육적 의존성(개념은 구현하기 전에 소개해야 함)을 모두 지키는 위에서 아래로의 순서를 고집하는 대신, 어떤 순서로든 읽을 수 있는 단일 파일로 구성합니다.

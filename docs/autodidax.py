@@ -26,25 +26,19 @@
 #     name: python3
 # ---
 
-# [![Open in
-# Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jax-ml/jax/blob/main/docs/autodidax.ipynb)
+# [![Colab에서 열기](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jax-ml/jax/blob/main/docs/autodidax.ipynb)
 
-# # Autodidax: JAX core from scratch
+# # Autodidax: 밑바닥부터 만드는 JAX 코어
 #
 # <!--* freshness: { reviewed: '2024-04-08' } *-->
 #
-# Ever want to learn how JAX works, but the implementation seemed impenetrable?
-# Well, you're in luck! By reading this tutorial, you'll learn every big idea in
-# JAX's core system. You'll even get clued into our weird jargon!
+# JAX가 어떻게 동작하는지 배우고 싶었지만 구현이 난공불락처럼 보였나요? 운이 좋으시네요! 이 튜토리얼을 읽으면 JAX 핵심 시스템의 큰 아이디어를 모두 배울 수 있습니다. 저희가 쓰는 괴상한 전문 용어까지 알게 될 겁니다!
 #
-# **This is a work-in-progress draft.** There are some important ingredients
-# missing, still to come in parts 5 and 6 (and more?). There are also some
-# simplifications here that we haven't yet applied to the main system, but we
-# will.
+# **이 문서는 아직 작성 중인 초안입니다.** 몇 가지 중요한 재료가 빠져 있으며, 5부와 6부(그리고 그 이후?)에서 다룰 예정입니다. 또한 여기에는 아직 실제 시스템에 적용하지 않은 단순화가 몇 가지 있지만, 앞으로 적용할 예정입니다.
 
-# ## Part 1: Transformations as interpreters: standard evaluation, `jvp`, and `vmap`
+# ## 1부: 인터프리터로서의 변환: 표준 평가, `jvp`, `vmap`
 #
-# We want to transform functions that look like this:
+# 다음과 같은 함수를 변환하고 싶습니다:
 #
 # ```python
 # def f(x):
@@ -53,24 +47,13 @@
 #   return z
 # ```
 #
-# Think of functions like `sin` and the arithmetic operations underlying the
-# infix operators (`mul`, `add`, and `neg`) as primitive operations, meaning
-# atomic units of processing rather than compositions.
+# `sin` 같은 함수와 중위 연산자의 바탕이 되는 산술 연산(`mul`, `add`, `neg`)을 프리미티브(primitive) 연산으로 생각하세요. 즉, 여러 연산을 조합한 것이 아니라 더 쪼갤 수 없는 처리 단위로 보는 것입니다.
 #
-# "Transform" means "interpret differently." Instead of standard interpretation
-# where we apply primitive operations to numerical inputs to produce numerical
-# outputs, we want to override primitive application and let different values
-# flow through our program. For example, we might want to replace the
-# application of every primitive with an application of [its JVP
-# rule](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html),
-# and let primal-tangent pairs flow through our program. Moreover, we want to be
-# able to compose multiple transformations, leading to stacks of interpreters.
+# "변환한다"는 말은 "다르게 해석한다"는 뜻입니다. 표준 해석에서는 수치 입력에 프리미티브 연산을 적용해 수치 출력을 만듭니다. 여기서는 그 대신 프리미티브 적용을 재정의하여 다른 값이 프로그램을 흐르게 하려고 합니다. 예를 들어 모든 프리미티브의 적용을 [그 프리미티브의 JVP 규칙](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html) 적용으로 바꾸고, 프라이멀-탄젠트 쌍이 프로그램을 흐르게 할 수 있습니다. 나아가 여러 변환을 조합할 수 있어야 하므로 인터프리터의 스택이 필요합니다.
 
-# ### JAX core machinery
+# ### JAX 코어의 메커니즘
 #
-# We can implement stacks of interpreters and even have them all discharge on
-# the fly as we execute the Python function to be transformed. To start, let's
-# define these primitives so that we can intercept their application:
+# 인터프리터 스택을 구현할 수 있고, 심지어 변환할 Python 함수를 실행하면서 모든 인터프리터를 그때그때 처리하게 할 수도 있습니다. 먼저 프리미티브의 적용을 가로챌 수 있도록 다음과 같이 프리미티브를 정의합시다:
 
 # +
 from typing import NamedTuple
@@ -112,28 +95,13 @@ def bind1(prim, *args, **params):
 
 # -
 
-# We'll set up array data types and infix operator methods in a moment.
+# 배열 데이터 타입과 중위 연산자 메서드는 잠시 뒤에 준비하겠습니다.
 #
-# A `Primitive` is just an object with a name, to which we attach our
-# interpretation rules (one for each transformation). The `bind` function is our
-# interception point: it'll figure out which transformation rule to apply, based
-# on how the arguments are boxed in tracers and what interpreters are active.
+# `Primitive`는 이름을 가진 객체일 뿐이며, 여기에 (변환마다 하나씩) 해석 규칙을 붙입니다. `bind` 함수는 가로채기 지점입니다. 인자가 어떤 트레이서(tracer)에 박싱되어 있고 어떤 인터프리터가 활성화되어 있는지를 바탕으로, 어떤 변환 규칙을 적용할지 알아냅니다.
 #
-# The functions that user code calls, like `add` and `sin`, are just wrappers
-# around calls to `bind`. These wrappers let us control how arguments are passed
-# to `bind`, and in particular we follow a handy internal convention: when we
-# call `bind`, we pass values representing array data as positional arguments,
-# and we pass metadata like the `axis` argument to `reduce_sum_p` via keyword. This
-# calling convention simplifies some core logic (since e.g. instances of the
-# `Tracer` class to be defined below can only occur in positional arguments to
-# `bind`). The wrappers can also provide docstrings!
+# `add`나 `sin`처럼 사용자 코드가 호출하는 함수는 `bind` 호출을 감싼 래퍼일 뿐입니다. 이런 래퍼를 통해 인자가 `bind`에 전달되는 방식을 제어할 수 있습니다. 특히 편리한 내부 규칙을 하나 따릅니다. `bind`를 호출할 때 배열 데이터를 나타내는 값은 위치 인자로 전달하고, `reduce_sum_p`의 `axis` 인자 같은 메타데이터는 키워드로 전달합니다. 이 호출 규약 덕분에 일부 핵심 로직이 단순해집니다(예를 들어 아래에서 정의할 `Tracer` 클래스의 인스턴스는 `bind`의 위치 인자에만 나타날 수 있기 때문입니다). 래퍼에 docstring도 넣을 수 있습니다!
 #
-# We represent active interpreters as a stack. The stack is just a simple
-# `list`, and each element is a container with an integer level (corresponding
-# to the element's height in the stack), an interpreter type (which we'll call a
-# `trace_type`), and an optional field for any global data the interpreter
-# needs. We call each element a `MainTrace`, though maybe "Interpreter" would be
-# more descriptive.
+# 활성 인터프리터는 스택으로 나타냅니다. 스택은 단순한 `list`이고, 각 원소는 정수 레벨(스택에서 그 원소의 높이에 해당), 인터프리터 타입(`trace_type`이라고 부릅니다), 인터프리터에 필요한 전역 데이터를 담는 선택적 필드로 이루어진 컨테이너입니다. 각 원소를 `MainTrace`라고 부르지만, 어쩌면 "Interpreter"가 더 잘 설명하는 이름일지도 모릅니다.
 
 # +
 from collections.abc import Sequence
@@ -146,7 +114,7 @@ class MainTrace(NamedTuple):
   global_data: Any | None
 
 trace_stack: list[MainTrace] = []
-dynamic_trace: MainTrace | None = None  # to be employed in Part 3
+dynamic_trace: MainTrace | None = None  # 3부에서 사용
 
 @contextmanager
 def new_main(trace_type: type['Trace'], global_data=None):
@@ -162,22 +130,11 @@ def new_main(trace_type: type['Trace'], global_data=None):
 
 # -
 
-# When we're about to apply a transformation, we'll push another interpreter
-# onto the stack using `new_main`. Then, as we apply primitives in the function,
-# we can think of the `bind` first being interpreted by the trace at the top of
-# the stack (i.e. with the highest level). If that first interpreter itself
-# binds other primitives in its interpretation rule for the primitive, like how
-# the JVP rule of `sin_p` might bind `cos_p` and `mul_p`, then those `bind`
-# calls will be handled by the interpreter at the next level down.
+# 변환을 적용하려고 할 때 `new_main`을 사용해 스택에 또 다른 인터프리터를 푸시합니다. 그런 다음 함수 안에서 프리미티브를 적용하면, 스택 맨 위의(즉, 레벨이 가장 높은) 트레이스가 먼저 `bind`를 해석한다고 생각할 수 있습니다. 이 첫 번째 인터프리터가 해당 프리미티브의 해석 규칙 안에서 다른 프리미티브를 바인딩하면(예를 들어 `sin_p`의 JVP 규칙이 `cos_p`와 `mul_p`를 바인딩하는 것처럼), 그 `bind` 호출은 한 단계 아래 레벨의 인터프리터가 처리합니다.
 #
-# What goes at the bottom of the interpreter stack? At the bottom, we know all
-# the transformation interpreters are finished, and we just want to do standard
-# evaluation. So at the bottom we'll put an evaluation interpreter.
+# 인터프리터 스택의 맨 아래에는 무엇이 있을까요? 맨 아래에서는 변환 인터프리터가 모두 끝났음을 알고 있으므로 표준 평가만 하면 됩니다. 그래서 맨 아래에는 평가 인터프리터를 둡니다.
 #
-# Let's sketch out the interface for interpreters, which is based on the `Trace`
-# and `Tracer` base classes. A `Tracer` represents a boxed-up value, perhaps
-# carrying some extra context data used by the interpreter. A `Trace` handles
-# boxing up values into `Tracers` and also handles primitive application.
+# 이제 `Trace`와 `Tracer` 기본 클래스를 바탕으로 인터프리터의 인터페이스를 그려 봅시다. `Tracer`는 박싱된 값을 나타내며, 인터프리터가 사용하는 추가 컨텍스트 데이터를 담기도 합니다. `Trace`는 값을 `Tracers`로 박싱하고 프리미티브의 적용도 처리합니다.
 
 class Trace:
   main: MainTrace
@@ -185,28 +142,18 @@ class Trace:
   def __init__(self, main: MainTrace) -> None:
     self.main = main
 
-  def pure(self, val): assert False  # must override
-  def lift(self, val): assert False  # must override
+  def pure(self, val): assert False  # 반드시 재정의해야 함
+  def lift(self, val): assert False  # 반드시 재정의해야 함
 
   def process_primitive(self, primitive, tracers, params):
-    assert False  # must override
+    assert False  # 반드시 재정의해야 함
 
 
-# The first two methods are about boxing up values in `Tracer`s, which are the
-# objects that flow through the Python programs we transform. The last method is
-# the callback we'll use to interpret primitive application.
+# 처음 두 메서드는 값을 `Tracer`로 박싱하는 것과 관련이 있습니다. 이것이 변환할 Python 프로그램을 흐르는 객체입니다. 마지막 메서드는 프리미티브 적용을 해석하는 데 사용할 콜백입니다.
 #
-# The `Trace` itself doesn't contain any data, other than a reference to its
-# corresponding `MainTrace` instance. In fact, multiple instances of a `Trace`
-# might be created and discarded during an application of a transformation,
-# whereas only a single `MainTrace` instance is created per application of a
-# transformation.
+# `Trace` 자체는 대응하는 `MainTrace` 인스턴스에 대한 참조 외에는 아무 데이터도 담지 않습니다. 실제로 변환을 한 번 적용하는 동안 `Trace` 인스턴스는 여러 개 만들어지고 버려질 수 있지만, `MainTrace` 인스턴스는 변환을 적용할 때마다 하나만 만들어집니다.
 #
-# As for `Tracer`s themselves, each one carries an abstract value (and forwards
-# infix operators to it), and the rest is up to the transformation. (The
-# relationship between `Tracer`s and `AbstractValue`s is that there's one
-# `Tracer` per transformation, and at least one `AbstractValue` per base type,
-# like arrays.)
+# 한편 `Tracer`는 각각 추상 값을 가지고 있고(중위 연산자를 이 추상 값에 전달합니다), 나머지는 변환에 달려 있습니다. (`Tracer`와 `AbstractValue`의 관계를 말하자면, `Tracer`는 변환마다 하나씩 있고, `AbstractValue`는 배열 같은 기본 타입마다 적어도 하나씩 있습니다.)
 
 # +
 import numpy as np
@@ -218,10 +165,10 @@ class Tracer:
 
   @property
   def aval(self):
-    assert False  # must override
+    assert False  # 반드시 재정의해야 함
 
   def full_lower(self):
-    return self  # default implementation
+    return self  # 기본 구현
 
   def __neg__(self): return self.aval._neg(self)
   def __add__(self, other): return self.aval._add(self, other)
@@ -317,13 +264,9 @@ jax_types = {bool, int, float,
 
 # -
 
-# Notice that we actually have two `AbstractValue`s for arrays, representing
-# different levels of abstraction. A `ShapedArray` represents the set of all
-# possible arrays with a given shape and dtype. A `ConcreteArray` represents a
-# singleton set consisting of a single array value.
+# 실제로는 배열에 대한 `AbstractValue`가 두 개 있고, 서로 다른 추상화 수준을 나타낸다는 점에 주목하세요. `ShapedArray`는 주어진 형태와 dtype을 가질 수 있는 모든 배열의 집합을 나타냅니다. `ConcreteArray`는 배열 값 하나로 이루어진 단원소 집합을 나타냅니다.
 #
-# Now that we've set up the interpreter stack, the Trace/Tracer API for
-# interpreters, and abstract values, we can come back to implement `bind`:
+# 이제 인터프리터 스택, 인터프리터를 위한 Trace/Tracer API, 추상 값을 갖추었으니 다시 돌아와 `bind`를 구현할 수 있습니다:
 
 def bind(prim, *args, **params):
   top_trace = find_top_trace(args)
@@ -332,12 +275,7 @@ def bind(prim, *args, **params):
   return [full_lower(out) for out in outs]
 
 
-# The main action is that we call `find_top_trace` to figure out which
-# interpreter should handle this primitive application. We then call that top
-# trace's `process_primitive` so that the trace can apply its interpretation
-# rule. The calls to `full_raise` just ensure that the inputs are boxed in the
-# top trace's `Tracer` instances, and the call to `full_lower` is an optional
-# optimization so that we unbox values out of `Tracer`s as much as possible.
+# 핵심 동작은 `find_top_trace`를 호출해 이 프리미티브 적용을 어떤 인터프리터가 처리해야 하는지 알아내는 것입니다. 그런 다음 트레이스가 자신의 해석 규칙을 적용할 수 있도록 맨 위 트레이스의 `process_primitive`를 호출합니다. `full_raise` 호출은 입력이 맨 위 트레이스의 `Tracer` 인스턴스에 박싱되도록 할 뿐이고, `full_lower` 호출은 가능한 한 값을 `Tracer`에서 언박싱하기 위한 선택적 최적화입니다.
 
 # +
 import operator as op
@@ -352,23 +290,9 @@ def find_top_trace(xs) -> Trace:
 
 # -
 
-# In words, ignoring the `dynamic_trace` step until Part 3, `find_top_trace`
-# returns the highest-level interpreter associated with the `Tracer`s on its
-# inputs, and otherwise returns the interpreter at the bottom of the stack
-# (which is always an evaluation trace, at least for now). This is a deviation
-# from the description above, where we always start by running the interpreter
-# at the top of the stack and then work our way down, applying every interpreter
-# in the stack. Instead, we're only applying an interpreter when the input
-# arguments to a primitive bind are boxed in a `Tracer` corresponding to that
-# interpreter. This optimization lets us skip irrelevant transformations, but
-# bakes in an assumption that transformations mostly follow data dependence
-# (except for the special bottom-of-the-stack interpreter, which interprets
-# everything).
+# `dynamic_trace` 단계는 3부까지 무시하고 말로 설명하면, `find_top_trace`는 입력에 있는 `Tracer`와 연관된 가장 높은 레벨의 인터프리터를 반환하고, 그런 것이 없으면 스택 맨 아래의 인터프리터를 반환합니다(적어도 지금은 항상 평가 트레이스입니다). 이는 위의 설명과 다릅니다. 위에서는 항상 스택 맨 위의 인터프리터부터 실행하고 아래로 내려가면서 스택의 모든 인터프리터를 적용한다고 했습니다. 하지만 실제로는 프리미티브 bind의 입력 인자가 어떤 인터프리터에 대응하는 `Tracer`에 박싱되어 있을 때만 그 인터프리터를 적용합니다. 이 최적화 덕분에 관계없는 변환을 건너뛸 수 있지만, 변환이 대체로 데이터 의존성을 따른다는 가정이 들어가게 됩니다(모든 것을 해석하는 스택 맨 아래의 특별한 인터프리터는 예외입니다).
 #
-# An alternative would be to have every interpreter in the stack interpret every
-# operation. That's worth exploring! JAX is designed around data dependence in
-# large part because that's so natural for automatic differentiation, and JAX's
-# roots are in autodiff. But it may be over-fit.
+# 다른 방법은 스택의 모든 인터프리터가 모든 연산을 해석하게 하는 것입니다. 탐구해 볼 만한 방법입니다! JAX가 데이터 의존성을 중심으로 설계된 것은 이 방식이 자동 미분에 매우 자연스럽고 JAX의 뿌리가 자동 미분에 있기 때문인 면이 큽니다. 하지만 과적합된 것일 수도 있습니다.
 
 # +
 def full_lower(val: Any):
@@ -394,30 +318,24 @@ def full_raise(trace: Trace, val: Any) -> Tracer:
 
 # -
 
-# The logic in `full_raise` serves to box values into `Tracer`s for a particular
-# `Trace`, calling different methods on the `Trace` based on context:
-# `Trace.pure` is called on non-`Tracer` constants, and `Trace.lift` is called
-# for values that are already `Tracer`s from a lower-level interpreter. These
-# two methods could share the same implementation, but by distinguishing them in
-# the core logic we can provide more information to the `Trace` subclass.
+# `full_raise`의 로직은 값을 특정 `Trace`의 `Tracer`에 박싱하는 역할을 하며, 상황에 따라 `Trace`의 서로 다른 메서드를 호출합니다. `Trace.pure`는 `Tracer`가 아닌 상수에 대해 호출되고, `Trace.lift`는 이미 더 낮은 레벨 인터프리터의 `Tracer`인 값에 대해 호출됩니다. 두 메서드의 구현이 같을 수도 있지만, 핵심 로직에서 둘을 구분하면 `Trace` 하위 클래스에 더 많은 정보를 제공할 수 있습니다.
 #
-# That's it for the JAX core! Now we can start adding interpreters.
+# JAX 코어는 이것으로 끝입니다! 이제 인터프리터를 추가할 수 있습니다.
 
-# ### Evaluation interpreter
+# ### 평가 인터프리터
 #
-# We'll start with the simplest interpreter: the evaluation interpreter that
-# will sit at the bottom of the interpreter stack.
+# 가장 단순한 인터프리터, 즉 인터프리터 스택 맨 아래에 자리할 평가 인터프리터부터 시작합시다.
 
 # +
 class EvalTrace(Trace):
-  pure = lift = lambda self, x: x  # no boxing in Tracers needed
+  pure = lift = lambda self, x: x  # Tracer에 박싱할 필요 없음
 
   def process_primitive(self, primitive, tracers, params):
     return impl_rules[primitive](*tracers, **params)
 
-trace_stack.append(MainTrace(0, EvalTrace, None))  # special bottom of the stack
+trace_stack.append(MainTrace(0, EvalTrace, None))  # 스택의 특별한 맨 아래
 
-# NB: in JAX, instead of a dict we attach impl rules to the Primitive instance
+# 참고: JAX에서는 dict 대신 Primitive 인스턴스에 impl 규칙을 붙입니다
 impl_rules = {}
 
 impl_rules[add_p] = lambda x, y: [np.add(x, y)]
@@ -439,7 +357,7 @@ impl_rules[broadcast_p] = broadcast_impl
 
 # -
 
-# With this interpreter, we can evaluate user functions:
+# 이 인터프리터로 사용자 함수를 평가할 수 있습니다:
 
 # +
 def f(x):
@@ -450,12 +368,11 @@ def f(x):
 print(f(3.0))
 # -
 
-# Woo! Like going around in a big circle. But the point of this indirection is
-# that now we can add some real transformations.
+# 야호! 크게 한 바퀴 돌아 제자리로 온 셈입니다. 하지만 이렇게 돌아온 이유는 이제 진짜 변환을 추가할 수 있기 때문입니다.
 
-# ### Forward-mode autodiff with `jvp`
+# ### `jvp`를 사용한 순방향 모드 자동 미분
 #
-# First, a few helper functions:
+# 먼저 도우미 함수 몇 개를 만듭니다:
 
 # +
 import builtins
@@ -484,8 +401,7 @@ def zip(*args):
 
 # -
 
-# The `Tracer` for forward-mode autodiff carries a primal-tangent pair. The
-# `Trace` applies JVP rules.
+# 순방향 모드 자동 미분의 `Tracer`는 프라이멀-탄젠트 쌍을 담습니다. `Trace`는 JVP 규칙을 적용합니다.
 
 # +
 class JVPTracer(Tracer):
@@ -512,10 +428,9 @@ jvp_rules = {}
 
 # -
 
-# Notice both `pure` and `lift` package a value into a `JVPTracer` with the
-# minimal amount of context, which is a zero tangent value.
+# `pure`와 `lift`는 모두 최소한의 컨텍스트, 즉 0인 탄젠트 값과 함께 값을 `JVPTracer`로 포장한다는 점에 주목하세요.
 #
-# Let's add some JVP rules for primitives:
+# 프리미티브의 JVP 규칙을 몇 가지 추가합시다:
 
 # +
 def add_jvp(primals, tangents):
@@ -563,7 +478,7 @@ jvp_rules[less_p] = less_jvp
 
 # -
 
-# Finally, we add a transformation API to kick off the trace:
+# 마지막으로 트레이스를 시작하는 변환 API를 추가합니다:
 
 def jvp_v1(f, primals, tangents):
   with new_main(JVPTrace) as main:
@@ -575,7 +490,7 @@ def jvp_v1(f, primals, tangents):
   return primal_out, tangent_out
 
 
-# And with that, we can differentiate!
+# 이것으로 미분을 할 수 있습니다!
 
 x = 3.0
 y, sin_deriv_at_3 = jvp_v1(sin, (x,), (1.0,))
@@ -607,7 +522,7 @@ print(deriv(deriv(deriv(deriv(sin))))(3.))
 
 # +
 def f(x):
-  if x > 0.:  # Python control flow
+  if x > 0.:  # Python 제어 흐름
     return 2. * x
   else:
     return x
@@ -618,20 +533,11 @@ print(deriv(f)(-3.))
 
 # -
 
-# ## Pytrees and flattening user functions' inputs and outputs
+# ## Pytree와 사용자 함수의 입출력 평탄화
 
-# A limitation with `jvp_v1` is that it assumes the user function accepts arrays
-# as positional arguments and produces a single array as output. What if it
-# produced a list as output? Or accepted nested containers as inputs? It would
-# be a pain to deal with all the possible containers in inputs and outputs at
-# every layer of the stack. Instead, we can wrap the user function so that the
-# wrapped version accepts arrays as inputs and returns a flat list of arrays as
-# output. The wrapper just needs to unflatten its input, call the user function,
-# and flatten the output.
+# `jvp_v1`의 한계는 사용자 함수가 배열을 위치 인자로 받아 배열 하나를 출력한다고 가정한다는 점입니다. 리스트를 출력하면 어떨까요? 중첩된 컨테이너를 입력으로 받으면요? 스택의 모든 층에서 입출력에 올 수 있는 온갖 컨테이너를 처리하려면 번거로울 것입니다. 대신 사용자 함수를 감싸서, 감싼 버전이 배열을 입력으로 받아 배열의 평탄한 리스트를 출력으로 반환하게 할 수 있습니다. 래퍼는 입력의 평탄화를 되돌리고(unflatten), 사용자 함수를 호출하고, 출력을 평탄화(flatten)하기만 하면 됩니다.
 #
-# Here's how we'd like to write `jvp`, assuming the user always gives us
-# functions that take arrays as inputs and produces a flat list of arrays as
-# outputs:
+# 사용자가 항상 배열을 입력으로 받아 배열의 평탄한 리스트를 출력하는 함수를 준다고 가정하면, `jvp`를 다음과 같이 작성하고 싶습니다:
 
 def jvp_flat(f, primals, tangents):
   with new_main(JVPTrace) as main:
@@ -643,8 +549,7 @@ def jvp_flat(f, primals, tangents):
   return primals_out, tangents_out
 
 
-# To support user functions that have arbitrary containers in the inputs and
-# outputs, here's how we'd write the user-facing `jvp` wrapper:
+# 입출력에 임의의 컨테이너가 있는 사용자 함수를 지원하려면, 사용자가 직접 쓰는 `jvp` 래퍼를 다음과 같이 작성하면 됩니다:
 
 def jvp(f, primals, tangents):
   primals_flat, in_tree = tree_flatten(primals)
@@ -657,16 +562,9 @@ def jvp(f, primals, tangents):
   return primals_out, tangents_out
 
 
-# Notice that we had to plumb the tree structure of the user function output
-# back to the caller of `flatten_fun`. That information isn't available until we
-# actually run the user function, so `flatten_fun` just returns a reference to a
-# mutable cell, represented as a thunk. These side-effects are safe because we
-# always run the user function exactly once. (This safe regime is the reason for
-# the "linear" name in `linear_util.py`, in the sense of [linear
-# types](https://en.wikipedia.org/wiki/Substructural_type_system).)
+# 사용자 함수 출력의 트리 구조를 `flatten_fun`의 호출자에게 다시 전달해야 했다는 점에 주목하세요. 이 정보는 실제로 사용자 함수를 실행하기 전에는 알 수 없으므로, `flatten_fun`은 썽크(thunk)로 표현된 가변 셀에 대한 참조를 반환하기만 합니다. 사용자 함수를 항상 정확히 한 번만 실행하므로 이런 부수 효과는 안전합니다. (`linear_util.py`라는 이름에 "linear"가 들어간 이유가 이 안전한 방식 때문이며, [선형 타입(linear type)](https://en.wikipedia.org/wiki/Substructural_type_system)에서 말하는 의미입니다.)
 #
-# All that remains is to write `tree_flatten`, `tree_unflatten`, and
-# `flatten_fun`.
+# 이제 `tree_flatten`, `tree_unflatten`, `flatten_fun`만 작성하면 됩니다.
 
 # + tags=["hide-input"]
 def flatten_fun(f, in_tree):
@@ -751,9 +649,7 @@ def _tree_unflatten(treedef: PyTreeDef, xs: Iterator) -> Any:
 
 # -
 
-# With this pytree-handling `jvp` implementation, we can now handle arbitrary
-# input and output containers. That'll come in handy with future transformations
-# too!
+# pytree를 처리하는 이 `jvp` 구현으로 임의의 입출력 컨테이너를 다룰 수 있습니다. 앞으로 나올 변환에서도 유용하게 쓰일 것입니다!
 
 # +
 def f(x):
@@ -769,11 +665,9 @@ print(ydot)
 
 # -
 
-# ### Vectorized batching with `vmap`
+# ### `vmap`을 사용한 벡터화된 배치 처리
 #
-# First, a couple helper functions, one for producing mapped abstract values
-# from unmapped ones (by removing an axis), and one for moving batch dimensions
-# around:
+# 먼저 도우미 함수가 두 개 필요합니다. 하나는 매핑되지 않은 추상 값에서 (축을 제거하여) 매핑된 추상 값을 만드는 함수이고, 다른 하나는 배치 차원을 옮기는 함수입니다:
 
 # +
 def mapped_aval(batch_dim, aval):
@@ -799,8 +693,7 @@ def moveaxis(x, src: int, dst: int):
 
 # -
 
-# The `Tracer` for vectorized batching carries a batched value and an optional
-# integer indicating which axis (if any) is the batch axis.
+# 벡터화된 배치 처리의 `Tracer`는 배치 값과, 배치 축이 있다면 어느 축인지를 나타내는 선택적 정수를 담습니다.
 
 # +
 from typing import Union
@@ -845,17 +738,11 @@ class BatchTrace(Trace):
 vmap_rules = {}
 # -
 
-# Here we've implemented the optional `Tracer.full_lower` method, which lets us
-# peel off a batching tracer if it's not needed because it doesn't represent a
-# batched value.
+# 여기서는 선택적 메서드인 `Tracer.full_lower`를 구현했습니다. 이 메서드를 사용하면 배치 값을 나타내지 않아 필요 없는 배치 트레이서를 벗겨 낼 수 있습니다.
 #
-# For `BatchTrace`, analogous to `JVPTrace`, the methods `pure` and `lift` just
-# box a value in a `BatchTracer` with the minimal amount of context, which in
-# this case is a `batch_dim` taking the sentinel value `not_mapped`. Notice we
-# use the `MainTrace`'s interpreter-global data field to store the batch axis
-# size.
+# `JVPTrace`와 마찬가지로 `BatchTrace`에서도 `pure`와 `lift` 메서드는 최소한의 컨텍스트와 함께 값을 `BatchTracer`에 박싱하기만 합니다. 이 경우의 컨텍스트는 센티널 값 `not_mapped`를 갖는 `batch_dim`입니다. 배치 축 크기를 저장하는 데 `MainTrace`의 인터프리터 전역 데이터 필드를 사용한다는 점에 주목하세요.
 #
-# Next we can define batching interpreter rules for each primitive:
+# 다음으로 각 프리미티브의 배치 처리 인터프리터 규칙을 정의합니다:
 
 # +
 from functools import partial
@@ -889,7 +776,7 @@ vmap_rules[reduce_sum_p] = reduce_sum_batching_rule
 
 # -
 
-# Finally, we add a transformation API to kick off the trace:
+# 마지막으로 트레이스를 시작하는 변환 API를 추가합니다:
 
 # +
 def vmap_flat(f, in_axes, *args):
@@ -943,34 +830,19 @@ jacfwd(f, np.arange(3.))
 
 # -
 
-# That's it for `jvp` and `vmap`!
+# `jvp`와 `vmap`은 이것으로 끝입니다!
 
-# ## Part 2: Jaxprs
+# ## 2부: Jaxpr
 #
-# The next transformations on the horizon are `jit` for just-in-time
-# compilation and `vjp` for reverse-mode autodiff.  (`grad` is just a small
-# wrapper around `vjp`.) Whereas `jvp` and `vmap` only needed each `Tracer` to
-# carry a little bit of extra context, for both `jit` and `vjp` we need much
-# richer context: we need to represent _programs_. That is, we need jaxprs!
+# 다음으로 다룰 변환은 JIT 컴파일을 위한 `jit`과 역방향 모드 자동 미분을 위한 `vjp`입니다. (`grad`는 `vjp`를 얇게 감싼 래퍼일 뿐입니다.) `jvp`와 `vmap`에서는 각 `Tracer`가 약간의 추가 컨텍스트만 담으면 되었지만, `jit`과 `vjp`에는 훨씬 풍부한 컨텍스트가 필요합니다. 바로 *프로그램*을 표현해야 합니다. 즉, jaxpr이 필요합니다!
 #
-# Jaxprs are JAX's internal intermediate representation of programs. They are
-# explicitly typed, functional, first-order, and in ANF form. We need a
-# program representation for `jit` because the purpose of `jit` is to stage
-# computation out of Python. For any computation we want to stage out, we need
-# to be able to represent it as data, and build it up as we trace a Python
-# function. Similarly, `vjp` needs a way to represent the computation for the
-# backward pass of reverse-mode autodiff. We use the same jaxpr program
-# representation for both needs.
+# Jaxpr은 JAX가 내부적으로 사용하는 프로그램의 중간 표현입니다. 명시적으로 타입이 지정되고, 함수형이며, 1차(first-order)이고, ANF 형식입니다. `jit`의 목적은 계산을 Python 밖으로 스테이징(staging out)하는 것이므로 `jit`에는 프로그램 표현이 필요합니다. 스테이징하려는 계산은 모두 데이터로 표현할 수 있어야 하고, Python 함수를 트레이싱(tracing)하면서 그 표현을 쌓아 갈 수 있어야 합니다. 마찬가지로 `vjp`에도 역방향 모드 자동 미분의 역방향 패스 계산을 표현할 방법이 필요합니다. 두 가지 필요에 모두 같은 jaxpr 프로그램 표현을 사용합니다.
 #
-# (Building a program representation is the most
-# [free](https://en.wikipedia.org/wiki/Free_object) kind of
-# trace-transformation, and so except for issues around handling native Python
-# control flow, any transformation could be implemented by first tracing to a
-# jaxpr and then interpreting the jaxpr.)
+# (프로그램 표현을 만드는 것은 트레이스 변환 가운데 가장 [자유로운(free)](https://en.wikipedia.org/wiki/Free_object) 종류입니다. 따라서 Python 네이티브 제어 흐름을 처리하는 문제를 제외하면, 어떤 변환이든 먼저 jaxpr로 트레이싱한 다음 jaxpr을 해석하는 방식으로 구현할 수 있습니다.)
 
-# ### Jaxpr data structures
+# ### Jaxpr 자료 구조
 #
-# The jaxpr term syntax is roughly:
+# jaxpr 항(term)의 문법은 대략 다음과 같습니다:
 #
 # ```
 # jaxpr ::=
@@ -987,7 +859,7 @@ jacfwd(f, np.arange(3.))
 # eqn ::= <binder> , ... = <primitive> [ <params> ] <atom> , ...
 # ```
 #
-# The syntax of types is:
+# 타입의 문법은 다음과 같습니다:
 #
 # ```
 # jaxpr_type ::= [ <array_type> , ... ] -> [ <array_type> , ... ]
@@ -996,9 +868,7 @@ jacfwd(f, np.arange(3.))
 # shape ::= <int> , ...
 # ```
 #
-# How do we represent these as Python data structures? We reuse ShapedArrays to
-# represent types, and we can represent the term syntax with a few Python
-# structs:
+# 이것을 Python 자료 구조로 어떻게 표현할까요? 타입을 표현하는 데는 ShapedArray를 재사용하고, 항의 문법은 Python 구조체 몇 개로 표현할 수 있습니다:
 
 # +
 class Var:
@@ -1035,9 +905,7 @@ def raise_to_shaped(aval):
 
 # -
 
-# Type-checking a jaxpr involves checking that there are no unbound variables,
-# that variables are only bound once, and that for each equation the type of
-# the primitive application matches the type of the output binders.
+# jaxpr의 타입 검사에서는 바인딩되지 않은 변수가 없는지, 변수가 한 번씩만 바인딩되는지, 각 방정식(equation)에서 프리미티브 적용의 타입이 출력 바인더의 타입과 일치하는지 검사합니다.
 
 # +
 class JaxprType(NamedTuple):
@@ -1081,8 +949,7 @@ def typecheck_atom(env: set[Var], x: Atom) -> ShapedArray:
 
 # -
 
-# We can apply the function represented by a jaxpr to arguments with a simple
-# interpreter.
+# 간단한 인터프리터를 사용하면 jaxpr이 나타내는 함수를 인자에 적용할 수 있습니다.
 
 # +
 def eval_jaxpr(jaxpr: Jaxpr, args: list[Any]) -> list[Any]:
@@ -1092,7 +959,7 @@ def eval_jaxpr(jaxpr: Jaxpr, args: list[Any]) -> list[Any]:
     return env[x] if type(x) is Var else x.val
 
   def write(v: Var, val: Any) -> None:
-    assert v not in env  # single-assignment
+    assert v not in env  # 단일 할당
     env[v] = val
 
   map(write, jaxpr.in_binders, args)
@@ -1108,15 +975,11 @@ def jaxpr_as_fun(jaxpr: Jaxpr):
 
 # -
 
-# By using `bind` in the interpreter, this interpreter itself is traceable.
+# 인터프리터 안에서 `bind`를 사용하므로 이 인터프리터 자체도 트레이싱할 수 있습니다.
 
-# ### Building jaxprs with tracing
+# ### 트레이싱으로 jaxpr 만들기
 #
-# Now that we have jaxprs as a data structure, we need ways to produce these
-# from tracing Python code. In general there are two variants of how we trace to
-# a jaxpr; `jit` uses one and `vjp` uses the other. We'll start with the one
-# used by `jit`, which is also used by control flow primitives like `lax.cond`,
-# `lax.while_loop`, and `lax.scan`.
+# 이제 jaxpr을 자료 구조로 갖추었으니, Python 코드를 트레이싱해서 jaxpr을 만드는 방법이 필요합니다. jaxpr로 트레이싱하는 방식에는 일반적으로 두 가지가 있는데, `jit`이 그중 하나를, `vjp`가 다른 하나를 사용합니다. 먼저 `jit`에서 사용하는 방식부터 살펴봅시다. `lax.cond`, `lax.while_loop`, `lax.scan` 같은 제어 흐름 프리미티브도 이 방식을 사용합니다.
 
 # +
 def split_list(lst: list[Any], n: int) -> tuple[list[Any], list[Any]]:
@@ -1132,7 +995,7 @@ def partition_list(bs: list[bool], l: list[Any]) -> tuple[list[Any], list[Any]]:
 
 
 # +
-# NB: the analogous class in JAX is called 'DynamicJaxprTracer'
+# 참고: JAX에서 이에 해당하는 클래스의 이름은 'DynamicJaxprTracer'입니다
 class JaxprTracer(Tracer):
   __slots__ = ['aval']
   aval: ShapedArray
@@ -1141,7 +1004,7 @@ class JaxprTracer(Tracer):
     self._trace = trace
     self.aval = aval
 
-# NB: the analogous class in JAX is called 'DynamicJaxprTrace'
+# 참고: JAX에서 이에 해당하는 클래스의 이름은 'DynamicJaxprTrace'입니다
 class JaxprTrace(Trace):
   def new_arg(self, aval: ShapedArray) -> JaxprTracer:
     aval = raise_to_shaped(aval)
@@ -1170,14 +1033,13 @@ class JaxprTrace(Trace):
   def builder(self):
     return self.main.global_data
 
-# NB: in JAX, we instead attach abstract eval rules to Primitive instances
+# 참고: JAX에서는 대신 Primitive 인스턴스에 추상 평가 규칙을 붙입니다
 abstract_eval_rules = {}
 
 
 # -
 
-# Notice that we keep as interpreter-global data a builder object, which keeps
-# track of variables, constants, and eqns as we build up the jaxpr.
+# 인터프리터 전역 데이터로 빌더 객체를 둔다는 점에 주목하세요. 빌더는 jaxpr을 쌓아 가면서 변수, 상수, eqn을 관리합니다.
 
 class JaxprBuilder:
   eqns: list[JaxprEqn]
@@ -1243,16 +1105,7 @@ def _inline_literals(jaxpr: Jaxpr, consts: list[Any]) -> tuple[Jaxpr, list[Any]]
   return new_jaxpr, new_consts
 
 
-# The rules we need for `JaxprTrace.process_primitive` are essentially typing
-# rules for primitive applications: given the primitive, its parameters, and
-# types for the inputs, the rule must produce a type for the output, which is
-# then packaged with the output `JaxprTracer`. We can use abstract evaluation
-# rules for this same purpose, even though they can be more general (since
-# abstract evaluation rules must accept ConcreteArray inputs, and since they
-# need only return an upper bound on the set of possible outputs, they can
-# produce ConcreteArray outputs as well). We'll reuse these abstract evaluation
-# rules for the other jaxpr-producing trace machinery, where the potential extra
-# generality is useful.
+# `JaxprTrace.process_primitive`에 필요한 규칙은 본질적으로 프리미티브 적용에 대한 타입 규칙입니다. 프리미티브, 그 매개변수, 입력의 타입이 주어지면 규칙은 출력의 타입을 만들어야 하고, 이 타입은 출력 `JaxprTracer`에 함께 담깁니다. 추상 평가(abstract evaluation) 규칙은 더 일반적일 수 있지만 같은 목적으로 사용할 수 있습니다(추상 평가 규칙은 ConcreteArray 입력을 받아야 하고, 가능한 출력 집합의 상한만 반환하면 되므로 ConcreteArray 출력을 만들 수도 있습니다). 이 추상 평가 규칙은 jaxpr을 만드는 다른 트레이스 메커니즘에서도 재사용할 것이며, 그곳에서는 이런 추가적인 일반성이 유용할 수 있습니다.
 
 # +
 def binop_abstract_eval(x: ShapedArray, y: ShapedArray) -> list[ShapedArray]:
@@ -1292,13 +1145,12 @@ def broadcast_abstract_eval(x: ShapedArray, *, shape: Sequence[int],
 abstract_eval_rules[broadcast_p] = broadcast_abstract_eval
 # -
 
-# To check our implementation of jaxprs, we can add a `make_jaxpr`
-# transformation and a pretty-printer:
+# jaxpr 구현을 확인하기 위해 `make_jaxpr` 변환과 보기 좋게 출력하는 함수(pretty-printer)를 추가합니다:
 
 # +
 from functools import lru_cache
 
-@lru_cache  # ShapedArrays are hashable
+@lru_cache  # ShapedArray는 해시 가능
 def make_jaxpr_v1(f, *avals_in):
   avals_in, in_tree = tree_flatten(avals_in)
   f, out_tree = flatten_fun(f, in_tree)
@@ -1388,20 +1240,13 @@ jaxpr, consts, _ = make_jaxpr_v1(lambda x: 2. * x, raise_to_shaped(get_aval(3.))
 print(jaxpr)
 print(typecheck_jaxpr(jaxpr))
 
-# But there's a limitation here: because of how `find_top_trace` operates by
-# data dependence, `make_jaxpr_v1` can't stage out all the primitive operations
-# performed by the Python callable it's given. For example:
+# 하지만 여기에는 한계가 있습니다. `find_top_trace`가 데이터 의존성에 따라 동작하기 때문에, `make_jaxpr_v1`은 주어진 Python 호출 가능 객체가 수행하는 프리미티브 연산을 모두 스테이징하지 못합니다. 예를 들면 다음과 같습니다:
 
 jaxpr, consts, _ = make_jaxpr_v1(lambda: mul(2., 2.))
 print(jaxpr)
 
 
-# This is precisely the issue that
-# [omnistaging](https://github.com/jax-ml/jax/pull/3370) fixed.
-# We want to ensure that the `JaxprTrace` started by `make_jaxpr` is always
-# applied, regardless of whether any inputs to `bind` are boxed in corresponding
-# `JaxprTracer` instances. We can achieve this by employing the `dynamic_trace`
-# global defined in Part 1:
+# 이것이 바로 [omnistaging](https://github.com/jax-ml/jax/pull/3370)이 해결한 문제입니다. `bind`의 입력이 대응하는 `JaxprTracer` 인스턴스에 박싱되어 있는지와 관계없이, `make_jaxpr`이 시작한 `JaxprTrace`가 항상 적용되도록 하고 싶습니다. 1부에서 정의한 전역 변수 `dynamic_trace`를 사용하면 됩니다:
 
 # +
 @contextmanager
@@ -1435,74 +1280,25 @@ print(jaxpr)
 
 # -
 
-# Using `dynamic_trace` this way is conceptually the same as stashing the
-# current interpreter stack and starting a new one with the `JaxprTrace` at the
-# bottom. That is, no interpreters lower in the stack than the `dynamic_trace`
-# are applied (since `JaxprTrace.process_primitive` doesn't call `bind`), though
-# if the Python callable being traced to a jaxpr itself uses transformations
-# then those can be pushed onto the interpreter stack above the `JaxprTrace`.
-# But temporarily stashing the interpreter stack would break up the system
-# state. The `dynamic_trace` tag achieves the same goals while keeping the
-# system state simpler.
+# `dynamic_trace`를 이렇게 사용하는 것은 현재 인터프리터 스택을 치워 두고 `JaxprTrace`가 맨 아래에 있는 새 스택을 시작하는 것과 개념적으로 같습니다. 즉, (`JaxprTrace.process_primitive`가 `bind`를 호출하지 않으므로) 스택에서 `dynamic_trace`보다 아래에 있는 인터프리터는 적용되지 않습니다. 다만 jaxpr로 트레이싱되는 Python 호출 가능 객체가 그 안에서 변환을 사용하면, 그 변환은 인터프리터 스택에서 `JaxprTrace` 위에 푸시될 수 있습니다. 하지만 인터프리터 스택을 임시로 치워 두면 시스템 상태가 쪼개집니다. `dynamic_trace` 태그를 사용하면 시스템 상태를 더 단순하게 유지하면서 같은 목표를 달성할 수 있습니다.
 
-# That's it for jaxprs! With jaxprs in hand, we can implement the remaining
-# major JAX features.
+# Jaxpr은 이것으로 끝입니다! 이제 jaxpr을 손에 넣었으니 JAX의 나머지 주요 기능을 구현할 수 있습니다.
 
-# ## Part 3: `jit`, simplified
+# ## 3부: 단순화한 `jit`
 #
-# While `jit` has a transformation-like API in that it accepts a Python callable
-# as an argument, under the hood it's really a higher-order primitive rather
-# than a transformation. A primitive is _higher-order_ when it's parameterized
-# by a function.
+# `jit`은 Python 호출 가능 객체를 인자로 받는다는 점에서 변환과 비슷한 API를 가지고 있지만, 내부적으로는 변환이라기보다 고차 프리미티브(higher-order primitive)입니다. 함수를 매개변수로 받는 프리미티브를 *고차* 프리미티브라고 합니다.
 
-# ### On-the-fly ("final style") and staged ("initial style") processing
+# ### 즉석("final style") 처리와 스테이징("initial style") 처리
 #
-# There are two options for how to handle higher-order primitives. Each requires
-# a different approach to tracing and engenders different tradeoffs:
-# 1. **On-the-fly processing, where `bind` takes a Python callable as an
-#    argument.** We defer forming a jaxpr until as late as possible, namely
-#    until we're running the final interpreter at the bottom of the interpreter
-#    stack. That way we can swap a `JaxprTrace` in at the bottom of the
-#    interpreter stack and thus stage out rather than execute all primitive
-#    operations. With this approach, transformations in the stack get applied as
-#    we execute the Python callable as usual. This approach can be very tricky
-#    to implement, but it's as general as possible because it allows
-#    higher-order primitives not to raise the abstraction level of their
-#    arguments and thus allows data-dependent Python control flow. We refer to
-#    this approach as using a "final-style higher-order primitive" employing the
-#    discharge-at-tracing-time "final-style transformations" we've used so far.
-# 2. **Staged processing, where `bind` takes a jaxpr as an argument.** Before we
-#    call `bind`, in the primitive wrapper we can just use `make_jaxpr` to form
-#    a jaxpr up-front and be done with the Python callable entirely. In this
-#    case, `make_jaxpr` puts its `JaxprTrace` at the top of the interpreter
-#    stack, and no transformations lower in the stack, which might enter via
-#    closed-over Tracers, are applied to the Python callable as we trace it.
-#    (Transformations applied within the Python callable are applied as usual,
-#    being added to the stack above the JaxprTrace.) Instead, the
-#    transformations lower in the stack are later applied to the call primitive,
-#    and the call primitive's rules must then transform the jaxpr itself.
-#    Because we trace to a jaxpr up-front, this approach can't support
-#    data-dependent Python control flow, but it is more straightforward to
-#    implement. We refer to this kind of higher-order primitive as an
-#    "initial-style higher-order primitive", and say that its jaxpr-processing
-#    transformation rules are "initial-style transformation rules."
+# 고차 프리미티브를 처리하는 방법은 두 가지입니다. 각각 다른 트레이싱 방식이 필요하고 장단점도 다릅니다:
+# 1. **즉석 처리: `bind`가 Python 호출 가능 객체를 인자로 받습니다.** jaxpr을 만드는 일을 가능한 한 늦게, 즉 인터프리터 스택 맨 아래의 마지막 인터프리터를 실행할 때까지 미룹니다. 그러면 인터프리터 스택의 맨 아래에 `JaxprTrace`를 바꿔 끼워, 모든 프리미티브 연산을 실행하지 않고 스테이징할 수 있습니다. 이 방식에서는 평소처럼 Python 호출 가능 객체를 실행하면서 스택의 변환이 적용됩니다. 구현하기가 매우 까다로울 수 있지만, 고차 프리미티브가 인자의 추상화 수준을 높이지 않아도 되고 따라서 데이터에 의존하는 Python 제어 흐름을 허용하므로 가능한 한 가장 일반적입니다. 이 방식을, 지금까지 사용해 온 트레이싱 시점에 처리하는 "final-style 변환"을 활용하는 "final-style 고차 프리미티브"를 사용한다고 말합니다.
+# 2. **스테이징 처리: `bind`가 jaxpr을 인자로 받습니다.** `bind`를 호출하기 전에 프리미티브 래퍼에서 `make_jaxpr`로 미리 jaxpr을 만들면, Python 호출 가능 객체는 더 이상 신경 쓸 필요가 없습니다. 이 경우 `make_jaxpr`은 자신의 `JaxprTrace`를 인터프리터 스택 맨 위에 놓으며, 클로저로 캡처된 Tracer를 통해 들어올 수 있는 스택 아래쪽의 변환은 Python 호출 가능 객체를 트레이싱하는 동안 적용되지 않습니다. (Python 호출 가능 객체 안에서 적용되는 변환은 평소처럼 적용되며, 스택에서 JaxprTrace 위에 추가됩니다.) 대신 스택 아래쪽의 변환은 나중에 호출 프리미티브에 적용되고, 그러면 호출 프리미티브의 규칙이 jaxpr 자체를 변환해야 합니다. 미리 jaxpr로 트레이싱하므로 이 방식은 데이터에 의존하는 Python 제어 흐름을 지원할 수 없지만, 구현하기는 더 간단합니다. 이런 종류의 고차 프리미티브를 "initial-style 고차 프리미티브"라고 하고, 그 jaxpr을 처리하는 변환 규칙을 "initial-style 변환 규칙"이라고 합니다.
 #
-# The latter approach fits for `jit` because we don't need to support
-# data-dependent Python control flow in the user-provided Python callable, as
-# the whole purpose of `jit` is to stage computation out of Python to be
-# executed by XLA. (In contrast, `custom_jvp` is a higher-order primitive in
-# which we want to support data-dependent Python control flow.)
+# `jit`에는 후자의 방식이 맞습니다. `jit`의 목적은 XLA가 실행하도록 계산을 Python 밖으로 스테이징하는 것이므로, 사용자가 제공한 Python 호출 가능 객체에서 데이터에 의존하는 Python 제어 흐름을 지원할 필요가 없기 때문입니다. (반면 `custom_jvp`는 데이터에 의존하는 Python 제어 흐름을 지원하고 싶은 고차 프리미티브입니다.)
 #
-# Historically, we started using the "initial-style" and "final-style"
-# terminology after reading the [typed tagless final
-# interpreters](http://okmij.org/ftp/tagless-final/index.html) paper, and
-# jokingly referring to JAX as an implementation of "untyped tagful final
-# interpreters." We don't claim to carry over (or understand) any deep meaning
-# behind these terms; we loosely use "initial style" to mean "build an AST and
-# then transform it", and we use "final style" to mean "transform as we trace."
-# But it's just imprecise yet sticky jargon.
+# 역사적으로 "initial-style"과 "final-style"이라는 용어는 [typed tagless final interpreters](http://okmij.org/ftp/tagless-final/index.html) 논문을 읽고, 농담 삼아 JAX를 "untyped tagful final interpreters"의 구현이라고 부르면서 쓰기 시작했습니다. 이 용어에 담긴 깊은 의미를 이어받았다고 (또는 이해한다고) 주장하지는 않습니다. "initial style"은 "AST를 만든 다음 변환한다"는 뜻으로, "final style"은 "트레이싱하면서 변환한다"는 뜻으로 느슨하게 사용합니다. 부정확하지만 입에 붙어 버린 전문 용어일 뿐입니다.
 
-# With the initial-style approach, here's the user-facing `jit` wrapper:
+# initial-style 방식을 사용하면 사용자가 직접 쓰는 `jit` 래퍼는 다음과 같습니다:
 
 # +
 def jit(f):
@@ -1518,16 +1314,9 @@ xla_call_p = Primitive('xla_call')
 
 # -
 
-# With any new primitive, we need to give it transformation rules, starting with
-# its evaluation rule. When we evaluate an application of the `xla_call`
-# primitive, we want to stage out the computation to XLA. That involves
-# translating the jaxpr to an XLA HLO program, transferring the argument values
-# to the XLA device, executing the XLA program, and transferring back the
-# results. We'll cache the XLA HLO compilation so that for each `jit`ted
-# function it only needs to be performed once per argument shape and dtype
-# signature.
+# 새 프리미티브를 만들 때마다 평가 규칙을 비롯한 변환 규칙을 부여해야 합니다. `xla_call` 프리미티브의 적용을 평가할 때는 계산을 XLA로 스테이징하고자 합니다. 이를 위해 jaxpr을 XLA HLO 프로그램으로 변환하고, 인자 값을 XLA 장치로 전송하고, XLA 프로그램을 실행하고, 결과를 다시 가져옵니다. XLA HLO 컴파일 결과는 캐시하여, `jit`된 함수마다 인자의 형태와 dtype 시그니처별로 한 번만 컴파일하게 합니다.
 #
-# First, some utilities.
+# 먼저 유틸리티가 몇 개 필요합니다.
 
 class IDHashable:
   val: Any
@@ -1542,7 +1331,7 @@ class IDHashable:
     return type(other) is IDHashable and id(self.val) == id(other.val)
 
 
-# Next, we'll define the evaluation rule for `xla_call`:
+# 다음으로 `xla_call`의 평가 규칙을 정의합니다:
 
 # +
 import io
@@ -1623,9 +1412,7 @@ def _hlo_consts(consts: list[Any]) -> list[ir.Value]:
 
 # -
 
-# The main action is in `xla_callable`, which compiles a jaxpr into an XLA HLO
-# program using `jaxpr_subcomp`, then returns a callable which executes the
-# compiled program:
+# 핵심 동작은 `xla_callable`에 있습니다. 이 함수는 `jaxpr_subcomp`를 사용해 jaxpr을 XLA HLO 프로그램으로 컴파일한 다음, 컴파일된 프로그램을 실행하는 호출 가능 객체를 반환합니다:
 
 # +
 def jaxpr_subcomp(c: MlirContext, jaxpr: Jaxpr, args: list[ir.Value]) -> list[ir.Value]:
@@ -1664,7 +1451,7 @@ input_handlers = {ty: default_input_handler for ty in
                   [bool, int, float, np.ndarray, np.float64, np.float32]}
 
 def handle_result(aval: ShapedArray, buf):
-  del aval  # Unused for now
+  del aval  # 지금은 사용하지 않음
   return np.asarray(buf)
 
 hlo_translations = {}
@@ -1672,10 +1459,7 @@ hlo_translations = {}
 
 # -
 
-# Notice that `jaxpr_subcomp` has the structure of a simple interpreter. That's
-# a common pattern: the way we process jaxprs is usually with an interpreter.
-# And as with any interpreter, we need an interpretation rule for each
-# primitive:
+# `jaxpr_subcomp`가 단순한 인터프리터의 구조를 갖는다는 점에 주목하세요. 이는 흔한 패턴입니다. jaxpr은 보통 인터프리터로 처리합니다. 그리고 여느 인터프리터처럼 프리미티브마다 해석 규칙이 필요합니다:
 
 # +
 def direct_translation(op, c, in_avals, out_avals, in_vals):
@@ -1719,8 +1503,7 @@ hlo_translations[broadcast_p] = broadcast_translation
 
 # -
 
-# With that, we can now use `jit` to stage out, compile, and execute programs
-# with XLA!
+# 이것으로 이제 `jit`을 사용해 XLA로 프로그램을 스테이징하고, 컴파일하고, 실행할 수 있습니다!
 
 @jit
 def f(x, y):
@@ -1728,10 +1511,10 @@ def f(x, y):
   return sin(x) * cos(y)
 
 
-z = f(3., 4.)  # 'tracing!' prints the first time
+z = f(3., 4.)  # 처음에는 'tracing!'이 출력됩니다
 print(z)
 
-z = f(4., 5.)  # 'tracing!' doesn't print, compilation cache hit!
+z = f(4., 5.)  # 'tracing!'이 출력되지 않습니다. 컴파일 캐시 적중!
 print(z)
 
 
@@ -1758,22 +1541,13 @@ print(jit(deriv(deriv(f)))(3.))
 
 # -
 
-# Instead of implementing `jit` to first trace to a jaxpr and then to lower the
-# jaxpr to XLA HLO, it might appear that we could have skipped the jaxpr step
-# and just lowered to HLO while tracing. That is, perhaps we could have instead
-# implemented `jit` with a `Trace` and `Tracer` that appended to the XLA HLO
-# graph incrementally on each primitive bind. That's correct for now, but won't
-# be possible when we introduce compiled SPMD computations because there we must
-# know the number of replicas needed before compiling the program.
+# 먼저 jaxpr로 트레이싱한 다음 jaxpr을 XLA HLO로 로우어링(lowering)하도록 `jit`을 구현하는 대신, jaxpr 단계를 건너뛰고 트레이싱하면서 바로 HLO로 로우어링할 수도 있지 않았을까 싶을 수 있습니다. 즉, 프리미티브를 바인딩할 때마다 XLA HLO 그래프에 점진적으로 추가하는 `Trace`와 `Tracer`로 `jit`을 구현할 수도 있었을 것 같습니다. 지금으로서는 맞는 말이지만, 컴파일된 SPMD 계산을 도입하면 불가능해집니다. 그때는 프로그램을 컴파일하기 전에 필요한 복제본(replica)의 수를 알아야 하기 때문입니다.
 
-# We haven't yet defined any transformation rules for `xla_call_p` other than
-# its evaluation rule. That is, we can't yet do `vmap`-of-`jit` or
-# `jvp`-of-`jit` or even `jit`-of`-jit`. Instead `jit` has to be at the "top
-# level." Let's fix that!
+# 아직 `xla_call_p`에는 평가 규칙 외의 변환 규칙을 정의하지 않았습니다. 즉, 아직 `vmap`-of-`jit`이나 `jvp`-of-`jit`은 물론 `jit`-of-`jit`조차 할 수 없습니다. `jit`은 "최상위 수준"에 있어야만 합니다. 이 문제를 해결합시다!
 
 # +
 def xla_call_jvp_rule(primals, tangents, *, jaxpr, num_consts):
-  del num_consts  # Unused
+  del num_consts  # 사용하지 않음
   new_jaxpr, new_consts = jvp_jaxpr(jaxpr)
   outs = bind(xla_call_p, *new_consts, *primals, *tangents, jaxpr=new_jaxpr,
               num_consts=len(new_consts))
@@ -1796,7 +1570,7 @@ def jvp_jaxpr(jaxpr: Jaxpr) -> tuple[Jaxpr, list[Any]]:
 
 # +
 def xla_call_vmap_rule(axis_size, vals_in, dims_in, *, jaxpr, num_consts):
-  del num_consts  # Unused
+  del num_consts  # 사용하지 않음
   new_jaxpr, new_consts = vmap_jaxpr(jaxpr, axis_size, tuple(dims_in))
   outs = bind(xla_call_p, *new_consts, *vals_in, jaxpr=new_jaxpr,
               num_consts=len(new_consts))
@@ -1824,7 +1598,7 @@ def unmapped_aval(axis_size: int, batch_dim: BatchAxis, aval: ShapedArray
 
 # +
 def xla_call_abstract_eval_rule(*in_types, jaxpr, num_consts):
-  del num_consts  # Unused
+  del num_consts  # 사용하지 않음
   jaxpr_type = typecheck_jaxpr(jaxpr)
   if not all(t1 == t2 for t1, t2 in zip(jaxpr_type.in_types, in_types)):
     raise TypeError
@@ -1833,7 +1607,7 @@ abstract_eval_rules[xla_call_p] = xla_call_abstract_eval_rule
 
 def xla_call_translation(c, in_avals, out_avals, in_vals, *, jaxpr, num_consts):
   del num_consts, out_avals
-  # Calling jaxpr_subcomp directly would inline. We generate a Call HLO instead.
+  # jaxpr_subcomp를 직접 호출하면 인라인됩니다. 대신 Call HLO를 생성합니다.
   with ir.InsertionPoint(c.module.body):
     @func.func(*(aval_to_ir_type(aval) for aval in in_avals))
     def inner_xla_call(*params):
@@ -1857,18 +1631,13 @@ print(y)
 print(ydot)
 # -
 
-y, ydot = jvp(f, (x,), (xdot,))  # 'tracing!' not printed
+y, ydot = jvp(f, (x,), (xdot,))  # 'tracing!'이 출력되지 않음
 
 ys = vmap(f, (0,))(np.arange(3.))
 print(ys)
 
 
-# One piece missing is device memory persistence for arrays. That is, we've
-# defined `handle_result` to transfer results back to CPU memory as NumPy
-# arrays, but it's often preferable to avoid transferring results just to
-# transfer them back for the next operation. We can do that by introducing an
-# `Array` class, which can wrap XLA buffers and otherwise duck-type
-# `numpy.ndarray`s:
+# 한 가지 빠진 것은 배열을 장치 메모리에 계속 두는 기능입니다. 앞에서 정의한 `handle_result`는 결과를 NumPy 배열로 CPU 메모리에 다시 전송합니다. 하지만 다음 연산을 위해 곧바로 다시 보내야 할 결과라면 애초에 전송하지 않는 편이 나을 때가 많습니다. XLA 버퍼를 감싸면서 그 밖에는 `numpy.ndarray`처럼 동작하는(덕 타이핑) `Array` 클래스를 도입하면 됩니다:
 
 # +
 def handle_result(aval: ShapedArray, buf):  # noqa: F811
@@ -1929,55 +1698,32 @@ pp_rules[xla_call_p] = pprint_xla_call
 
 # -
 
-# ## Part 4: `linearize` and `vjp` (and `grad`!)
+# ## 4부: `linearize`와 `vjp` (그리고 `grad`!)
 #
-# The `linearize` and `vjp` autodiff functions are built on `jvp`, but involve
-# jaxprs as well. That's because both involve staging out, or delaying,
-# computation.
+# 자동 미분 함수 `linearize`와 `vjp`는 `jvp` 위에 만들어지지만 jaxpr도 사용합니다. 둘 다 계산을 스테이징하거나 미루는 작업이 필요하기 때문입니다.
 
 # ### `linearize`
 #
-# In the case of `linearize`, we want to stage out the linear part of a `jvp`
-# computation. That is, in terms of
-# [Haskell-like type signatures](https://wiki.haskell.org/Type_signature),
-# if we have `jvp : (a -> b) -> (a, T a) -> (b, T b)`,
-# then we write `linearize : (a -> b) -> a -> (b, T a -o T b)`, using `T a` to
-# mean "the tangent type of `a`" and using the "lollipop" `-o` rather than the
-# arrow `->` to indicate a _linear_ function. We define the semantics of
-# `linearize` in terms of `jvp` too:
+# `linearize`에서는 `jvp` 계산의 선형 부분을 스테이징하고자 합니다. [Haskell과 비슷한 타입 시그니처](https://wiki.haskell.org/Type_signature)로 나타내면, `jvp : (a -> b) -> (a, T a) -> (b, T b)`일 때 `linearize : (a -> b) -> a -> (b, T a -o T b)`로 씁니다. 여기서 `T a`는 "`a`의 탄젠트 타입"을 뜻하고, 화살표 `->` 대신 쓴 "막대사탕(lollipop)" `-o`는 *선형* 함수를 나타냅니다. `linearize`의 시맨틱도 `jvp`를 사용해 정의합니다. 다음 코드는
 # ```python
 # y, f_lin = linearize(f, x)
 # y_dot = f_lin(x_dot)
 # ```
-# gives the same result for `(y, y_dot)` as
+# 아래 코드와 똑같은 `(y, y_dot)` 결과를 냅니다.
 # ```
 # y, y_dot = jvp(f, (x,), (x_dot,))
 # ```
-# where the application of `f_lin` does not redo any of the linearization work.
-# We'll represent the delayed linear part `f_lin : T a -o T b` as a jaxpr.
+# 이때 `f_lin`을 적용해도 선형화 작업은 전혀 다시 수행하지 않습니다. 미뤄 둔 선형 부분 `f_lin : T a -o T b`는 jaxpr로 표현합니다.
 #
-# Tangentially, now that we have linear arrows `-o`, we can provide a slightly
-# more informative type for `jvp`:
+# 여담이지만(tangentially), 이제 선형 화살표 `-o`가 있으니 `jvp`의 타입을 조금 더 많은 정보를 담아 나타낼 수 있습니다:
 # ```
 # jvp : (a -> b) -> (UnrestrictedUse a, T a) -o (UnrestrictedUse b, T b)
 # ```
-# Here we're writing `UnrestrictedUse` just to indicate that we have a special
-# pair where the first element can be used in an unrestricted (nonlinear) way.
-# In conjunction with the linear arrow, this notation is just meant to express
-# that the function `jvp f` uses its first input in a nonlinear way but its
-# second input in a linear way, producing a corresponding nonlinear output
-# (which can be used in a nonlinear way) paired with a linear output. This more
-# refined type signature encodes the data dependencies in `jvp f`, which are
-# useful for partial evaluation.
+# 여기서 `UnrestrictedUse`는 첫 번째 원소를 제한 없이(비선형으로) 사용할 수 있는 특별한 쌍임을 나타내기 위해 쓴 것일 뿐입니다. 이 표기는 선형 화살표와 함께, 함수 `jvp f`가 첫 번째 입력은 비선형으로 사용하고 두 번째 입력은 선형으로 사용하여, (비선형으로 사용할 수 있는) 비선형 출력과 선형 출력의 쌍을 만든다는 것을 표현합니다. 이렇게 더 정교한 타입 시그니처에는 `jvp f`의 데이터 의존성이 담겨 있으며, 이는 부분 평가(partial evaluation)에 유용합니다.
 #
-# To build the `f_lin` jaxpr from a JVP, we need to perform partial evaluation:
-# we evaluate all the primal values as we trace, but stage the tangent
-# computations into a jaxpr. This is our second way to build jaxprs. But where
-# `make_jaxpr` and its underlying `JaxprTrace`/`JaxprTracer` interpreters aim
-# to stage out every primitive bind, this second approach stages out only those
-# primitive binds with a data dependence on tangent inputs.
+# JVP에서 `f_lin` jaxpr을 만들려면 부분 평가를 수행해야 합니다. 트레이싱하면서 프라이멀 값은 모두 평가하되 탄젠트 계산은 jaxpr로 스테이징하는 것입니다. 이것이 jaxpr을 만드는 두 번째 방법입니다. `make_jaxpr`과 그 바탕이 되는 `JaxprTrace`/`JaxprTracer` 인터프리터가 모든 프리미티브 bind를 스테이징하려는 것과 달리, 이 두 번째 방법은 탄젠트 입력에 데이터 의존성이 있는 프리미티브 bind만 스테이징합니다.
 #
-# First, some utilities:
+# 먼저 유틸리티가 몇 개 필요합니다:
 
 # +
 def split_half(lst: list[Any]) -> tuple[list[Any], list[Any]]:
@@ -1993,8 +1739,7 @@ def merge_lists(which: list[bool], l1: list[Any], l2: list[Any]) -> list[Any]:
 
 # -
 
-# Next, we'll write `linearize` by combining `jvp` together with a general
-# partial evaluation transformation, to be added next:
+# 다음으로 `jvp`와, 곧이어 추가할 일반적인 부분 평가 변환을 결합하여 `linearize`를 작성합니다:
 
 # +
 def linearize_flat(f, *primals_in):
@@ -2025,44 +1770,29 @@ def linearize(f, *primals_in):
   return primals_out, f_lin
 
 def vspace(aval: ShapedArray) -> ShapedArray:
-  return raise_to_shaped(aval)  # TODO handle integers?
+  return raise_to_shaped(aval)  # TODO 정수를 처리해야 할까?
 
 
 # -
 
-# Now we turn to the general partial evaluation transformation. The goal is to
-# accept a Python callable and a list of inputs, some known and some unknown,
-# and to produce (1) all the outputs which can be computed from the known
-# inputs, together with (2) a jaxpr representing the part of the Python
-# callable's computation which can only be performed after the remaining inputs
-# are known.
+# 이제 일반적인 부분 평가 변환을 살펴봅시다. 목표는 Python 호출 가능 객체와, 일부는 알려져 있고 일부는 알려지지 않은 입력의 리스트를 받아서 (1) 알려진 입력으로 계산할 수 있는 모든 출력과 (2) Python 호출 가능 객체의 계산 중 나머지 입력을 알아야만 수행할 수 있는 부분을 나타내는 jaxpr을 만드는 것입니다.
 #
-# This transformation is tricky to summarize in a type signature. If we
-# assume the input function's type signature is `(a1, a2) -> (b1, b2)`, where
-# `a1` and `a2` represent the known and unknown inputs, respectively, and where
-# `b1` only has a data dependency on `a1` while `b2` has some data dependency on
-# `a2`, then we might write
+# 이 변환은 타입 시그니처로 요약하기가 까다롭습니다. 입력 함수의 타입 시그니처가 `(a1, a2) -> (b1, b2)`라고 가정합시다. 여기서 `a1`과 `a2`는 각각 알려진 입력과 알려지지 않은 입력을 나타내고, `b1`은 `a1`에만 데이터 의존성이 있는 반면 `b2`는 `a2`에 어느 정도 데이터 의존성이 있습니다. 그러면 다음과 같이 쓸 수 있습니다.
 #
 # ```
 # partial_eval : ((a1, a2) -> (b1, b2)) -> a1 -> exists r. (b1, r, (r, a2) -> b2)
 # ```
 #
-# In words, given values for the inputs of type `a1`, `partial_eval` produces
-# the outputs of type `b1` along with "residual" values of
-# existentially-quantified type `r` representing the intermediates required to
-# complete the computation in the second stage. It also produces a function of
-# type `(r, a2) -> b2` which accepts the residual values as well as the
-# remaining inputs and produces the remaining outputs.
+# 말로 풀어 보면, `a1` 타입인 입력의 값이 주어졌을 때 `partial_eval`은 `b1` 타입의 출력과 함께, 존재 양화된(existentially-quantified) 타입 `r`의 "잔차(residual)" 값을 만듭니다. 잔차는 두 번째 단계에서 계산을 완료하는 데 필요한 중간값을 나타냅니다. 또한 `(r, a2) -> b2` 타입의 함수도 만드는데, 이 함수는 잔차 값과 나머지 입력을 받아 나머지 출력을 만듭니다.
 #
-# We like to think of partial evaluation as "unzipping" one computation into
-# two. For example, consider this jaxpr:
+# 부분 평가는 계산 하나를 두 개로 "분리하는(unzip)" 것이라고 생각하면 좋습니다. 예를 들어 다음 jaxpr을 봅시다:
 # ```
 # { lambda a:float64[] .
 #   let b:float64[] = sin a
 #       c:float64[] = neg b
 #   in ( c ) }
 # ```
-# A jaxpr for the JVP would look like:
+# 이 jaxpr의 JVP에 대한 jaxpr은 다음과 같습니다:
 # ```
 # { lambda a:float64[] b:float64[] .
 #   let c:float64[] = sin a
@@ -2072,9 +1802,7 @@ def vspace(aval: ShapedArray) -> ShapedArray:
 #       g:float64[] = neg e
 #   in ( f, g ) }
 # ```
-# If we imagine applying partial evaluation to this jaxpr with the first input
-# known and the second unknown, we end up 'unzipping' the JVP jaxpr into primal
-# and tangent jaxprs:
+# 첫 번째 입력은 알려져 있고 두 번째 입력은 알려지지 않은 상태에서 이 jaxpr에 부분 평가를 적용한다고 하면, JVP jaxpr이 다음과 같이 프라이멀 jaxpr과 탄젠트 jaxpr로 '분리됩니다':
 # ```
 # { lambda a:float64[] .
 #   let c:float64[] = sin a
@@ -2088,23 +1816,11 @@ def vspace(aval: ShapedArray) -> ShapedArray:
 #       g:float64[] = neg e
 #   in ( g ) }
 # ```
-# This second jaxpr represents the linear computation that we want from
-# `linearize`.
+# 이 두 번째 jaxpr이 `linearize`에서 원하는 선형 계산을 나타냅니다.
 #
-# However, unlike in this jaxpr example, we want the computation on known values
-# to occur while evaluating the input Python callable. That is, rather than
-# forming a jaxpr for the entire function `(a1, a2) -> (b1, b2)`, staging all
-# operations out of Python first before sorting out what can be evaluated now
-# and what must be delayed, we want only to form a jaxpr for those operations
-# that _must_ be delayed due to a dependence on unknown inputs. In the context
-# of automatic differentiation, this is the feature that ultimately enables us
-# to handle functions like `grad(lambda x: x**2 if x > 0 else 0.)`. Python
-# control flow works because partial evaluation keeps the primal computation in
-# Python. As a consequence, our `Trace` and `Tracer` subclasses must on the fly
-# sort out what can be evaluated and what must be staged out into a jaxpr.
+# 하지만 이 jaxpr 예제와 달리, 알려진 값에 대한 계산은 입력 Python 호출 가능 객체를 평가하는 동안 일어나야 합니다. 즉, 먼저 모든 연산을 Python 밖으로 스테이징하여 함수 `(a1, a2) -> (b1, b2)` 전체의 jaxpr을 만든 다음, 지금 평가할 수 있는 것과 미뤄야 하는 것을 가려내는 방식이 아닙니다. 알려지지 않은 입력에 의존하기 때문에 *반드시* 미뤄야 하는 연산에 대해서만 jaxpr을 만들고 싶습니다. 자동 미분의 맥락에서는 이 특징 덕분에 결국 `grad(lambda x: x**2 if x > 0 else 0.)` 같은 함수를 처리할 수 있게 됩니다. 부분 평가가 프라이멀 계산을 Python 안에 유지하기 때문에 Python 제어 흐름이 동작하는 것입니다. 그 결과 `Trace`와 `Tracer` 하위 클래스는 무엇을 평가할 수 있고 무엇을 jaxpr로 스테이징해야 하는지를 즉석에서 가려내야 합니다.
 #
-# First, we start with a `PartialVal` class, which represents a value that can
-# be either known or unknown:
+# 먼저 알려진 값일 수도 있고 알려지지 않은 값일 수도 있는 값을 나타내는 `PartialVal` 클래스부터 시작합니다:
 
 class PartialVal(NamedTuple):
   aval: ShapedArray
@@ -2122,9 +1838,7 @@ class PartialVal(NamedTuple):
   is_unknown = property(lambda self: self.const is     None)
 
 
-# Partial evaluation will take a list of `PartialVal`s representing inputs, and
-# return a list of `PartialVal` outputs along with a jaxpr representing the
-# delayed computation:
+# 부분 평가는 입력을 나타내는 `PartialVal`의 리스트를 받아서, `PartialVal` 출력의 리스트와 미뤄 둔 계산을 나타내는 jaxpr을 반환합니다:
 
 def partial_eval_flat(f: Callable, pvals_in: list[PartialVal]
                       ) -> tuple[Jaxpr, list[PartialVal], list[Any]]:
@@ -2140,14 +1854,7 @@ def partial_eval_flat(f: Callable, pvals_in: list[PartialVal]
   return jaxpr, pvals_out, consts
 
 
-# Next we need to implement `PartialEvalTrace` and its `PartialEvalTracer`. This
-# interpreter will build a jaxpr on the fly while tracking data dependencies. To
-# do so, it builds a bipartite directed acyclic graph (DAG) between
-# `PartialEvalTracer` nodes, representing staged-out values, and `JaxprRecipe`
-# nodes, representing formulas for how to compute some values from others. One
-# kind of recipe is a `JaxprEqnRecipe`, corresponding to a `JaxprEqn`'s
-# primitive application, but we also have recipe types for constants and lambda
-# binders:
+# 다음으로 `PartialEvalTrace`와 그 `PartialEvalTracer`를 구현해야 합니다. 이 인터프리터는 데이터 의존성을 추적하면서 즉석에서 jaxpr을 만듭니다. 이를 위해 스테이징된 값을 나타내는 `PartialEvalTracer` 노드와, 어떤 값에서 다른 값을 계산하는 공식을 나타내는 `JaxprRecipe` 노드 사이의 이분 방향 비순환 그래프(bipartite DAG)를 만듭니다. 레시피의 한 종류는 `JaxprEqn`의 프리미티브 적용에 대응하는 `JaxprEqnRecipe`이며, 상수와 람다 바인더를 위한 레시피 타입도 있습니다:
 
 # +
 from weakref import ref, ReferenceType
@@ -2187,25 +1894,11 @@ class PartialEvalTracer(Tracer):
     return self
 
 
-# The `PartialEvalTrace` contains the logic for constructing the graph of
-# `JaxprRecipe`s and `PartialEvalTracer`s. Each argument corresponds to a
-# `LambdaBindingRecipe` leaf node, and each constant is a `ConstRecipe` leaf
-# node holding a reference to the constant. All other tracers and recipes come
-# from `process_primitive`, which forms tracers with `JaxprEqnRecipe`s.
+# `PartialEvalTrace`에는 `JaxprRecipe`와 `PartialEvalTracer`의 그래프를 구성하는 로직이 들어 있습니다. 각 인자는 `LambdaBindingRecipe` 리프 노드에 대응하고, 각 상수는 상수에 대한 참조를 가진 `ConstRecipe` 리프 노드입니다. 그 밖의 트레이서와 레시피는 모두 `process_primitive`에서 나오며, 이 메서드는 `JaxprEqnRecipe`를 가진 트레이서를 만듭니다.
 #
-# For most primitives, the `process_primitive` logic is straightforward: if all
-# inputs are known then we can bind the primitive on the known values
-# (evaluating it in Python) and avoid forming tracers corresponding to the
-# output. If instead any input is unknown then we instead stage out into a
-# `JaxprEqnRecipe` representing the primitive application. To build the tracers
-# representing unknown outputs, we need avals, which we get from the abstract
-# eval rules. (Notice that tracers reference `JaxprEqnRecipe`s, and
-# `JaxprEqnRecipe`s reference tracers; we avoid circular garbage by using
-# `weakref`s.)
+# 대부분의 프리미티브에서 `process_primitive` 로직은 간단합니다. 모든 입력이 알려져 있으면 알려진 값에 프리미티브를 바인딩하여(Python에서 평가하여) 출력에 대응하는 트레이서를 만들지 않아도 됩니다. 알려지지 않은 입력이 하나라도 있으면 프리미티브 적용을 나타내는 `JaxprEqnRecipe`로 스테이징합니다. 알려지지 않은 출력을 나타내는 트레이서를 만들려면 aval이 필요한데, 이는 추상 평가 규칙에서 얻습니다. (트레이서가 `JaxprEqnRecipe`를 참조하고 `JaxprEqnRecipe`가 트레이서를 참조한다는 점에 주목하세요. `weakref`를 사용해 순환 가비지를 피합니다.)
 #
-# That `process_primitive` logic applies to most primitives, but `xla_call_p`
-# requires recursive treatment. So we special-case its rule in a
-# `partial_eval_rules` dict.
+# 이 `process_primitive` 로직은 대부분의 프리미티브에 적용되지만, `xla_call_p`는 재귀적으로 처리해야 합니다. 그래서 `partial_eval_rules` 딕셔너리에 특별 규칙을 둡니다.
 
 # +
 class PartialEvalTrace(Trace):
@@ -2243,9 +1936,7 @@ partial_eval_rules = {}
 
 # -
 
-# Now that we can build graph representations of jaxprs with `PartialEvalTrace`,
-# we need a mechanism to convert the graph representation to a standard jaxpr.
-# The jaxpr corresponds to a topological sort of the graph.
+# 이제 `PartialEvalTrace`로 jaxpr의 그래프 표현을 만들 수 있으니, 그래프 표현을 표준 jaxpr로 변환하는 메커니즘이 필요합니다. jaxpr은 그래프의 위상 정렬에 해당합니다.
 
 # +
 def tracers_to_jaxpr(tracers_in: list[PartialEvalTracer],
@@ -2338,24 +2029,20 @@ def check_toposort(nodes: list[Any], parents: Callable[[Any], list[Any]]):
 
 # -
 
-# Now we can linearize!
+# 이제 선형화를 할 수 있습니다!
 
 y, sin_lin = linearize(sin, 3.)
 print(y, sin(3.))
 print(sin_lin(1.), cos(3.))
 
 
-# To handle `linearize`-of-`jit`, we still need to write a partial evaluation
-# rule for `xla_call_p`. Other than tracer bookkeeping, the main task is to
-# perform partial evaluation of a jaxpr, 'unzipping' it into two jaxprs.
+# `linearize`-of-`jit`을 처리하려면 `xla_call_p`의 부분 평가 규칙도 작성해야 합니다. 트레이서를 관리하는 일을 제외하면, 주된 작업은 jaxpr에 부분 평가를 수행하여 두 개의 jaxpr로 '분리하는' 것입니다.
 #
-# There are actually two rules to write: one for trace-time partial evaluation,
-# which we'll call `xla_call_partial_eval`, and one for partial evaluation of
-# jaxprs, which we'll call `xla_call_peval_eqn`.
+# 실제로 작성해야 할 규칙은 두 개입니다. 하나는 트레이싱 시점의 부분 평가를 위한 규칙으로 `xla_call_partial_eval`이라고 부르고, 다른 하나는 jaxpr의 부분 평가를 위한 규칙으로 `xla_call_peval_eqn`이라고 부르겠습니다.
 
 # +
 def xla_call_partial_eval(trace, tracers, *, jaxpr, num_consts):
-  del num_consts  # Unused
+  del num_consts  # 사용하지 않음
   in_unknowns = [not t.pval.is_known for t in tracers]
   jaxpr1, jaxpr2, out_unknowns, num_res = partial_eval_jaxpr(jaxpr, in_unknowns)
   known_tracers, unknown_tracers = partition_list(in_unknowns, tracers)
@@ -2459,7 +2146,7 @@ partial_eval_jaxpr_rules[xla_call_p] = xla_call_peval_eqn
 
 # -
 
-# With that, we can compose `linearize` and `jit` however we like:
+# 이것으로 `linearize`와 `jit`을 원하는 대로 조합할 수 있습니다:
 
 # +
 @jit
@@ -2491,19 +2178,16 @@ print(y, y_dot)
 
 # -
 
-# ### `vjp` and `grad`
+# ### `vjp`와 `grad`
 #
-# The `vjp` transformation works a lot like linearize. Its type signature is
-# analogous:
+# `vjp` 변환은 linearize와 매우 비슷하게 동작합니다. 타입 시그니처도 비슷합니다:
 #
 # ```
 # linearize : (a -> b) -> a -> (b, T a -o T b)
 # vjp       : (a -> b) -> a -> (b, T b -o T a)
 # ```
 #
-# The only difference is that we transpose the linear part of the computation
-# before returning it, so that it goes from type `T a -o T b` to type `T b -o T
-# a`. That is, we'll implement `vjp` as, essentially,
+# 유일한 차이는 계산의 선형 부분을 반환하기 전에 전치하여, 타입이 `T a -o T b`에서 `T b -o T a`로 바뀐다는 점입니다. 즉, 본질적으로 `vjp`를 다음과 같이 구현합니다.
 #
 # ```
 # def vjp(f, x):
@@ -2512,8 +2196,7 @@ print(y, y_dot)
 #   return y, f_vjp
 # ```
 #
-# Since we have the linear computation as a jaxpr, not just a Python callable,
-# we can implement the transpose transformation as a jaxpr interpreter.
+# 선형 계산이 단순한 Python 호출 가능 객체가 아니라 jaxpr로 있으므로, 전치 변환을 jaxpr 인터프리터로 구현할 수 있습니다.
 
 # +
 def vjp_flat(f, *primals_in):
@@ -2523,7 +2206,7 @@ def vjp_flat(f, *primals_in):
   def f_jvp(*primals_tangents_in):
     primals_out, tangents_out = jvp(f, *split_half(primals_tangents_in))
     return [*primals_out, *tangents_out]
-  jaxpr, pvals_out, consts = partial_eval_flat(f_jvp, pvals_in)  # linearize
+  jaxpr, pvals_out, consts = partial_eval_flat(f_jvp, pvals_in)  # 선형화
   primal_pvals, _ = split_half(pvals_out)
   assert all(pval.is_known for pval in primal_pvals)
   primals_out = [pval.const for pval in primal_pvals]
@@ -2554,20 +2237,12 @@ register_pytree_node(UndefPrimal,
 
 # -
 
-# We use `UndefPrimal` instances to indicate which arguments with respect to
-# which we want to transpose. These arise because in general, being explicit
-# about closed-over values, we want to transpose functions of type
-# `a -> b -o c` to functions of type `a -> c -o b`. Even more generally, the
-# inputs with respect to which the function is linear could be scattered through
-# the argument list. So we indicate the linear positions using `UndefPrimal`.
-# We register `UndefPrimal` as a pytree node because the pytree mechanism gives
-# a handy way to prune these placeholders out of argument lists.
+# 어떤 인자에 대해 전치할지는 `UndefPrimal` 인스턴스로 나타냅니다. 이런 인스턴스가 필요한 이유는, 클로저로 캡처된 값을 명시적으로 다룰 때 일반적으로 `a -> b -o c` 타입의 함수를 `a -> c -o b` 타입의 함수로 전치하고자 하기 때문입니다. 더 일반적으로는 함수가 선형인 입력이 인자 목록 여기저기에 흩어져 있을 수 있습니다. 그래서 `UndefPrimal`로 선형인 위치를 표시합니다. `UndefPrimal`을 pytree 노드로 등록하는 이유는, pytree 메커니즘을 사용하면 인자 목록에서 이런 플레이스홀더를 손쉽게 제거할 수 있기 때문입니다.
 #
-# Next, we can write `eval_jaxpr_transposed`, along with transpose rules for
-# all primitives which can be linear in at least one argument:
+# 다음으로 `eval_jaxpr_transposed`와, 적어도 하나의 인자에 대해 선형일 수 있는 모든 프리미티브의 전치 규칙을 작성합니다:
 
 # +
-# NB: the analogous function in JAX is called 'backward_pass'
+# 참고: JAX에서 이에 해당하는 함수의 이름은 'backward_pass'입니다
 def eval_jaxpr_transposed(jaxpr: Jaxpr, args: list[Any], cotangents: list[Any]
                           ) -> list[Any]:
   primal_env: dict[Var, Any] = {}
@@ -2626,7 +2301,7 @@ def reduce_sum_transpose_rule(cts, x, *, axis):
 transpose_rules[reduce_sum_p] = reduce_sum_transpose_rule
 
 def xla_call_transpose_rule(cts, *invals, jaxpr, num_consts):
-  del num_consts  # Unused
+  del num_consts  # 사용하지 않음
   undef_primals = [type(x) is UndefPrimal for x in invals]
   transposed_jaxpr, new_consts = transpose_jaxpr(jaxpr, tuple(undef_primals))
   residuals, _ = partition_list(undef_primals, invals)
@@ -2649,7 +2324,7 @@ def transpose_jaxpr(jaxpr: Jaxpr, undef_primals: tuple[bool, ...]
 
 # -
 
-# Now that we can linearize and transpose, we can finally write `grad`:
+# 이제 선형화와 전치를 할 수 있으니 드디어 `grad`를 작성할 수 있습니다:
 
 def grad(f):
   def gradfun(x, *xs):
@@ -2689,10 +2364,10 @@ print(grad(f)(3.))
 
 # -
 
-# Here's something of a compositionality stress test:
+# 다음은 조합 가능성에 대한 일종의 스트레스 테스트입니다:
 
 # +
-# from core_test.py fun_with_nested_calls_2
+# core_test.py의 fun_with_nested_calls_2에서 가져옴
 def foo(x):
   @jit
   def bar(y):
@@ -2735,24 +2410,15 @@ assert_allclose(hess1, hess2, hess3, hess4, hess5, hess6, hess7)
 
 # -
 
-# ## Part 5: the control flow primitives `cond`
+# ## 5부: 제어 흐름 프리미티브 `cond`
 #
-# Next we'll add higher-order primitives for staged-out control flow. These
-# resemble `jit` from Part 3, another higher-order primitive, but differ in that
-# they are parameterized by multiple callables rather than just one.
+# 다음으로 스테이징된 제어 흐름을 위한 고차 프리미티브를 추가합니다. 3부의 `jit`도 고차 프리미티브라는 점에서 비슷하지만, 호출 가능 객체를 하나가 아니라 여러 개 매개변수로 받는다는 점이 다릅니다.
 
-# ### Adding `cond`
+# ### `cond` 추가하기
 #
-# We introduce a `cond` primitive to represent conditional application of one
-# function or another inside a jaxpr. We write the type of `cond` as
-# `Bool -> (a -> b) -> (a -> b) -> a -> b`. In words, `cond` takes a boolean
-# representing the predicate and two functions of equal types. Depending on the
-# value of the predicate, it applies one function or the other to its final
-# argument.
+# jaxpr 안에서 두 함수 중 하나를 조건에 따라 적용하는 것을 표현하기 위해 `cond` 프리미티브를 도입합니다. `cond`의 타입은 `Bool -> (a -> b) -> (a -> b) -> a -> b`로 씁니다. 말로 풀어 보면, `cond`는 조건을 나타내는 불리언 값 하나와 타입이 같은 함수 두 개를 받습니다. 그리고 조건 값에 따라 두 함수 중 하나를 마지막 인자에 적용합니다.
 #
-# In Python, we represent it as a function which itself takes two functions as
-# arguments. As with `jit`, the first step is to call `make_jaxpr` on its
-# callable arguments to turn them into jaxprs:
+# Python에서는 두 함수를 인자로 받는 함수로 이를 표현합니다. `jit`과 마찬가지로 첫 단계는 호출 가능 객체 인자에 `make_jaxpr`을 호출하여 jaxpr로 바꾸는 것입니다:
 
 # +
 def cond(pred, true_fn, false_fn, *operands):
@@ -2786,16 +2452,9 @@ def bind_cond(pred, *args, true_jaxpr, false_jaxpr):
 
 # -
 
-# We require `true_jaxpr` and `false_jaxpr` to have the same type, but because
-# they might close over different constants (and because jaxprs can only
-# represent closed terms, i.e. can't have free variables and are instead
-# closure-converted) we need to use the helper `_join_jaxpr_consts` to make
-# consistent the input binder lists of the two jaxprs. (To be more economical we
-# could try to identify pairs of constants with the same shapes, but instead we
-# just concatenate the lists of constants.)
+# `true_jaxpr`과 `false_jaxpr`은 타입이 같아야 합니다. 하지만 서로 다른 상수를 클로저로 캡처했을 수 있으므로(그리고 jaxpr은 닫힌 항만 나타낼 수 있어서, 자유 변수를 가질 수 없고 대신 클로저 변환되기 때문에) 도우미 함수 `_join_jaxpr_consts`를 사용해 두 jaxpr의 입력 바인더 리스트를 일치시켜야 합니다. (더 절약하려면 형태가 같은 상수 쌍을 찾아볼 수도 있지만, 여기서는 그냥 상수 리스트를 이어 붙입니다.)
 #
-# Next we can turn to adding interpreter rules for `cond`. Its evaluation rule
-# is simple:
+# 다음으로 `cond`의 인터프리터 규칙을 추가합니다. 평가 규칙은 간단합니다:
 
 def cond_impl(pred, *operands, true_jaxpr, false_jaxpr):
   if pred:
@@ -2808,9 +2467,7 @@ out = cond(True, lambda: 3, lambda: 4)
 print(out)
 
 
-# For its JVP and vmap rules, we only need to call the same `jvp_jaxpr` and
-# `vmap_jaxpr` utilities we created for `jit`, followed by another pass of
-# `_join_jaxpr_consts`:
+# JVP 규칙과 vmap 규칙은 `jit`에서 만든 것과 같은 `jvp_jaxpr`과 `vmap_jaxpr` 유틸리티를 호출한 다음 `_join_jaxpr_consts`를 한 번 더 적용하기만 하면 됩니다:
 
 def cond_jvp_rule(primals, tangents, *, true_jaxpr, false_jaxpr):
   pred, *primals = primals
@@ -2849,16 +2506,9 @@ out = vmap(lambda x: cond(True, lambda: x + 1., lambda: 0.), (0,))(xs)
 print(out)
 
 
-# Notice that we're not currently supporting the case where the predicate value
-# itself is batched. In mainline JAX, we handle this case by transforming the
-# conditional to a [select primitive](https://docs.jax.dev/en/latest/_autosummary/jax.lax.select.html).
-# That transformation is semantically correct so long as `true_fun` and
-# `false_fun` do not involve any side-effecting primitives.
+# 현재는 조건 값 자체가 배치인 경우를 지원하지 않는다는 점에 유의하세요. 실제 JAX에서는 조건문을 [select 프리미티브](https://docs.jax.dev/en/latest/_autosummary/jax.lax.select.html)로 변환하여 이 경우를 처리합니다. `true_fun`과 `false_fun`이 부수 효과가 있는 프리미티브를 포함하지 않는 한 이 변환은 의미상 올바릅니다.
 #
-# Another thing not represented here, but present in the mainline JAX, is that
-# applying transformations to two jaxprs of equal type might result in jaxprs of
-# different types. For example, applying the mainline JAX version of
-# `vmap_jaxpr` to the identity-function jaxpr
+# 여기에는 나타나지 않지만 실제 JAX에 있는 또 다른 점은, 타입이 같은 두 jaxpr에 변환을 적용한 결과가 서로 다른 타입의 jaxpr이 될 수 있다는 것입니다. 예를 들어 실제 JAX 버전의 `vmap_jaxpr`을 다음 항등 함수 jaxpr에 적용하면
 #
 # ```
 # { lambda a:float32[] .
@@ -2866,9 +2516,7 @@ print(out)
 #   in ( a ) }
 # ```
 #
-# would result in a jaxpr with a batched output, of type
-# `[float32[10]] -> [float32[10]]` if the batch size were 10, while applying it
-# to the zero-function jaxpr
+# 배치 크기가 10일 때 `[float32[10]] -> [float32[10]]` 타입의, 출력이 배치 처리된 jaxpr이 됩니다. 반면 다음 영함수 jaxpr에 적용하면
 #
 # ```
 # { lambda a:float32[] .
@@ -2876,14 +2524,9 @@ print(out)
 #   in ( 0. ) }
 # ```
 #
-# would result in a jaxpr with an unbatched output, of type
-# `[float32[10]] -> [float32[]]`. This is an optimization, aimed at not batching
-# values unnecessarily. But it means that in `cond` we'd need an extra step of
-# joining the two transformed jaxprs to have consistent output types. We don't
-# need this step here because we chose `vmap_jaxpr` always to batch all outputs
-# over the leading axis.
+# `[float32[10]] -> [float32[]]` 타입의, 출력이 배치 처리되지 않은 jaxpr이 됩니다. 이는 불필요하게 값을 배치 처리하지 않기 위한 최적화입니다. 하지만 그 때문에 `cond`에서는 변환된 두 jaxpr의 출력 타입이 일치하도록 합치는 단계가 추가로 필요합니다. 여기서는 `vmap_jaxpr`이 항상 모든 출력을 선행 축으로 배치 처리하게 했으므로 이 단계가 필요 없습니다.
 
-# Next we can turn to abstract evaluation and XLA lowering rules:
+# 다음은 추상 평가 규칙과 XLA 로우어링 규칙입니다:
 
 # +
 def cond_abstract_eval(pred_type, *in_types, true_jaxpr, false_jaxpr):
@@ -2897,7 +2540,7 @@ def cond_abstract_eval(pred_type, *in_types, true_jaxpr, false_jaxpr):
 abstract_eval_rules[cond_p] = cond_abstract_eval
 
 def cond_translation(c, in_avals, out_avals, in_vals, *, true_jaxpr, false_jaxpr):
-  del in_avals  # Unused
+  del in_avals  # 사용하지 않음
   pred, *in_vals = in_vals
 
   op = hlo.IfOp([aval_to_ir_type(aval) for aval in out_avals], pred)
@@ -2914,13 +2557,7 @@ out = jit(lambda: cond(False, lambda: 1, lambda: 2))()
 print(out)
 
 
-# Finally, to support reverse-mode automatic differentiation, we need partial
-# evaluation and transposition rules. For partial evaluation, we need to
-# introduce another jaxpr-munging utility, `_join_jaxpr_res`, to handle the fact
-# that applying partial evaluation to `true_fun` and `false_fun` will in general
-# result in distinct residuals. We use `_join_jaxpr_res` to make the output
-# types of the transformed jaxprs consistent (while `_join_jaxpr_consts` dealt
-# with input types).
+# 마지막으로 역방향 모드 자동 미분을 지원하려면 부분 평가 규칙과 전치 규칙이 필요합니다. 부분 평가를 위해서는 jaxpr을 다루는 유틸리티 `_join_jaxpr_res`를 하나 더 도입해야 합니다. `true_fun`과 `false_fun`에 부분 평가를 적용하면 일반적으로 서로 다른 잔차가 나오기 때문입니다. `_join_jaxpr_res`를 사용해 변환된 jaxpr들의 출력 타입을 일치시킵니다(`_join_jaxpr_consts`는 입력 타입을 다루었습니다).
 
 # +
 def cond_partial_eval(trace, tracers, *, true_jaxpr, false_jaxpr):
@@ -3012,7 +2649,7 @@ out = f_lin(3.14)
 print(out)
 
 
-# Transposition is a fairly straightforward application of `transpose_jaxpr`:
+# 전치는 `transpose_jaxpr`을 비교적 간단하게 적용하면 됩니다:
 
 def cond_transpose_rule(cts, pred, *invals, true_jaxpr, false_jaxpr):
   undef_primals = tuple(type(x) is UndefPrimal for x in invals)
