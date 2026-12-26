@@ -1,64 +1,32 @@
 (numerical-accuracy)=
-# Numerical accuracy
+# 수치 정확도
 
 <!--* freshness: { reviewed: '2026-09-18' } *-->
 
-This document summarizes the accuracy of JAX mathematical functions.
+이 문서는 JAX 수학 함수의 정확도를 정리합니다.
 
-## Methodology and terminology
+## 측정 방법과 용어
 
-- **Units in the Last Place (ULPs)**: Error is measured in ULPs relative to a
-  higher-precision reference: for sub-64-bit types (`bfloat16`, `float16`, and
-  `float32`), reference values are evaluated in double precision (`float64`); for
-  `float64`, reference values are evaluated using {mod}`mpmath` with 100-bit
-  precision. For a target format with $p$ significand bits and normal exponent
-  range $[e_{\min}, e_{\max}]$, $\operatorname{ulp}(r) = 2^{\min(\max(\lfloor \log_2 |r| \rfloor, e_{\min}), e_{\max}) - (p - 1)}$.
-  A bound of $0.5$ ULP is a correctly rounded result.
-  - **Overflow and Infinity**: Reference values at or beyond the
-    round-to-nearest-even overflow threshold $2^{e_{\max} + 1} - \frac{1}{2}\operatorname{ulp}(\text{max\_float})$
-    are treated as overflowing to $\pm\infty$, so a computed $\pm\infty$ has
-    $0$ ULP error. When the reference value is finite in or above the top normal
-    binade ($|r| \ge 2^{e_{\max}}$) and the computed result has the same sign,
-    rounding across the overflow threshold (either a computed $\pm\infty$ just
-    below the threshold, or a finite result such as $\pm\text{max\_float}$ at or
-    above the threshold) is measured continuously by placing $\pm\infty$ at
-    $\pm 2^{e_{\max} + 1} = \pm(\text{max\_float} + 1\text{ ULP})$.
-- **Exhaustive vs. Sampled Testing**:
-  - For 16-bit types (`bfloat16`, `float16`) and unary operations on 32-bit
-    types (`float32`), bounds are verified by exhaustive testing across all
-    bit patterns (up to $2^{32}$ inputs).
-  - For binary operations on `float32` and all operations on `float64`, bounds
-    are estimated by testing a sample of inputs: values at and near special
-    points (such as 0, $\pm 1$, $\pm\infty$, subnormal/normal boundaries, poles,
-    and approximation thresholds) along with random floating-point values drawn
-    across all exponents. Because sampling cannot guarantee hitting the
-    worst-case input, these values are empirical bounds on the maximum error.
-- **Flush-To-Zero (FTZ) and Subnormals**: On GPU and for `float16` across all
-  platforms, gradual underflow is preserved by default (`ftz=False`). On CPU and
-  TPU, subnormal floating-point inputs and outputs ($|v| < 2^{e_{\min}}$) for
-  `bfloat16`, `float32`, and `float64` are typically flushed to zero by default
-  (`ftz=True`).
-  - When gradual underflow is preserved (`ftz=False`), subnormal values are
-    measured on the standard number line against the subnormal quantum
-    $\operatorname{ulp}_{\text{tiny}} = 2^{e_{\min} - (p - 1)}$.
-  - When outputs flush to zero (`ftz=True`), any pair of values with both
-    $|c| < 2^{e_{\min}}$ and $|r| < 2^{e_{\min}}$ has $0$ ULP error, and
-    distances that cross the subnormal region contract the unrepresentable
-    interval $[-(2^{e_{\min}} - \operatorname{ulp}_{\text{tiny}}), +(2^{e_{\min}} - \operatorname{ulp}_{\text{tiny}})]$
-    to $0$ so that the adjacent FTZ-representable values $(-2^{e_{\min}}, 0.0, +2^{e_{\min}})$
-    are spaced $1$ ULP apart rather than incurring an artificial $(2^{p-1} - 1)$-ULP gap.
-- **Hardware Platforms**:
+- **마지막 자리 단위(Units in the Last Place, ULP)**: 오차는 더 높은 정밀도의 기준값과 비교해 ULP 단위로 측정합니다. 64비트 미만 타입(`bfloat16`, `float16`, `float32`)의 기준값은 배정밀도(`float64`)로 계산하고, `float64`의 기준값은 {mod}`mpmath`를 사용해 100비트 정밀도로 계산합니다. 유효숫자(significand)가 $p$비트이고 정규(normal) 지수 범위가 $[e_{\min}, e_{\max}]$인 대상 형식에서 $\operatorname{ulp}(r) = 2^{\min(\max(\lfloor \log_2 |r| \rfloor, e_{\min}), e_{\max}) - (p - 1)}$입니다. 오차 상한이 $0.5$ ULP이면 올바르게 반올림된(correctly rounded) 결과입니다.
+  - **오버플로와 무한대**: 기준값이 최근접 짝수 반올림(round-to-nearest-even)의 오버플로 임계값 $2^{e_{\max} + 1} - \frac{1}{2}\operatorname{ulp}(\text{max\_float})$ 이상이면 $\pm\infty$로 오버플로하는 것으로 간주하므로, 계산 결과가 $\pm\infty$이면 오차는 $0$ ULP입니다. 기준값이 유한하면서 최상위 정규 이진 구간(binade) 이상이고($|r| \ge 2^{e_{\max}}$) 계산 결과의 부호가 기준값과 같을 때, 오버플로 임계값을 넘나드는 반올림(임계값 바로 아래에서 $\pm\infty$가 계산되거나, 임계값 이상에서 $\pm\text{max\_float}$ 같은 유한한 결과가 계산되는 경우)은 $\pm\infty$를 $\pm 2^{e_{\max} + 1} = \pm(\text{max\_float} + 1\text{ ULP})$ 위치에 두고 연속적으로 측정합니다.
+- **전수 테스트와 표본 테스트**:
+  - 16비트 타입(`bfloat16`, `float16`)과 32비트 타입(`float32`)의 단항 연산은 모든 비트 패턴(최대 $2^{32}$개 입력)에 대한 전수 테스트로 상한을 검증합니다.
+  - `float32`의 이항 연산과 `float64`의 모든 연산은 입력 표본을 테스트해 상한을 추정합니다. 표본은 특수한 지점(0, $\pm 1$, $\pm\infty$, 비정규/정규 경계, 극점, 근사 임계값 등)과 그 근처의 값, 그리고 모든 지수에 걸쳐 뽑은 무작위 부동소수점 값으로 이루어집니다. 표본 추출로는 최악의 입력을 반드시 찾아낸다고 보장할 수 없으므로, 이 값들은 최대 오차에 대한 경험적 상한입니다.
+- **0으로 플러시(Flush-To-Zero, FTZ)와 비정규(subnormal) 값**: GPU에서, 그리고 모든 플랫폼의 `float16`에서는 기본적으로 점진적 언더플로(gradual underflow)가 유지됩니다(`ftz=False`). CPU와 TPU에서는 `bfloat16`, `float32`, `float64`의 비정규 부동소수점 입력과 출력($|v| < 2^{e_{\min}}$)이 보통 기본적으로 0으로 플러시됩니다(`ftz=True`).
+  - 점진적 언더플로가 유지될 때(`ftz=False`) 비정규 값은 표준 수직선 위에서 비정규 양자 $\operatorname{ulp}_{\text{tiny}} = 2^{e_{\min} - (p - 1)}$을 기준으로 측정합니다.
+  - 출력이 0으로 플러시될 때(`ftz=True`) $|c| < 2^{e_{\min}}$이고 $|r| < 2^{e_{\min}}$인 값의 쌍은 모두 오차가 $0$ ULP입니다. 또한 비정규 영역을 가로지르는 거리는 표현할 수 없는 구간 $[-(2^{e_{\min}} - \operatorname{ulp}_{\text{tiny}}), +(2^{e_{\min}} - \operatorname{ulp}_{\text{tiny}})]$을 $0$으로 축소합니다. 그래서 FTZ에서 표현할 수 있는 인접한 값 $(-2^{e_{\min}}, 0.0, +2^{e_{\min}})$은 인위적인 $(2^{p-1} - 1)$ ULP 간극이 생기는 대신 서로 $1$ ULP 간격으로 놓입니다.
+- **하드웨어 플랫폼**:
   - **CPU**: x86_64.
-  - **NVIDIA GPU**: H100 and B200.
-  - **TPU**: TPU v2–v5e, TPU v5p, TPU v6e, and TPU 7x.
+  - **NVIDIA GPU**: H100 및 B200.
+  - **TPU**: TPU v2–v5e, TPU v5p, TPU v6e, TPU 7x.
 
 ---
 
-## `bfloat16` accuracy
+## `bfloat16` 정확도
 
-Maximum error in units in the last place (ULPs) for `bfloat16`:
+`bfloat16`의 최대 오차(마지막 자리 단위, ULP):
 
-| Function | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x |
+| 함수 | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | {func}`~jax.lax.acos` | 0.5 | 0.5 | 0.5 | 0.5 | 0.5 | 0.5 |
 | {func}`~jax.lax.acosh` | 2.0 | 0.5 | 1.0 | 1.0 | 1.0 | 1.0 |
@@ -121,11 +89,11 @@ Maximum error in units in the last place (ULPs) for `bfloat16`:
 
 ---
 
-## `float16` accuracy
+## `float16` 정확도
 
-Maximum error in units in the last place (ULPs) for `float16`:
+`float16`의 최대 오차(마지막 자리 단위, ULP):
 
-| Function | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x |
+| 함수 | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | {func}`~jax.lax.acos` | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
 | {func}`~jax.lax.acosh` | 2.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
@@ -187,11 +155,11 @@ Maximum error in units in the last place (ULPs) for `float16`:
 
 ---
 
-## `float32` accuracy
+## `float32` 정확도
 
-Maximum error in units in the last place (ULPs) for `float32`:
+`float32`의 최대 오차(마지막 자리 단위, ULP):
 
-| Function | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x | Notes |
+| 함수 | CPU | NVIDIA GPU | TPU v2–v5e | TPU v5p | TPU v6e | TPU 7x | 비고 |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---|
 | {func}`~jax.lax.acos` | 1.0 | 1.5 | 1.0 | 1.0 | 1.0 | 1.0 | |
 | {func}`~jax.lax.acosh` | 3.5 | 2.5 | 4031.0 | 61.0 | 4.5 | 5.0 | |
@@ -199,7 +167,7 @@ Maximum error in units in the last place (ULPs) for `float32`:
 | {func}`~jax.lax.asin` | 1.0 | 1.5 | 1.0 | 1.0 | 1.0 | 1.0 | |
 | {func}`~jax.lax.asinh` | 2.0 | 2.0 | 4034.5 | 62.5 | 3.5 | 3.5 | |
 | {func}`~jax.lax.asinpi` | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | |
-| {func}`~jax.lax.atan` | 4.0–5.5 | 1.5 | 2.5 | 2.5 | 2.5 | 2.5 | CPU bound depends on AMD vs Intel |
+| {func}`~jax.lax.atan` | 4.0–5.5 | 1.5 | 2.5 | 2.5 | 2.5 | 2.5 | CPU 상한은 AMD와 Intel에 따라 다름 |
 | {func}`~jax.lax.atan2` | 0.5 | 3.0 | 3.5 | 3.5 | 3.5 | 3.5 | |
 | {func}`~jax.lax.atan2pi` | 2.0 | 3.0 | 3.5 | 3.0 | 3.0 | 3.0 | |
 | {func}`~jax.lax.atanh` | 2.0 | 3.5 | 2183.5 | 43.0 | 3.5 | 3.5 | |
@@ -256,18 +224,16 @@ Maximum error in units in the last place (ULPs) for `float32`:
 
 ---
 
-## `float64` accuracy
+## `float64` 정확도
 
-Maximum error in units in the last place (ULPs) for `float64`.
+`float64`의 최대 오차(마지막 자리 단위, ULP)입니다.
 
 ```{note}
-While bounds for 16-bit types and unary float32 operations are exhaustive, for
-binary float32 operations and float64 these are empirical bounds.
-The table below has no TPU column. On TPU, XLA emulates float64 values via a
-double-float representation; see {ref}`tpu-float64`.
+16비트 타입과 float32 단항 연산의 상한은 전수 테스트로 구한 값이지만, float32 이항 연산과 float64의 상한은 경험적 상한입니다.
+아래 표에는 TPU 열이 없습니다. TPU에서는 XLA가 double-float 표현으로 float64 값을 에뮬레이션합니다. {ref}`tpu-float64`를 참고하세요.
 ```
 
-| Function | CPU | NVIDIA GPU |
+| 함수 | CPU | NVIDIA GPU |
 |:---|:---:|:---:|
 | {func}`~jax.lax.acos` | 1.5 | 2.0 |
 | {func}`~jax.lax.acosh` | 3.5 | 3.0 |
@@ -327,40 +293,13 @@ double-float representation; see {ref}`tpu-float64`.
 | {func}`~jax.scipy.special.ndtri_exp` | 2.5 | 2.5 |
 
 (tpu-float64)=
-### `float64` on TPU
+### TPU의 `float64`
 
-TPUs have no native IEEE binary64 hardware. With `jax_enable_x64` enabled,
-XLA emulates `float64` on TPU using a pair of `float32` values representing an
-unevaluated sum `hi + lo` (a double-float representation, known in XLA as
-`ef57`): `hi = float32(x)` rounded to nearest-even, and
-`lo = float32(x - float64(hi))`. The same representation is used for the real
-and imaginary components of `complex128` (whereas `int64` and `uint64` use
-exact 64-bit integer emulation).
+TPU에는 IEEE binary64를 네이티브로 지원하는 하드웨어가 없습니다. `jax_enable_x64`를 활성화하면 XLA는 TPU에서 `float32` 값 한 쌍을 사용해 `float64`를 에뮬레이션합니다. 이 쌍은 계산하지 않은 합 `hi + lo`를 나타냅니다(double-float 표현이며, XLA에서는 `ef57`이라고 합니다). 여기서 `hi = float32(x)`는 최근접 짝수로 반올림한 값이고 `lo = float32(x - float64(hi))`입니다. `complex128`의 실수부와 허수부에도 같은 표현을 사용합니다(반면 `int64`와 `uint64`는 정확한 64비트 정수 에뮬레이션을 사용합니다).
 
-This representation has several numerical differences from IEEE binary64:
+이 표현은 IEEE binary64와 수치적으로 몇 가지 차이가 있습니다:
 
-- **Precision**: For normal values well inside the `float32` exponent range,
-  `hi` provides 24 significand bits and `lo` (including its sign bit) provides
-  at least 25 additional bits, so a stored value retains at least 49
-  significand bits (compared to 53 for IEEE binary64). Emulated arithmetic
-  operations (such as addition, subtraction, multiplication, division, and
-  matrix multiplication) are generally accurate to roughly 48 bits or fewer,
-  depending on the operation.
-- **Exponent range and flush-to-zero**: Both `hi` and `lo` use the 8-bit
-  `float32` exponent rather than the 11-bit binary64 exponent, limiting the
-  finite range to roughly $3.4 \times 10^{38}$: values above the `float32`
-  maximum overflow to `inf` on transfer (e.g., `1e300` becomes `inf`), and
-  values below the `float32` normal minimum ($2^{-126} \approx 1.18 \times
-  10^{-38}$) flush to `0.0` during TPU arithmetic (e.g., `1e-300` becomes
-  `0.0`). Because TPU `float32` arithmetic flushes subnormals to zero and
-  $|\text{lo}| \le 2^{-24}|\text{hi}|$, `lo` flushes to zero for magnitudes
-  below $2^{-102} \approx 2 \times 10^{-31}$, reducing effective precision to
-  `float32` (24 bits) for small magnitudes.
-- **Overflow behavior**: Overflow in emulated `float64` arithmetic is not
-  guaranteed to follow IEEE overflow-to-infinity semantics and depends on the
-  operation. In particular, overflowing addition, subtraction, or
-  multiplication (and some products very close to the `float32` maximum) can
-  produce `nan` rather than `inf`.
-- **`finfo`**: {func}`jax.numpy.finfo` describes the nominal dtype, not the
-  device. `jnp.finfo(jnp.float64)` reports IEEE binary64 limits on every
-  backend, including TPU.
+- **정밀도**: `float32` 지수 범위 안쪽에 충분히 들어오는 정규 값에서는 `hi`가 유효숫자 24비트를 제공하고 `lo`가 (부호 비트를 포함해) 최소 25비트를 추가로 제공합니다. 따라서 저장된 값은 유효숫자를 최소 49비트 유지합니다(IEEE binary64는 53비트입니다). 에뮬레이션된 산술 연산(덧셈, 뺄셈, 곱셈, 나눗셈, 행렬 곱셈 등)의 정확도는 연산에 따라 다르지만 일반적으로 대략 48비트 이하입니다.
+- **지수 범위와 0으로 플러시**: `hi`와 `lo`는 모두 11비트 binary64 지수가 아니라 8비트 `float32` 지수를 사용하므로, 유한한 값의 범위가 대략 $3.4 \times 10^{38}$으로 제한됩니다. `float32` 최댓값보다 큰 값은 전송할 때 `inf`로 오버플로하고(예: `1e300`은 `inf`가 됩니다), `float32` 정규 최솟값($2^{-126} \approx 1.18 \times 10^{-38}$)보다 작은 값은 TPU 산술 연산 중에 `0.0`으로 플러시됩니다(예: `1e-300`은 `0.0`이 됩니다). TPU의 `float32` 산술은 비정규 값을 0으로 플러시하고 $|\text{lo}| \le 2^{-24}|\text{hi}|$이므로, 크기가 $2^{-102} \approx 2 \times 10^{-31}$보다 작으면 `lo`가 0으로 플러시되어 작은 값의 실질적인 정밀도는 `float32` 수준(24비트)으로 떨어집니다.
+- **오버플로 동작**: 에뮬레이션된 `float64` 산술의 오버플로는 결과가 무한대가 되는 IEEE 의미론을 따른다고 보장되지 않으며, 연산에 따라 다릅니다. 특히 덧셈, 뺄셈, 곱셈에서 오버플로가 발생하면(그리고 `float32` 최댓값에 아주 가까운 일부 곱셈에서는) `inf`가 아니라 `nan`이 나올 수 있습니다.
+- **`finfo`**: {func}`jax.numpy.finfo`는 장치가 아니라 명목상의 dtype을 설명합니다. `jnp.finfo(jnp.float64)`는 TPU를 포함한 모든 백엔드에서 IEEE binary64의 한계값을 보고합니다.

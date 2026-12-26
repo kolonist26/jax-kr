@@ -14,18 +14,17 @@ kernelspec:
 
 +++ {"id": "hjM_sV_AepYf"}
 
-# 🔪 JAX - The Sharp Bits 🔪
+# 🔪 JAX의 날카로운 모서리(The Sharp Bits) 🔪
 
 <!--* freshness: { reviewed: '2024-06-03' } *-->
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jax-ml/jax/blob/main/docs/notebooks/Common_Gotchas_in_JAX.ipynb) [![Open in Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://kaggle.com/kernels/welcome?src=https://github.com/jax-ml/jax/blob/main/docs/notebooks/Common_Gotchas_in_JAX.ipynb)
+[![Colab에서 열기](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jax-ml/jax/blob/main/docs/notebooks/Common_Gotchas_in_JAX.ipynb) [![Kaggle에서 열기](https://kaggle.com/static/images/open-in-kaggle.svg)](https://kaggle.com/kernels/welcome?src=https://github.com/jax-ml/jax/blob/main/docs/notebooks/Common_Gotchas_in_JAX.ipynb)
 
 +++ {"id": "4k5PVzEo2uJO"}
 
-When walking about the countryside of Italy, the people will not hesitate to tell you that __JAX__ has [_"una anima di pura programmazione funzionale"_](https://www.sscardapane.it/iaml-backup/jax-intro/).
+이탈리아의 시골길을 거닐다 보면, 사람들은 **JAX**에 [*"una anima di pura programmazione funzionale"*](https://www.sscardapane.it/iaml-backup/jax-intro/)가 있다고 주저 없이 말해 줄 것입니다.
 
-__JAX__ is a language for __expressing__ and __composing__ __transformations__ of numerical programs. __JAX__ is also able to __compile__ numerical programs for CPU or accelerators (GPU/TPU).
-JAX works great for many numerical and scientific programs, but __only if they are written with certain constraints__ that we describe below.
+**JAX**는 수치 프로그램의 **변환**을 **표현**하고 **조합**하기 위한 언어입니다. **JAX**는 수치 프로그램을 CPU나 가속기(GPU/TPU)용으로 **컴파일**할 수도 있습니다. JAX는 많은 수치 및 과학 프로그램에서 훌륭하게 동작하지만, **아래에서 설명하는 특정 제약을 지켜 작성한 경우에만** 그렇습니다.
 
 ```{code-cell} ipython3
 :id: GoK_PCxPeYcy
@@ -40,30 +39,30 @@ import jax.numpy as jnp
 
 +++ {"id": "gX8CZU1g2agP"}
 
-## 🔪 Pure functions
+## 🔪 순수 함수
 
 +++ {"id": "2oHigBkW2dPT"}
 
-JAX transformation and compilation are designed to work only on Python functions that are functionally pure: all the input data is passed through the function parameters, all the results are output through the function results. A pure function will always return the same result if invoked with the same inputs.
+JAX의 변환과 컴파일은 함수적으로 순수한 Python 함수에서만 동작하도록 설계되었습니다. 모든 입력 데이터는 함수의 매개변수로 전달되고, 모든 결과는 함수의 결과로 출력되어야 합니다. 순수 함수는 같은 입력으로 호출하면 항상 같은 결과를 반환합니다.
 
-Here are some examples of functions that are not functionally pure for which JAX behaves differently than the Python interpreter. Note that these behaviors are not guaranteed by the JAX system; the proper way to use JAX is to use it only on functionally pure Python functions.
+다음은 함수적으로 순수하지 않아서 JAX가 Python 인터프리터와 다르게 동작하는 함수의 예입니다. JAX 시스템은 이러한 동작을 보장하지 않는다는 점에 유의하세요. JAX를 올바르게 사용하는 방법은 함수적으로 순수한 Python 함수에만 사용하는 것입니다.
 
 ```{code-cell} ipython3
 :id: A6R-pdcm4u3v
 :outputId: 25dcb191-14d4-4620-bcb2-00492d2f24e1
 
 def impure_print_side_effect(x):
-  print("Executing function")  # This is a side-effect
+  print("Executing function")  # 부수 효과입니다
   return x
 
-# The side-effects appear during the first run
+# 부수 효과는 첫 번째 실행에서 나타납니다
 print ("First call: ", jit(impure_print_side_effect)(4.))
 
-# Subsequent runs with parameters of same type and shape may not show the side-effect
-# This is because JAX now invokes a cached compilation of the function
+# 같은 타입과 형태의 매개변수로 다시 실행하면 부수 효과가 나타나지 않을 수 있습니다
+# 이제 JAX가 캐싱된 컴파일 결과를 호출하기 때문입니다
 print ("Second call: ", jit(impure_print_side_effect)(5.))
 
-# JAX re-runs the Python function when the type or shape of the argument changes
+# 인자의 타입이나 형태가 바뀌면 JAX는 Python 함수를 다시 실행합니다
 print ("Third call, different type: ", jit(impure_print_side_effect)(jnp.array([5.])))
 ```
 
@@ -75,15 +74,15 @@ g = 0.
 def impure_uses_globals(x):
   return x + g
 
-# JAX captures the value of the global during the first run
+# JAX는 첫 번째 실행에서 전역 변수의 값을 캡처합니다
 print ("First call: ", jit(impure_uses_globals)(4.))
-g = 10.  # Update the global
+g = 10.  # 전역 변수를 업데이트합니다
 
-# Subsequent runs may silently use the cached value of the globals
+# 이후의 실행은 아무 경고 없이 캐싱된 전역 변수 값을 사용할 수 있습니다
 print ("Second call: ", jit(impure_uses_globals)(5.))
 
-# JAX re-runs the Python function when the type or shape of the argument changes
-# This will end up reading the latest value of the global
+# 인자의 타입이나 형태가 바뀌면 JAX는 Python 함수를 다시 실행합니다
+# 이때는 전역 변수의 최신 값을 읽게 됩니다
 print ("Third call, different type: ", jit(impure_uses_globals)(jnp.array([4.])))
 ```
 
@@ -97,14 +96,14 @@ def impure_saves_global(x):
   g = x
   return x
 
-# JAX runs once the transformed function with special Traced values for arguments
+# JAX는 인자에 특별한 트레이싱 값을 넣어 변환된 함수를 한 번 실행합니다
 print ("First call: ", jit(impure_saves_global)(4.))
-print ("Saved global: ", g)  # Saved global has an internal JAX value
+print ("Saved global: ", g)  # 저장된 전역 변수에는 JAX 내부 값이 들어 있습니다
 ```
 
 +++ {"id": "Mlc2pQlp6v-9"}
 
-A Python function can be functionally pure even if it actually uses stateful objects internally, as long as it does not read or write external state:
+Python 함수가 내부에서 실제로 상태를 가진 객체를 사용하더라도, 외부 상태를 읽거나 쓰지 않는다면 함수적으로 순수할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: TP-Mqf_862C0
@@ -121,7 +120,7 @@ print(jit(pure_uses_internal_state)(5.))
 
 +++ {"id": "cDpQ5u63Ba_H"}
 
-It is not recommended to use iterators in any JAX function you want to `jit` or in any control-flow primitive. The reason is that an iterator is a python object which introduces state to retrieve the next element. Therefore, it is incompatible with JAX's functional programming model. In the code below, there are some examples of incorrect attempts to use iterators with JAX. Most of them return an error, but some give unexpected results.
+`jit`을 적용하려는 JAX 함수나 제어 흐름 프리미티브에서는 이터레이터를 사용하지 않는 것이 좋습니다. 이터레이터는 다음 원소를 가져오기 위해 상태를 도입하는 Python 객체이므로 JAX의 함수형 프로그래밍 모델과 호환되지 않기 때문입니다. 다음 코드에는 JAX에서 이터레이터를 잘못 사용하는 예가 몇 가지 있습니다. 대부분은 오류를 반환하지만 일부는 예상치 못한 결과를 냅니다.
 
 ```{code-cell} ipython3
 :id: w99WXa6bBa_H
@@ -132,9 +131,9 @@ from jax import make_jaxpr
 
 # lax.fori_loop
 array = jnp.arange(10)
-print(lax.fori_loop(0, 10, lambda i,x: x+array[i], 0)) # expected result 45
+print(lax.fori_loop(0, 10, lambda i,x: x+array[i], 0)) # 예상한 결과 45
 iterator = iter(range(10))
-print(lax.fori_loop(0, 10, lambda i,x: x+next(iterator), 0)) # unexpected result 0
+print(lax.fori_loop(0, 10, lambda i,x: x+next(iterator), 0)) # 예상치 못한 결과 0
 
 # lax.scan
 def func11(arr, extra):
@@ -144,22 +143,22 @@ def func11(arr, extra):
         return (carry + ae1 * ae2 + extra, carry)
     return lax.scan(body, 0., (arr, ones))
 make_jaxpr(func11)(jnp.arange(16), 5.)
-# make_jaxpr(func11)(iter(range(16)), 5.) # throws error
+# make_jaxpr(func11)(iter(range(16)), 5.) # 오류 발생
 
 # lax.cond
 array_operand = jnp.array([0.])
 lax.cond(True, lambda x: x+1, lambda x: x-1, array_operand)
 iter_operand = iter(range(10))
-# lax.cond(True, lambda x: next(x)+1, lambda x: next(x)-1, iter_operand) # throws error
+# lax.cond(True, lambda x: next(x)+1, lambda x: next(x)-1, iter_operand) # 오류 발생
 ```
 
 +++ {"id": "oBdKtkVW8Lha"}
 
-## 🔪 In-place updates
+## 🔪 제자리 업데이트
 
 +++ {"id": "JffAqnEW4JEb"}
 
-In Numpy you're used to doing this:
+NumPy에서는 다음과 같이 하는 데 익숙할 것입니다:
 
 ```{code-cell} ipython3
 :id: om4xV7_84N9j
@@ -169,7 +168,7 @@ numpy_array = np.zeros((3,3), dtype=np.float32)
 print("original array:")
 print(numpy_array)
 
-# In place, mutating update
+# 값을 변경하는 제자리 업데이트
 numpy_array[1, :] = 1.0
 print("updated array:")
 print(numpy_array)
@@ -177,7 +176,7 @@ print(numpy_array)
 
 +++ {"id": "go3L4x3w4-9p"}
 
-If we try to do in-place indexed updating on a `jax.Array`, however, we get an __error__!  (☉_☉)
+하지만 `jax.Array`에 인덱스를 사용한 제자리(in-place) 업데이트를 시도하면 **오류**가 발생합니다!  (☉_☉)
 
 ```{code-cell} ipython3
 :id: iOscaa_GecEK
@@ -193,48 +192,45 @@ If we try to do in-place indexed updating on a `jax.Array`, however, we get an _
 
 jax_array = jnp.zeros((3,3), dtype=jnp.float32)
 
-# In place update of JAX's array will yield an error!
+# JAX 배열을 제자리에서 업데이트하면 오류가 발생합니다!
 jax_array[1, :] = 1.0
 ```
 
-And if we try to do `__iadd__`-style in-place updating, we get __different behavior than NumPy__!  (☉_☉)  (☉_☉)
+그리고 `__iadd__` 방식의 제자리 업데이트를 시도하면 **NumPy와 다르게 동작합니다**!  (☉_☉)  (☉_☉)
 
 ```{code-cell} ipython3
 jax_array = jnp.array([10, 20])
 jax_array_new = jax_array
 jax_array_new += 10
-print(jax_array_new)  # `jax_array_new` is rebound to a new value [20, 30], but...
-print(jax_array)      # the original value is unmodified as [10, 20] !
+print(jax_array_new)  # `jax_array_new`는 새 값 [20, 30]에 다시 바인딩되지만...
+print(jax_array)      # 원래 값은 [10, 20]으로 바뀌지 않습니다!
 
 numpy_array = np.array([10, 20])
 numpy_array_new = numpy_array
 numpy_array_new += 10
-print(numpy_array_new)  # `numpy_array_new is numpy_array`, and it was updated
-print(numpy_array)      # in-place, so both are [20, 30] !
+print(numpy_array_new)  # `numpy_array_new is numpy_array`이고, 제자리에서
+print(numpy_array)      # 업데이트되었으므로 둘 다 [20, 30]입니다!
 ```
 
-That's because NumPy defines `__iadd__` to perform in-place mutation. In
-contrast, `jax.Array` doesn't define an `__iadd__`, so Python treats
-`jax_array_new += 10` as syntactic sugar for `jax_array_new = jax_array_new +
-10`, rebinding the variable without mutating any arrays.
+NumPy는 제자리 변경을 수행하도록 `__iadd__`를 정의하기 때문입니다. 반면 `jax.Array`는 `__iadd__`를 정의하지 않으므로, Python은 `jax_array_new += 10`을 `jax_array_new = jax_array_new + 10`의 문법적 설탕(syntactic sugar)으로 취급합니다. 즉 어떤 배열도 변경하지 않고 변수만 다시 바인딩합니다.
 
 +++ {"id": "7mo76sS25Wco"}
 
-Allowing mutation of variables in-place makes program analysis and transformation difficult. JAX requires that programs are pure functions.
+변수의 제자리 변경을 허용하면 프로그램을 분석하고 변환하기 어려워집니다. JAX는 프로그램이 순수 함수이기를 요구합니다.
 
-Instead, JAX offers a _functional_ array update using the [`.at` property on JAX arrays](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html#jax.numpy.ndarray.at).
+그 대신 JAX는 [JAX 배열의 `.at` 속성](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html#jax.numpy.ndarray.at)을 사용한 *함수형* 배열 업데이트를 제공합니다.
 
 +++ {"id": "hfloZ1QXCS_J"}
 
-️⚠️ inside `jit`'d code and `lax.while_loop` or `lax.fori_loop` the __size__ of slices can't be functions of argument _values_ but only functions of argument _shapes_ -- the slice start indices have no such restriction.  See the below __Control Flow__ Section for more information on this limitation.
+️⚠️ `jit`이 적용된 코드와 `lax.while_loop` 또는 `lax.fori_loop` 안에서 슬라이스의 **크기**는 인자의 *값*에 대한 함수일 수 없고, 인자의 *형태*(shape)에 대한 함수여야만 합니다. 슬라이스의 시작 인덱스에는 이런 제약이 없습니다. 이 제한에 대한 자세한 내용은 아래의 **제어 흐름** 절을 참고하세요.
 
 +++ {"id": "X2Xjjvd-l8NL"}
 
-### Array updates: `x.at[idx].set(y)`
+### 배열 업데이트: `x.at[idx].set(y)`
 
 +++ {"id": "SHLY52KQEiuX"}
 
-For example, the update above can be written as:
+예를 들어 위의 업데이트는 다음과 같이 작성할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: PBGI-HIeCP_s
@@ -247,7 +243,7 @@ print("updated array:\n", updated_array)
 
 +++ {"id": "zUANAw9sCmgu"}
 
-JAX's array update functions, unlike their NumPy versions, operate out-of-place. That is, the updated array is returned as a new array and the original array is not modified by the update.
+NumPy의 업데이트와 달리 JAX의 배열 업데이트 함수는 제자리에서 동작하지 않습니다. 즉 업데이트된 배열은 새 배열로 반환되고, 원래 배열은 업데이트로 변경되지 않습니다.
 
 ```{code-cell} ipython3
 :id: dbB0UmMhCe8f
@@ -258,15 +254,15 @@ print("original array unchanged:\n", jax_array)
 
 +++ {"id": "eM6MyndXL2NY"}
 
-However, inside __jit__-compiled code, if the __input value__ `x` of `x.at[idx].set(y)` is not reused, the compiler will optimize the array update to occur _in-place_.
+하지만 **jit**으로 컴파일된 코드 안에서 `x.at[idx].set(y)`의 **입력 값** `x`를 재사용하지 않는다면, 컴파일러는 배열 업데이트가 *제자리에서* 일어나도록 최적화합니다.
 
 +++ {"id": "7to-sF8EmC_y"}
 
-### Array updates with other operations
+### 다른 연산을 사용한 배열 업데이트
 
 +++ {"id": "ZY5l3tAdDmsJ"}
 
-Indexed array updates are not limited simply to overwriting values. For example, we can perform indexed addition as follows:
+인덱스를 사용한 배열 업데이트로 값을 덮어쓰기만 할 수 있는 것은 아닙니다. 예를 들어 다음과 같이 인덱스를 사용한 덧셈을 할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: tsw2svao8FUp
@@ -283,14 +279,14 @@ print(new_jax_array)
 
 +++ {"id": "sTjJ3WuaDyqU"}
 
-For more details on indexed array updates, see the [documentation for the `.at` property](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html#jax.numpy.ndarray.at).
+인덱스를 사용한 배열 업데이트에 대한 자세한 내용은 [`.at` 속성 문서](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html#jax.numpy.ndarray.at)를 참고하세요.
 
 +++
 
 (jax-jit-class-methods)=
-## 🔪 Using `jax.jit` with class methods
+## 🔪 클래스 메서드에 `jax.jit` 사용하기
 
-Most examples of [`jax.jit`](https://docs.jax.dev/en/latest/_autosummary/jax.jit.html) concern decorating stand-alone Python functions, but decorating a method within a class introduces some complication. For example, consider the following simple class, where we've used a standard `jax.jit` annotation on a method:
+[`jax.jit`](https://docs.jax.dev/en/latest/_autosummary/jax.jit.html) 예제의 대부분은 독립적인 Python 함수를 데코레이트하지만, 클래스 안의 메서드를 데코레이트하면 문제가 조금 복잡해집니다. 예를 들어 메서드에 표준적인 `jax.jit` 표기를 사용한 다음의 간단한 클래스를 생각해 봅시다:
 
 ```{code-cell} ipython3
 import jax.numpy as jnp
@@ -301,14 +297,14 @@ class CustomClass:
     self.x = x
     self.mul = mul
 
-  @jit  # <---- How to do this correctly?
+  @jit  # <---- 어떻게 해야 올바를까요?
   def calc(self, y):
     if self.mul:
       return self.x * y
     return y
 ```
 
-However, this approach will result in an error when you attempt to call this method:
+하지만 이 방식으로 만든 메서드를 호출하려고 하면 오류가 발생합니다:
 
 ```{code-cell} ipython3
 :tags: [raises-exception]
@@ -317,13 +313,13 @@ c = CustomClass(2, True)
 c.calc(3)
 ```
 
-The problem is that the first argument to the function is `self`, which has type `CustomClass`, and JAX does not know how to handle this type. There are three basic strategies we might use in this case, and we'll discuss them below.
+문제는 함수의 첫 번째 인자가 `CustomClass` 타입의 `self`이고, JAX가 이 타입을 다루는 방법을 모른다는 것입니다. 이 경우 사용할 수 있는 기본 전략은 세 가지이며, 아래에서 하나씩 살펴보겠습니다.
 
 +++
 
-### Strategy 1: JIT-compiled helper function
+### 전략 1: JIT 컴파일된 헬퍼 함수
 
-The most straightforward approach is to create a helper function external to the class that can be JIT-decorated in the normal way. For example:
+가장 간단한 방법은 클래스 외부에 헬퍼 함수를 만들어 일반적인 방식으로 JIT 데코레이터를 적용하는 것입니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell} ipython3
 class CustomClass:
@@ -341,20 +337,20 @@ def _calc(mul, x, y):
   return y
 ```
 
-The result will work as expected:
+결과는 예상대로 동작합니다:
 
 ```{code-cell} ipython3
 c = CustomClass(2, True)
 print(c.calc(3))
 ```
 
-The benefit of such an approach is that it is simple, explicit, and it avoids the need to teach JAX how to handle objects of type `CustomClass`. However, you may wish to keep all the method logic in the same place.
+이 방식의 장점은 간단하고 명시적이며, `CustomClass` 타입의 객체를 다루는 방법을 JAX에 알려 줄 필요가 없다는 것입니다. 하지만 메서드의 로직을 모두 한곳에 두고 싶을 수도 있습니다.
 
 +++
 
-### Strategy 2: Marking `self` as static
+### 전략 2: `self`를 정적으로 표시하기
 
-Another common pattern is to use `static_argnums` to mark the `self` argument as static. But this must be done with care to avoid unexpected results. You may be tempted to simply do this:
+또 다른 일반적인 패턴은 `static_argnums`를 사용해 `self` 인자를 정적으로 표시하는 것입니다. 하지만 예상치 못한 결과를 피하려면 주의해야 합니다. 단순히 다음과 같이 하고 싶을 수 있습니다:
 
 ```{code-cell} ipython3
 class CustomClass:
@@ -362,7 +358,7 @@ class CustomClass:
     self.x = x
     self.mul = mul
 
-  # WARNING: this example is broken, as we'll see below. Don't copy & paste!
+  # 주의: 아래에서 보듯이 이 예제는 잘못되었습니다. 복사해서 붙여 넣지 마세요!
   @jit(static_argnums=0)
   def calc(self, y):
     if self.mul:
@@ -370,23 +366,23 @@ class CustomClass:
     return y
 ```
 
-If you call the method, it will no longer raise an error:
+이 메서드를 호출하면 더 이상 오류가 발생하지 않습니다:
 
 ```{code-cell} ipython3
 c = CustomClass(2, True)
 print(c.calc(3))
 ```
 
-However, there is a catch: if you mutate the object after the first method call, the subsequent method call may return an incorrect result:
+하지만 함정이 있습니다. 첫 번째 메서드 호출 뒤에 객체를 변경하면, 이후의 메서드 호출이 잘못된 결과를 반환할 수 있습니다:
 
 ```{code-cell} ipython3
 c.mul = False
-print(c.calc(3))  # Should print 3
+print(c.calc(3))  # 3을 출력해야 함
 ```
 
-Why is this? When you mark an object as static, it will effectively be used as a dictionary key in JIT's internal compilation cache, meaning its hash (i.e. `hash(obj)`) equality (i.e. `obj1 == obj2`) and object identity (i.e. `obj1 is obj2`) will be assumed to have consistent behavior. The default `__hash__` for a custom object is its object ID, and so JAX has no way of knowing that a mutated object should trigger a re-compilation.
+왜 그럴까요? 객체를 정적으로 표시하면 사실상 JIT 내부 컴파일 캐시의 딕셔너리 키로 사용됩니다. 즉 해시(`hash(obj)`), 동등성(`obj1 == obj2`), 객체 동일성(`obj1 is obj2`)이 일관되게 동작한다고 가정합니다. 커스텀 객체의 기본 `__hash__`는 객체 ID이므로, JAX는 변경된 객체 때문에 다시 컴파일해야 한다는 사실을 알 방법이 없습니다.
 
-You can partially address this by defining an appropriate `__hash__` and `__eq__` methods for your object; for example:
+객체에 적절한 `__hash__`와 `__eq__` 메서드를 정의하면 이 문제를 부분적으로 해결할 수 있습니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell} ipython3
 class CustomClass:
@@ -408,19 +404,17 @@ class CustomClass:
             (self.x, self.mul) == (other.x, other.mul))
 ```
 
-(see the [`object.__hash__`](https://docs.python.org/3/reference/datamodel.html#object.__hash__) documentation for more discussion of the requirements
-when overriding `__hash__`).
+(`__hash__`를 재정의할 때의 요구 사항에 대한 자세한 논의는 [`object.__hash__`](https://docs.python.org/3/reference/datamodel.html#object.__hash__) 문서를 참고하세요).
 
-This should work correctly with JIT and other transforms **so long as you never mutate your object**. Mutations of objects used as hash keys lead to several subtle problems, which is why for example mutable Python containers (e.g. [`dict`](https://docs.python.org/3/library/stdtypes.html#dict), [`list`](https://docs.python.org/3/library/stdtypes.html#list)) don't define `__hash__`, while their immutable counterparts (e.g. [`tuple`](https://docs.python.org/3/library/stdtypes.html#tuple)) do.
+이 방법은 **객체를 절대 변경하지 않는 한** JIT을 비롯한 변환과 함께 올바르게 동작합니다. 해시 키로 사용되는 객체를 변경하면 여러 미묘한 문제가 생깁니다. 예를 들어 가변 Python 컨테이너(예: [`dict`](https://docs.python.org/3/library/stdtypes.html#dict), [`list`](https://docs.python.org/3/library/stdtypes.html#list))가 `__hash__`를 정의하지 않고, 대응하는 불변 컨테이너(예: [`tuple`](https://docs.python.org/3/library/stdtypes.html#tuple))는 정의하는 이유가 여기에 있습니다.
 
-If your class relies on in-place mutations (such as setting `self.attr = ...` within its methods), then your object is not really "static" and marking it as such may lead to problems. Fortunately, there's another option for this case.
+클래스가 (메서드 안에서 `self.attr = ...`를 설정하는 것처럼) 제자리 변경에 의존한다면, 그 객체는 진정으로 "정적"이지 않으며 정적으로 표시하면 문제가 생길 수 있습니다. 다행히 이런 경우를 위한 다른 방법이 있습니다.
 
 +++
 
-### Strategy 3: Making `CustomClass` a PyTree
+### 전략 3: `CustomClass`를 PyTree로 만들기
 
-The most flexible approach to correctly JIT-compiling a class method is to register the type as a custom PyTree object; see [Custom pytree nodes](https://docs.jax.dev/en/latest/custom_pytrees.html#pytrees-custom-pytree-nodes). This lets you specify exactly which components of the class should be treated as static and which should be
-treated as dynamic. Here's how it might look:
+클래스 메서드를 올바르게 JIT 컴파일하는 가장 유연한 방법은 해당 타입을 커스텀 PyTree 객체로 등록하는 것입니다. [커스텀 pytree 노드](https://docs.jax.dev/en/latest/custom_pytrees.html#pytrees-custom-pytree-nodes)를 참고하세요. 이렇게 하면 클래스의 어떤 구성 요소를 정적으로 다루고 어떤 구성 요소를 동적으로 다룰지 정확히 지정할 수 있습니다. 코드는 다음과 같습니다:
 
 ```{code-cell} ipython3
 class CustomClass:
@@ -435,8 +429,8 @@ class CustomClass:
     return y
 
   def _tree_flatten(self):
-    children = (self.x,)  # arrays / dynamic values
-    aux_data = {'mul': self.mul}  # static values
+    children = (self.x,)  # 배열 / 동적 값
+    aux_data = {'mul': self.mul}  # 정적 값
     return (children, aux_data)
 
   @classmethod
@@ -449,7 +443,7 @@ tree_util.register_pytree_node(CustomClass,
                                CustomClass._tree_unflatten)
 ```
 
-This is certainly more involved, but it solves all the issues associated with the simpler approaches used above:
+확실히 손이 더 많이 가지만, 앞에서 사용한 더 간단한 방식들의 문제를 모두 해결합니다:
 
 ```{code-cell} ipython3
 c = CustomClass(2, True)
@@ -457,24 +451,24 @@ print(c.calc(3))
 ```
 
 ```{code-cell} ipython3
-c.mul = False  # mutation is detected
+c.mul = False  # 변경이 감지됨
 print(c.calc(3))
 ```
 
 ```{code-cell} ipython3
-c = CustomClass(jnp.array(2), True)  # non-hashable x is supported
+c = CustomClass(jnp.array(2), True)  # 해시할 수 없는 x도 지원됨
 print(c.calc(3))
 ```
 
-So long as your `tree_flatten` and `tree_unflatten` functions correctly handle all relevant attributes in the class, you should be able to use objects of this type directly as arguments to JIT-compiled functions, without any special annotations.
+`tree_flatten`과 `tree_unflatten` 함수가 클래스의 관련 속성을 모두 올바르게 처리하기만 하면, 특별한 표기 없이도 이 타입의 객체를 JIT 컴파일된 함수의 인자로 직접 사용할 수 있습니다.
 
 +++ {"id": "oZ_jE2WAypdL"}
 
-## 🔪 Out-of-bounds indexing
+## 🔪 범위를 벗어난 인덱싱
 
 +++ {"id": "btRFwEVzypdN"}
 
-In Numpy, you are used to errors being thrown when you index an array outside of its bounds, like this:
+NumPy에서는 다음과 같이 배열의 경계를 벗어난 인덱스를 사용하면 오류가 발생하는 데 익숙할 것입니다:
 
 ```{code-cell} ipython3
 :id: 5_ZM-BJUypdO
@@ -486,7 +480,7 @@ np.arange(10)[11]
 
 +++ {"id": "eoXrGARWypdR"}
 
-However, raising an error from code running on an accelerator can be difficult or impossible. Therefore, JAX must choose some non-error behavior for out of bounds indexing (akin to how invalid floating point arithmetic results in `NaN`). When the indexing operation is an array index update (e.g. `index_add` or `scatter`-like primitives), updates at out-of-bounds indices will be skipped; when the operation is an array index retrieval (e.g. NumPy indexing or `gather`-like primitives) the index is clamped to the bounds of the array since __something__ must be returned. For example, the last value of the array will be returned from this indexing operation:
+하지만 가속기에서 실행되는 코드에서 오류를 일으키기는 어렵거나 불가능할 수 있습니다. 따라서 JAX는 범위를 벗어난 인덱싱에 대해 오류가 아닌 다른 동작을 선택해야 합니다(유효하지 않은 부동소수점 연산의 결과가 `NaN`이 되는 것과 비슷합니다). 인덱싱 연산이 배열 인덱스 업데이트(예: `index_add` 또는 `scatter` 계열 프리미티브)이면 범위를 벗어난 인덱스의 업데이트는 건너뜁니다. 연산이 배열 인덱스로 값을 가져오는 것(예: NumPy 인덱싱 또는 `gather` 계열 프리미티브)이면 **무언가**는 반환해야 하므로 인덱스를 배열의 경계로 제한합니다. 예를 들어 다음 인덱싱 연산은 배열의 마지막 값을 반환합니다:
 
 ```{code-cell} ipython3
 :id: cusaAD0NypdR
@@ -497,7 +491,7 @@ jnp.arange(10)[11]
 
 +++ {"id": "NAcXJNAcDi_v"}
 
-If you would like finer-grained control over the behavior for out-of-bound indices, you can use the optional parameters of [`ndarray.at`](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html); for example:
+범위를 벗어난 인덱스에 대한 동작을 더 세밀하게 제어하고 싶다면 [`ndarray.at`](https://docs.jax.dev/en/latest/_autosummary/jax.numpy.ndarray.at.html)의 선택적 매개변수를 사용할 수 있습니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell} ipython3
 :id: -0-MaFddO-xy
@@ -515,15 +509,15 @@ jnp.arange(10.0).at[11].get(mode='fill', fill_value=jnp.nan)
 
 +++ {"id": "J8uO8yevBa_M"}
 
-Note that due to this behavior for index retrieval, functions like `jnp.nanargmin` and `jnp.nanargmax` return -1 for slices consisting of NaNs whereas Numpy would throw an error.
+값을 가져올 때의 이러한 동작 때문에, NaN으로만 이루어진 슬라이스에 대해 NumPy라면 오류를 일으키는 `jnp.nanargmin`이나 `jnp.nanargmax` 같은 함수가 JAX에서는 -1을 반환한다는 점에 유의하세요.
 
-Note also that, as the two behaviors described above are not inverses of each other, reverse-mode automatic differentiation (which turns index updates into index retrievals and vice versa) [will not preserve the semantics of out of bounds indexing](https://github.com/jax-ml/jax/issues/5760). Thus it may be a good idea to think of out-of-bounds indexing in JAX as a case of [undefined behavior](https://en.wikipedia.org/wiki/Undefined_behavior).
+또한 위에서 설명한 두 동작은 서로 역의 관계가 아니므로, 인덱스 업데이트를 인덱스 조회로 바꾸고 그 반대로도 바꾸는 역방향 모드 자동 미분은 [범위를 벗어난 인덱싱의 의미론을 보존하지 않습니다](https://github.com/jax-ml/jax/issues/5760). 따라서 JAX에서 범위를 벗어난 인덱싱은 [정의되지 않은 동작(undefined behavior)](https://en.wikipedia.org/wiki/Undefined_behavior)의 한 사례로 생각하는 편이 좋을 수 있습니다.
 
 +++ {"id": "LwB07Kx5sgHu"}
 
-## 🔪 Non-array inputs: NumPy vs. JAX
+## 🔪 배열이 아닌 입력: NumPy와 JAX 비교
 
-NumPy is generally happy accepting Python lists or tuples as inputs to its API functions:
+NumPy는 일반적으로 API 함수의 입력으로 Python 리스트나 튜플을 기꺼이 받아들입니다:
 
 ```{code-cell} ipython3
 :id: sErQES14sjCG
@@ -534,7 +528,7 @@ np.sum([1, 2, 3])
 
 +++ {"id": "ZJ1Wt1bTtrSA"}
 
-JAX departs from this, generally returning a helpful error:
+JAX는 이와 달리 일반적으로 도움이 되는 오류를 반환합니다:
 
 ```{code-cell} ipython3
 :id: DFEGcENSsmEc
@@ -546,9 +540,9 @@ jnp.sum([1, 2, 3])
 
 +++ {"id": "QPliLUZztxJt"}
 
-This is a deliberate design choice, because passing lists or tuples to traced functions can lead to silent performance degradation that might otherwise be difficult to detect.
+이는 의도적인 설계 선택입니다. 트레이싱되는 함수에 리스트나 튜플을 전달하면 성능이 조용히 저하될 수 있고, 그렇지 않으면 이를 알아채기 어려울 수 있기 때문입니다.
 
-For example, consider the following permissive version of `jnp.sum` that allows list inputs:
+예를 들어 리스트 입력을 허용하는 다음과 같은 관대한 버전의 `jnp.sum`을 생각해 봅시다:
 
 ```{code-cell} ipython3
 :id: jhe-L_TwsvKd
@@ -563,7 +557,7 @@ permissive_sum(x)
 
 +++ {"id": "m0XZLP7nuYdE"}
 
-The output is what we would expect, but this hides potential performance issues under the hood. In JAX's tracing and JIT compilation model, each element in a Python list or tuple is treated as a separate JAX variable, and individually processed and pushed to device. This can be seen in the jaxpr for the ``permissive_sum`` function above:
+출력은 예상한 그대로이지만 내부에는 잠재적인 성능 문제가 숨어 있습니다. JAX의 트레이싱(tracing) 및 JIT 컴파일 모델에서 Python 리스트나 튜플의 각 원소는 별개의 JAX 변수로 취급되어, 하나씩 처리되고 장치로 전송됩니다. 위의 ``permissive_sum`` 함수의 jaxpr에서 이를 확인할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: k81u6DQ7vAjQ
@@ -574,9 +568,9 @@ make_jaxpr(permissive_sum)(x)
 
 +++ {"id": "C0_dpCfpvCts"}
 
-Each entry of the list is handled as a separate input, resulting in a tracing & compilation overhead that grows linearly with the size of the list. To prevent surprises like this, JAX avoids implicit conversions of lists and tuples to arrays.
+리스트의 각 항목이 별개의 입력으로 처리되므로, 트레이싱과 컴파일 오버헤드가 리스트의 크기에 비례해 늘어납니다. 이런 뜻밖의 상황을 막기 위해 JAX는 리스트와 튜플을 배열로 암묵적으로 변환하지 않습니다.
 
-If you would like to pass a tuple or list to a JAX function, you can do so by first explicitly converting it to an array:
+JAX 함수에 튜플이나 리스트를 전달하고 싶다면 먼저 명시적으로 배열로 변환하세요:
 
 ```{code-cell} ipython3
 :id: nFf_DydixG8v
@@ -587,38 +581,38 @@ jnp.sum(jnp.array(x))
 
 +++ {"id": "MUycRNh6e50W"}
 
-## 🔪 Random numbers
+## 🔪 난수
 
-JAX's pseudo-random number generation differs from Numpy's in important ways. For a quick how-to, see {ref}`jax-101-random`. For more details, see the {ref}`jax-101-random` tutorial.
+JAX의 의사 난수 생성은 NumPy와 중요한 차이가 있습니다. 간단한 사용법은 {ref}`jax-101-random`을 참고하세요. 더 자세한 내용은 {ref}`의사 난수 튜토리얼 <jax-101-random>`에서 다룹니다.
 
 +++ {"id": "rg4CpMZ8c3ri"}
 
-## 🔪 Control flow
+## 🔪 제어 흐름
 
-Moved to {ref}`jax-201-control-flow`.
+이 내용은 {ref}`jax-201-control-flow` 절로 옮겼습니다.
 
 +++ {"id": "OxLsZUyRt_kF"}
 
-## 🔪 Dynamic shapes
+## 🔪 동적 형태
 
 +++ {"id": "1tKXcAMduDR1"}
 
-JAX code used within transforms like `jax.jit`, `jax.vmap`, `jax.grad`, etc. requires all output arrays and intermediate arrays to have static shape: that is, the shape cannot depend on values within other arrays.
+`jax.jit`, `jax.vmap`, `jax.grad` 등의 변환 안에서 사용되는 JAX 코드에서는 모든 출력 배열과 중간 배열의 형태(shape)가 정적이어야 합니다. 즉 형태가 다른 배열에 들어 있는 값에 의존할 수 없습니다.
 
-For example, if you were implementing your own version of `jnp.nansum`, you might start with something like this:
+예를 들어 `jnp.nansum`을 직접 구현한다면 다음과 같이 시작할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: 9GIwgvfLujiD
 
 def nansum(x):
-  mask = ~jnp.isnan(x)  # boolean mask selecting non-nan values
+  mask = ~jnp.isnan(x)  # NaN이 아닌 값을 선택하는 불리언 마스크
   x_without_nans = x[mask]
   return x_without_nans.sum()
 ```
 
 +++ {"id": "43S7wYAiupGe"}
 
-Outside JIT and other transforms, this works as expected:
+JIT이나 그 밖의 변환 밖에서는 예상대로 동작합니다:
 
 ```{code-cell} ipython3
 :id: ITYoNQEZur4s
@@ -630,7 +624,7 @@ print(nansum(x))
 
 +++ {"id": "guup5n8xvGI-"}
 
-If you attempt to apply `jax.jit` or another transform to this function, it will error:
+이 함수에 `jax.jit`이나 다른 변환을 적용하려고 하면 오류가 발생합니다:
 
 ```{code-cell} ipython3
 :id: nms9KjQEvNTz
@@ -642,9 +636,7 @@ jax.jit(nansum)(x)
 
 +++ {"id": "r2aGyHDkvauu"}
 
-The problem is that the size of `x_without_nans` is dependent on the values within `x`, which is another way of saying its size is *dynamic*.
-Often in JAX it is possible to work-around the need for dynamically-sized arrays via other means.
-For example, here it is possible to use the three-argument form of  `jnp.where` to replace the NaN values with zeros, thus computing the same result while avoiding dynamic shapes:
+문제는 `x_without_nans`의 크기가 `x`에 들어 있는 값에 의존한다는 것입니다. 다시 말해 크기가 *동적*입니다. JAX에서는 다른 방법을 사용해 동적 크기의 배열이 필요한 상황을 피해 갈 수 있는 경우가 많습니다. 예를 들어 여기서는 인자가 세 개인 형태의 `jnp.where`를 사용해 NaN 값을 0으로 바꾸면, 동적 형태를 피하면서 같은 결과를 계산할 수 있습니다:
 
 ```{code-cell} ipython3
 :id: Zbuj7Dg1wnSg
@@ -652,7 +644,7 @@ For example, here it is possible to use the three-argument form of  `jnp.where` 
 
 @jax.jit
 def nansum_2(x):
-  mask = ~jnp.isnan(x)  # boolean mask selecting non-nan values
+  mask = ~jnp.isnan(x)  # NaN이 아닌 값을 선택하는 불리언 마스크
   return jnp.where(mask, x, 0).sum()
 
 print(nansum_2(x))
@@ -660,19 +652,19 @@ print(nansum_2(x))
 
 +++ {"id": "uGH-jqK7wxTl"}
 
-Similar tricks can be played in other situations where dynamically-shaped arrays occur.
+동적 형태의 배열이 나타나는 다른 상황에서도 비슷한 요령을 쓸 수 있습니다.
 
 +++ {"id": "DKTMw6tRZyK2"}
 
-## 🔪 Debugging NaNs and Infs
+## 🔪 NaN과 Inf 디버깅
 
-Use the `jax_debug_nans` and `jax_debug_infs` flags to find the source of NaN/Inf values in functions and gradients. See {ref}`jax-201-debugging`.
+함수와 기울기에 나타나는 NaN/Inf 값의 원인을 찾으려면 `jax_debug_nans`와 `jax_debug_infs` 플래그를 사용하세요. {ref}`jax-201-debugging`을 참고하세요.
 
 +++ {"id": "YTktlwTTMgFl"}
 
-## 🔪 Double (64bit) precision
+## 🔪 배정밀도(64비트)
 
-At the moment, JAX by default enforces single-precision numbers to mitigate the Numpy API's tendency to aggressively promote operands to `double`.  This is the desired behavior for many machine-learning applications, but it may catch you by surprise!
+현재 JAX는 피연산자를 `double`로 공격적으로 승격하는 NumPy API의 경향을 완화하기 위해 기본적으로 단정밀도 숫자를 강제합니다. 많은 머신러닝 응용에서는 바람직한 동작이지만, 뜻밖의 결과로 당황할 수도 있습니다!
 
 ```{code-cell} ipython3
 :id: CNNGtzM3NDkO
@@ -684,39 +676,39 @@ x.dtype
 
 +++ {"id": "VcvqzobxNPbd"}
 
-To use double-precision numbers, you need to set the `jax_enable_x64` configuration variable __at startup__.
+배정밀도 숫자를 사용하려면 **시작 시점에** `jax_enable_x64` 설정 변수를 설정해야 합니다.
 
-There are a few ways to do this:
+방법은 몇 가지가 있습니다:
 
-1. You can enable 64-bit mode by setting the environment variable `JAX_ENABLE_X64=True`.
+1. 환경 변수 `JAX_ENABLE_X64=True`를 설정해 64비트 모드를 활성화할 수 있습니다.
 
-2. You can manually set the `jax_enable_x64` configuration flag at startup:
+2. 시작 시점에 `jax_enable_x64` 설정 플래그를 직접 설정할 수 있습니다:
 
    ```python
-   # again, this only works on startup!
+   # 다시 말하지만, 시작 시점에만 동작합니다!
    import jax
    jax.config.update("jax_enable_x64", True)
    ```
 
-3. You can parse command-line flags with `absl.app.run(main)`
+3. `absl.app.run(main)`으로 명령줄 플래그를 파싱할 수 있습니다
 
    ```python
    import jax
    jax.config.config_with_absl()
    ```
 
-4. If you want JAX to run absl parsing for you, i.e. you don't want to do `absl.app.run(main)`, you can instead use
+4. JAX가 absl 파싱을 대신 실행하게 하고 싶다면, 즉 `absl.app.run(main)`을 직접 호출하고 싶지 않다면 대신 다음을 사용할 수 있습니다
 
    ```python
    import jax
    if __name__ == '__main__':
-     # calls jax.config.config_with_absl() *and* runs absl parsing
+     # jax.config.config_with_absl()을 호출하고 absl 파싱*도* 실행합니다
      jax.config.parse_flags_with_absl()
    ```
 
-Note that #2-#4 work for _any_ of JAX's configuration options.
+2~4번은 JAX의 *모든* 설정 옵션에 사용할 수 있습니다.
 
-We can then confirm that `x64` mode is enabled, for example:
+이제 `x64` 모드가 활성화되었는지 확인할 수 있습니다. 예를 들면 다음과 같습니다:
 
 ```python
 import jax
@@ -730,23 +722,21 @@ x.dtype # --> dtype('float64')
 
 +++ {"id": "6Cks2_gKsXaW"}
 
-### Caveats
-⚠️ XLA doesn't support 64-bit convolutions on all backends!
+### 주의 사항
+⚠️ XLA는 모든 백엔드에서 64비트 합성곱을 지원하지는 않습니다!
 
-⚠️ On TPU, XLA emulates float64 via pairs of float32 values, which results in rounding and
-overflow semantics that differ from other platforms. See {ref}`tpu-float64` for details.
+⚠️ TPU에서 XLA는 float32 값의 쌍으로 float64를 에뮬레이션하므로, 반올림과 오버플로 의미론이 다른 플랫폼과 다릅니다. 자세한 내용은 {ref}`tpu-float64`를 참고하세요.
 
 +++ {"id": "WAHjmL0E2XwO"}
 
-## 🔪 Miscellaneous divergences from NumPy
+## 🔪 NumPy와의 기타 차이점
 
-While `jax.numpy` makes every attempt to replicate the behavior of numpy's API, there do exist corner cases where the behaviors differ.
-Many such cases are discussed in detail in the sections above; here we list several other known places where the APIs diverge.
+`jax.numpy`는 numpy API의 동작을 재현하려고 최선을 다하지만, 동작이 다른 예외적인 경우도 있습니다. 이런 경우의 상당수는 위의 절에서 자세히 다루었으며, 여기서는 API가 다르다고 알려진 다른 몇 가지를 나열합니다.
 
-- For binary operations, JAX's type promotion rules differ somewhat from those used by NumPy. See [Type Promotion Semantics](https://docs.jax.dev/en/latest/type_promotion.html) for more details.
-- When performing unsafe type casts (i.e. casts in which the target dtype cannot represent the input value), JAX's behavior may be backend dependent, and in general may diverge from NumPy's behavior. Numpy allows control over the result in these scenarios via the `casting` argument (see [`np.ndarray.astype`](https://numpy.org/devdocs/reference/generated/numpy.ndarray.astype.html)); JAX does not provide any such configuration, instead directly inheriting the behavior of [XLA:ConvertElementType](https://www.openxla.org/xla/operation_semantics#convertelementtype).
+- 이항 연산에서 JAX의 타입 승격 규칙은 NumPy의 규칙과 다소 다릅니다. 자세한 내용은 [타입 승격 의미론](https://docs.jax.dev/en/latest/type_promotion.html)을 참고하세요.
+- 안전하지 않은 타입 캐스팅(즉 대상 dtype이 입력 값을 표현할 수 없는 캐스팅)을 수행할 때 JAX의 동작은 백엔드에 따라 다를 수 있고, 일반적으로 NumPy의 동작과 다를 수 있습니다. NumPy에서는 `casting` 인자로 이런 상황의 결과를 제어할 수 있습니다([`np.ndarray.astype`](https://numpy.org/devdocs/reference/generated/numpy.ndarray.astype.html) 참고). JAX는 그런 설정을 제공하지 않으며, 대신 [XLA:ConvertElementType](https://www.openxla.org/xla/operation_semantics#convertelementtype)의 동작을 그대로 물려받습니다.
 
-  Here is an example of an unsafe cast with differing results between NumPy and JAX:
+  다음은 NumPy와 JAX의 결과가 다른 안전하지 않은 캐스팅의 예입니다:
   ```python
   >>> np.arange(254.0, 258.0).astype('uint8')
   array([254, 255,   0,   1], dtype=uint8)
@@ -755,26 +745,23 @@ Many such cases are discussed in detail in the sections above; here we list seve
   Array([254, 255, 255, 255], dtype=uint8)
 
   ```
-  This sort of mismatch would typically arise when casting extreme values from floating to integer types or vice versa.
-- When operating on [subnormal](https://en.wikipedia.org/wiki/Subnormal_number)
-  floating point numbers, JAX operations use flush-to-zero semantics on some
-  backends. For example:
+  이런 불일치는 보통 극단적인 값을 부동소수점 타입에서 정수 타입으로, 또는 그 반대로 캐스팅할 때 발생합니다.
+- [비정규(subnormal)](https://en.wikipedia.org/wiki/Subnormal_number) 부동소수점 숫자를 다룰 때, JAX 연산은 일부 백엔드에서 0으로 플러시하는(flush-to-zero) 의미론을 사용합니다. 예를 들면 다음과 같습니다:
   ```python
   >>> import jax.numpy as jnp
   >>> subnormal = jnp.float32(1E-45)
-  >>> subnormal  # subnormals are representable
+  >>> subnormal  # 비정규 숫자를 표현할 수 있음
   Array(1.e-45, dtype=float32)
-  >>> subnormal + 0  # but are flushed to zero within operations
+  >>> subnormal + 0  # 하지만 연산 안에서 0으로 플러시됨
   Array(0., dtype=float32)
 
   ```
-  The detailed operation semantics for subnormal values will generally
-  vary depending on the backend.
+  비정규 값에 대한 자세한 연산 의미론은 일반적으로 백엔드에 따라 다릅니다.
 
-## 🔪 Sharp bits covered in tutorials
-- {ref}`jax-201-control-flow` discusses how to work with the constraints that `jit` imposes on the use of Python control flow and logical operators.
-- {ref}`jax-101-state` gives some advice on how to properly handle state in a JAX program, given that JAX transformations can be applied only to pure functions.
+## 🔪 튜토리얼에서 다루는 날카로운 모서리
+- {ref}`jax-201-control-flow`에서는 `jit`이 Python 제어 흐름과 논리 연산자의 사용에 부과하는 제약을 다루는 방법을 설명합니다.
+- {ref}`jax-101-state`에서는 JAX 변환을 순수 함수에만 적용할 수 있다는 점을 고려해, JAX 프로그램에서 상태를 올바르게 다루는 방법에 대한 조언을 제공합니다.
 
-## Fin.
+## 끝.
 
-If something's not covered here that has caused you weeping and gnashing of teeth, please let us know and we'll extend these introductory _advisos_!
+여기서 다루지 않은 문제 때문에 눈물을 흘리며 이를 갈았다면 알려 주세요. 이 입문용 *조언*(advisos)을 보강하겠습니다!
