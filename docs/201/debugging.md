@@ -13,34 +13,25 @@ kernelspec:
 ---
 
 (jax-201-debugging)=
-# Debugging runtime values
+# 런타임 값 디버깅
 
 <!--* freshness: { reviewed: '2026-07-09' } *-->
 
-Do you have exploding gradients? Are NaNs making you gnash your teeth? Just want
-to poke around the intermediate values in your computation? This page
-introduces JAX's built-in debugging tools, which work with the various JAX
-transformations.
+기울기가 폭발하나요? NaN 때문에 이를 갈고 있나요? 아니면 그저 계산의 중간값을 들여다보고 싶은가요? 이 문서에서는 여러 JAX 변환과 함께 사용할 수 있는 JAX의 내장 디버깅 도구를 소개합니다.
 
-**Summary:**
+**요약:**
 
-- Use {func}`jax.debug.print` to print values to stdout in `jax.jit`-, `jax.vmap`-, and
-  other transformation-decorated functions.
-- JAX offers config flags and context managers that enable catching errors more easily. For example, enable the
-  `jax_debug_nans` flag to automatically detect when NaNs are produced in `jax.jit`-compiled code and enable the
-  `jax_disable_jit` flag to disable JIT compilation.
+- `jax.jit`, `jax.vmap` 등의 변환으로 데코레이트된 함수에서 값을 stdout으로 출력하려면 {func}`jax.debug.print`를 사용하세요.
+- JAX는 오류를 더 쉽게 잡을 수 있는 설정 플래그와 컨텍스트 매니저를 제공합니다. 예를 들어 `jax_debug_nans` 플래그를 켜면 `jax.jit`으로 컴파일된 코드에서 NaN이 생성될 때 자동으로 감지하고, `jax_disable_jit` 플래그를 켜면 JIT 컴파일을 끕니다.
 
-## `jax.debug.print` for simple inspection
+## 간단히 살펴볼 때는 `jax.debug.print`
 
-Here is a rule of thumb:
+경험칙은 다음과 같습니다:
 
-- Use {func}`jax.debug.print` for traced (dynamic) array values with {func}`jax.jit`, {func}`jax.vmap` and others.
-- Use Python {func}`print` for static values, such as dtypes and array shapes.
+- {func}`jax.jit`, {func}`jax.vmap` 등에서 트레이싱되는 (동적) 배열 값에는 {func}`jax.debug.print`를 사용하세요.
+- dtype이나 배열 형태(shape) 같은 정적 값에는 Python {func}`print`를 사용하세요.
 
-Recall from {doc}`jit` (and {ref}`jax-101-tracing`) that when transforming a function
-with {func}`jax.jit`, the Python code is executed with abstract tracers in place of
-your arrays. Because of this, Python's {func}`print` function prints only the
-tracer:
+{doc}`jit`(및 {ref}`jax-101-tracing`)에서 보았듯이, {func}`jax.jit`으로 함수를 변환하면 Python 코드는 배열 대신 추상적인 트레이서(tracer)로 실행됩니다. 따라서 Python의 {func}`print` 함수는 트레이서만 출력합니다:
 
 ```{code-cell}
 import jax
@@ -56,8 +47,7 @@ def f(x):
 result = f(2.)
 ```
 
-Python's `print` executes at trace time, before the runtime values exist.
-If you want to print the actual runtime values, you can use {func}`jax.debug.print`:
+Python의 `print`는 런타임 값이 존재하기 전인 트레이싱 시점에 실행됩니다. 실제 런타임 값을 출력하려면 {func}`jax.debug.print`를 사용하세요:
 
 ```{code-cell}
 @jax.jit
@@ -70,8 +60,7 @@ def f(x):
 result = f(2.)
 ```
 
-Similarly, within {func}`jax.vmap`, using Python's `print` will only print the tracer;
-to print the values being mapped over, use {func}`jax.debug.print`:
+마찬가지로 {func}`jax.vmap` 안에서 Python의 `print`를 사용하면 트레이서만 출력됩니다. 매핑되는 값을 출력하려면 {func}`jax.debug.print`를 사용하세요:
 
 ```{code-cell}
 def f(x):
@@ -85,16 +74,15 @@ xs = jnp.arange(3.)
 result = jax.vmap(f)(xs)
 ```
 
-Here's the result with {func}`jax.lax.map`, which is a sequential map rather than a
-vectorization:
+다음은 벡터화가 아니라 순차적으로 매핑하는 {func}`jax.lax.map`을 사용한 결과입니다:
 
 ```{code-cell}
 result = jax.lax.map(f, xs)
 ```
 
-Notice the order is different, as {func}`jax.vmap` and {func}`jax.lax.map` compute the same results in different ways. When debugging, the evaluation order details are exactly what you may need to inspect.
+{func}`jax.vmap`과 {func}`jax.lax.map`은 같은 결과를 서로 다른 방식으로 계산하므로 출력 순서가 다릅니다. 디버깅할 때는 바로 이런 평가 순서의 세부 사항을 확인해야 할 수도 있습니다.
 
-Below is an example with {func}`jax.grad`, where {func}`jax.debug.print` only prints the forward pass. In this case, the behavior is similar to Python's {func}`print`, but unlike `print`, it stays the same if you also apply {func}`jax.jit`.
+아래는 {func}`jax.grad`를 사용한 예로, {func}`jax.debug.print`는 순방향 패스만 출력합니다. 이 경우 동작은 Python의 {func}`print`와 비슷하지만, `print`와 달리 {func}`jax.jit`을 함께 적용해도 동작이 바뀌지 않습니다.
 
 ```{code-cell}
 def f(x):
@@ -104,9 +92,9 @@ def f(x):
 result = jax.grad(f)(1.)
 ```
 
-When the printed values don't depend on one another, calls to {func}`jax.debug.print` may run in a different order once staged out by a JAX transformation. If you need the original order, such as `x: ...` first and then `y: ...` second, add the `ordered=True` parameter.
+출력하는 값들이 서로 의존하지 않으면, JAX 변환으로 스테이징된 뒤 {func}`jax.debug.print` 호출이 다른 순서로 실행될 수 있습니다. `x: ...`가 먼저 나오고 `y: ...`가 나중에 나오는 식으로 원래 순서를 지켜야 한다면 `ordered=True` 매개변수를 추가하세요.
 
-For example:
+예를 들면 다음과 같습니다:
 
 ```{code-cell}
 @jax.jit
@@ -118,23 +106,15 @@ def f(x, y):
 f(1, 2)
 ```
 
-(The reordering happens because the compiler receives a *functional*
-representation of the staged-out computation, in which the imperative order
-of your Python statements is gone and only data dependence remains. For pure
-code that makes no difference; printing makes it visible.)
+(순서가 바뀌는 이유는 컴파일러가 스테이징된 계산을 *함수형* 표현으로 받기 때문입니다. 이 표현에는 Python 문의 명령형 순서가 사라지고 데이터 의존성만 남습니다. 순수한 코드에서는 아무 차이가 없지만, 출력을 하면 그 차이가 눈에 보이게 됩니다.)
 
-### Sharp bits of `jax.debug.print`
+### `jax.debug.print` 사용 시 주의할 점
 
-A few cautions:
+몇 가지 주의할 점이 있습니다:
 
-**Format strings are deferred.** The format string can't be an f-string:
-f-strings format immediately, while `jax.debug.print` needs to delay
-formatting until the runtime value exists. Pass values as arguments, as in
-the examples above.
+**포맷 문자열은 나중에 처리됩니다.** 포맷 문자열로 f-string을 사용할 수 없습니다. f-string은 즉시 포매팅되지만, `jax.debug.print`는 런타임 값이 생길 때까지 포매팅을 미뤄야 하기 때문입니다. 위 예제처럼 값을 인자로 전달하세요.
 
-**Printing on the backward pass takes an extra step.** As shown above,
-`jax.debug.print` fires on the forward pass only. To see gradients, wrap a
-print in a {func}`jax.custom_vjp`:
+**역방향 패스에서 출력하려면 한 단계가 더 필요합니다.** 위에서 보았듯이 `jax.debug.print`는 순방향 패스에서만 실행됩니다. 기울기를 보려면 출력문을 {func}`jax.custom_vjp`로 감싸세요:
 
 ```{code-cell}
 @jax.custom_vjp
@@ -157,19 +137,9 @@ def f(x):
 jax.grad(f)(1.)
 ```
 
-**Debug prints perturb the computation.** Adding `jax.debug.print` changes
-the program XLA compiles: a value that would have lived inside a fused kernel
-must be materialized so it can be printed, which can change performance,
-memory usage, and even numerics (different fusions can round differently).
-Keep this in mind when debugging numerical problems: adding a print can
-change the values you're trying to inspect. Printing sharded values likewise
-forces synchronization to gather the value.
+**디버그 출력은 계산에 영향을 줍니다.** `jax.debug.print`를 추가하면 XLA가 컴파일하는 프로그램이 달라집니다. 융합된 커널 안에만 존재했을 값도 출력하려면 메모리에 실체화해야 하므로 성능, 메모리 사용량, 심지어 수치 특성까지 달라질 수 있습니다(퓨전 방식이 다르면 반올림도 달라질 수 있습니다). 수치 문제를 디버깅할 때는 이 점을 염두에 두세요. 출력문을 추가하는 것만으로 살펴보려던 값이 바뀔 수 있습니다. 샤딩된 값을 출력할 때도 값을 모으기 위한 동기화가 강제됩니다.
 
-**Prints are asynchronous.** Like the computations they're embedded in
-({ref}`jax-201-async-dispatch`), debug prints can arrive after the enclosing
-function has returned, even after `block_until_ready()`, which waits for
-values but not for side effects. To wait for outstanding prints, use
-{func}`jax.effects_barrier`:
+**출력은 비동기로 이루어집니다.** 디버그 출력은 그것이 포함된 계산과 마찬가지로({ref}`jax-201-async-dispatch`) 바깥 함수가 반환된 뒤에 나타날 수 있습니다. `block_until_ready()`는 값은 기다리지만 부수 효과는 기다리지 않으므로, 이를 호출한 뒤에도 출력이 나타날 수 있습니다. 아직 끝나지 않은 출력을 기다리려면 {func}`jax.effects_barrier`를 사용하세요:
 
 ```{code-cell}
 @jax.jit
@@ -181,16 +151,11 @@ f(2.).block_until_ready()
 jax.effects_barrier()
 ```
 
-## `jax.debug.callback` for more control during debugging
+## 디버깅을 더 세밀하게 제어하려면 `jax.debug.callback`
 
-{func}`jax.debug.print` is implemented using the more flexible
-{func}`jax.debug.callback`, which gives greater control over the host-side
-logic executed via a Python callback.
-It is compatible with {func}`jax.jit`, {func}`jax.vmap`, {func}`jax.grad` and other
-transformations (refer to the {ref}`jax-201-callbacks-flavors` table in
-{doc}`callbacks` for more information).
+{func}`jax.debug.print`는 더 유연한 {func}`jax.debug.callback`을 바탕으로 구현되어 있으며, 후자를 사용하면 Python 콜백으로 호스트에서 실행하는 로직을 더 세밀하게 제어할 수 있습니다. 이 콜백은 {func}`jax.jit`, {func}`jax.vmap`, {func}`jax.grad` 등의 변환과 호환됩니다(자세한 내용은 {doc}`callbacks`의 {ref}`jax-201-callbacks-flavors` 표를 참고하세요).
 
-For example:
+예를 들면 다음과 같습니다:
 
 ```{code-cell}
 import logging
@@ -206,7 +171,7 @@ def f(x):
 f(1.0);
 ```
 
-It works under {func}`jax.vmap` and {func}`jax.grad` too:
+{func}`jax.vmap`과 {func}`jax.grad`에서도 동작합니다:
 
 ```{code-cell}
 x = jnp.arange(5.0)
@@ -217,52 +182,33 @@ jax.vmap(f)(x);
 jax.grad(f)(1.0);
 ```
 
-This can make {func}`jax.debug.callback` useful for general-purpose debugging.
+따라서 {func}`jax.debug.callback`은 범용 디버깅에 유용합니다.
 
-You can learn more about {func}`jax.debug.callback` and other kinds of JAX callbacks in {doc}`callbacks`.
+{func}`jax.debug.callback`과 다른 종류의 JAX 콜백에 관한 자세한 내용은 {doc}`callbacks`에서 다룹니다.
 
 
-## Throwing Python errors with JAX's debug flags
+## JAX의 디버그 플래그로 Python 오류 발생시키기
 
-JAX offers flags and context managers that enable catching errors more
-easily: `jax_debug_nans` to automatically detect when NaNs are produced in
-`jax.jit`-compiled code, and `jax_disable_jit` to disable JIT compilation,
-enabling the use of traditional Python debugging tools like `print` and
-`pdb`.
+JAX는 오류를 더 쉽게 잡을 수 있는 플래그와 컨텍스트 매니저를 제공합니다. `jax_debug_nans`는 `jax.jit`으로 컴파일된 코드에서 NaN이 생성될 때 자동으로 감지하고, `jax_disable_jit`은 JIT 컴파일을 꺼서 `print`와 `pdb` 같은 전통적인 Python 디버깅 도구를 사용할 수 있게 합니다.
 
 ### `jax_debug_nans`
 
-`jax_debug_nans` is a JAX flag that, when enabled, makes computations raise an
-error as soon as a NaN is produced. Switching this option on adds a
-NaN check to every floating point type value produced by XLA. That means
-values are pulled back to the host and checked as ndarrays for every
-primitive operation not under an `@jax.jit`.
+`jax_debug_nans`는 켜 두면 NaN이 생성되는 즉시 계산에서 오류를 발생시키는 JAX 플래그입니다. 이 옵션을 켜면 XLA가 생성하는 모든 부동소수점 타입 값에 NaN 검사가 추가됩니다. 즉 `@jax.jit` 안에 있지 않은 모든 프리미티브 연산에 대해 값을 호스트로 가져와 ndarray로 검사합니다.
 
-For code under an `@jax.jit`, the output of every `@jax.jit` function is
-checked, and if a NaN is present, JAX re-runs the function in de-optimized
-op-by-op mode, effectively removing one level of `@jax.jit` at a time.
+`@jax.jit` 안의 코드에 대해서는 모든 `@jax.jit` 함수의 출력을 검사합니다. NaN이 있으면 JAX는 최적화를 해제하고 연산을 하나씩 실행하는(op-by-op) 모드로 함수를 다시 실행하는데, 사실상 `@jax.jit`을 한 번에 한 겹씩 벗겨 내는 셈입니다.
 
-Tricky situations can arise, like NaNs that only occur under a `@jax.jit`
-but don't get produced in de-optimized mode. In that case you'll see a warning
-message, but your code will continue to execute.
+`@jax.jit`에서만 NaN이 발생하고 최적화를 해제한 모드에서는 생성되지 않는 것처럼 까다로운 상황도 있습니다. 이 경우 경고 메시지가 표시되지만 코드는 계속 실행됩니다.
 
-If the NaNs are being produced in the backward pass of a gradient evaluation,
-then when an exception is raised, several frames up the stack trace you'll find
-JAX's backward pass (a function named like `backward_pass`), which is
-essentially a simple jaxpr interpreter that walks the sequence of primitive
-operations in reverse.
+기울기를 평가하는 역방향 패스에서 NaN이 생성되어 예외가 발생하면, 스택 트레이스를 몇 프레임 거슬러 올라간 곳에서 JAX의 역방향 패스(`backward_pass`와 비슷한 이름의 함수)를 찾을 수 있습니다. 이 함수는 본질적으로 프리미티브 연산의 나열을 역순으로 따라가는 단순한 jaxpr 인터프리터입니다.
 
-To turn on the NaN-checker, do one of:
+NaN 검사기를 켜려면 다음 중 하나를 수행하세요:
 
-* run your code inside the `jax.debug_nans` context manager, using
-  `with jax.debug_nans(True):`;
-* set the `JAX_DEBUG_NANS=True` environment variable;
-* add `jax.config.update("jax_debug_nans", True)` near the top of your main
-  file;
-* add `jax.config.parse_flags_with_absl()` to your main file, then set the
-  option using a command-line flag like `--jax_debug_nans=True`.
+* `with jax.debug_nans(True):`를 사용해 `jax.debug_nans` 컨텍스트 매니저 안에서 코드를 실행합니다.
+* 환경 변수 `JAX_DEBUG_NANS=True`를 설정합니다.
+* 메인 파일의 앞부분에 `jax.config.update("jax_debug_nans", True)`를 추가합니다.
+* 메인 파일에 `jax.config.parse_flags_with_absl()`을 추가한 다음, `--jax_debug_nans=True` 같은 명령줄 플래그로 옵션을 설정합니다.
 
-For example:
+예를 들면 다음과 같습니다:
 
 ```{code-cell}
 import traceback
@@ -272,16 +218,14 @@ def f(x):
   w = 3 * jnp.square(x)
   return jnp.log(-w)
 
-# The stack trace is very long, so only print a couple of lines.
+# 스택 트레이스가 매우 길기 때문에 몇 줄만 출력합니다.
 try:
   f(5.)
 except FloatingPointError as e:
   print(traceback.format_exc(limit=2))
 ```
 
-The NaN was caught as an ordinary Python exception, so running
-`%debug` in IPython gives a post-mortem debugger at the fault. This also
-works with functions under `@jax.jit`:
+NaN이 일반적인 Python 예외로 잡혔으므로, IPython에서 `%debug`를 실행하면 오류가 발생한 지점에서 사후 분석(post-mortem) 디버거가 열립니다. `@jax.jit`을 적용한 함수에서도 동작합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -289,10 +233,7 @@ works with functions under `@jax.jit`:
 jax.jit(f)(5.)
 ```
 
-When a NaN appears in the output of an `@jax.jit` function, JAX re-runs the
-de-optimized code, so we still get a clear stack trace pointing at the
-producing operation. The `jax.debug_nans` context manager can scope the
-checking; since we activated it globally above, let's deactivate it:
+`@jax.jit` 함수의 출력에 NaN이 나타나면 JAX가 최적화를 해제한 코드를 다시 실행하므로, NaN을 생성한 연산을 가리키는 명확한 스택 트레이스를 그대로 얻을 수 있습니다. `jax.debug_nans` 컨텍스트 매니저를 사용하면 검사 범위를 한정할 수 있습니다. 위에서 전역으로 켜 두었으므로 이번에는 꺼 보겠습니다:
 
 ```{code-cell}
 with jax.debug_nans(False):
@@ -300,42 +241,29 @@ with jax.debug_nans(False):
 ```
 
 ```{code-cell}
-jax.config.update("jax_debug_nans", False)  # back off for the rest of this page
+jax.config.update("jax_debug_nans", False)  # 이 문서의 나머지 부분을 위해 다시 끕니다
 ```
 
-**Strengths:** easy to apply; precisely detects where NaNs were produced;
-throws a standard Python exception and is compatible with PDB postmortem.
+**장점:** 적용하기 쉽습니다. NaN이 생성된 위치를 정확히 감지합니다. 표준 Python 예외를 발생시키며 PDB 사후 분석과 호환됩니다.
 
-**Limitations:** re-running functions eagerly can be slow, and the constant
-device-to-host checks are expensive, so don't leave the NaN-checker on when
-you're not debugging. It also errors on false positives, e.g.
-intentionally created NaNs.
+**한계:** 함수를 즉시(eager) 실행 방식으로 다시 실행하면 느릴 수 있고 장치에서 호스트로 끊임없이 가져와 검사하는 비용도 크므로, 디버깅하지 않을 때는 NaN 검사기를 켜 두지 마세요. 또한 의도적으로 만든 NaN 같은 거짓 양성에도 오류를 냅니다.
 
 ### `jax_debug_infs`
 
-`jax_debug_infs` works similarly to `jax_debug_nans`. It often needs to be
-combined with `jax_disable_jit`, since Infs might not cascade to the output
-the way NaNs do.
+`jax_debug_infs`는 `jax_debug_nans`와 비슷하게 동작합니다. Inf는 NaN처럼 출력까지 번지지 않을 수 있으므로 `jax_disable_jit`과 함께 사용해야 하는 경우가 많습니다.
 
 ### `jax_disable_jit`
 
-`jax_disable_jit` is a JAX flag that, when enabled, disables JIT compilation
-throughout JAX (including in control flow functions like `jax.lax.cond` and
-`jax.lax.scan`). With compilation out of the picture, your function is plain
-Python running eagerly, so all the ordinary tools work: `print`, `pdb`,
-Python's built-in `breakpoint()`.
+`jax_disable_jit`은 켜 두면 JAX 전체에서(`jax.lax.cond`와 `jax.lax.scan` 같은 제어 흐름 함수 포함) JIT 컴파일을 끄는 JAX 플래그입니다. 컴파일이 빠지면 함수는 즉시 실행되는 평범한 Python이므로 `print`, `pdb`, Python 내장 함수 `breakpoint()` 등 일반적인 도구가 모두 동작합니다.
 
-You can disable JIT compilation by:
+JIT 컴파일을 끄는 방법은 다음과 같습니다:
 
-* running your code inside the `jax.disable_jit` context manager, using
-  `with jax.disable_jit():`;
-* setting the `JAX_DISABLE_JIT=True` environment variable;
-* adding `jax.config.update("jax_disable_jit", True)` near the top of your
-  main file;
-* adding `jax.config.parse_flags_with_absl()` to your main file, then setting
-  the option using a command-line flag like `--jax_disable_jit=True`.
+* `with jax.disable_jit():`을 사용해 `jax.disable_jit` 컨텍스트 매니저 안에서 코드를 실행합니다.
+* 환경 변수 `JAX_DISABLE_JIT=True`를 설정합니다.
+* 메인 파일의 앞부분에 `jax.config.update("jax_disable_jit", True)`를 추가합니다.
+* 메인 파일에 `jax.config.parse_flags_with_absl()`을 추가한 다음, `--jax_disable_jit=True` 같은 명령줄 플래그로 옵션을 설정합니다.
 
-For example:
+예를 들면 다음과 같습니다:
 
 ```python
 import jax
@@ -348,26 +276,17 @@ def f(x):
     breakpoint()
   return y
 
-jax.jit(f)(-2.)  # ==> Enters PDB breakpoint!
+jax.jit(f)(-2.)  # ==> PDB 중단점에 진입합니다!
 ```
 
-**Strengths:** easy to apply; enables Python's built-in `breakpoint` and
-`print`; throws standard Python exceptions and is compatible with PDB
-postmortem.
+**장점:** 적용하기 쉽습니다. Python 내장 `breakpoint`와 `print`를 사용할 수 있습니다. 표준 Python 예외를 발생시키며 PDB 사후 분석과 호환됩니다.
 
-**Limitations:** running functions without JIT compilation can be slow.
+**한계:** JIT 컴파일 없이 함수를 실행하면 느릴 수 있습니다.
 
 ```{warning}
-These flags are best suited to single-process development, and don't work
-well in multi-controller (multi-process) JAX ({ref}`jax-501-multiprocess`).
-Raising a Python error on one process but not the others (say, when only
-one process's shard produces a NaN under `jax_debug_nans`) breaks the
-assumption that every process runs the same program in lockstep, and the
-usual symptom is the remaining processes hanging in a collective.
+이 플래그들은 단일 프로세스 개발에 가장 적합하며, 멀티 컨트롤러(멀티 프로세스) JAX({ref}`jax-501-multiprocess`)에서는 제대로 동작하지 않습니다. 한 프로세스에서만 Python 오류가 발생하고 다른 프로세스에서는 발생하지 않으면(예를 들어 `jax_debug_nans`를 켠 상태에서 한 프로세스의 샤드에서만 NaN이 생성되면) 모든 프로세스가 같은 프로그램을 보조를 맞춰 실행한다는 가정이 깨집니다. 이때 나타나는 전형적인 증상은 나머지 프로세스가 집합 연산(collective)에서 멈춰 버리는 것입니다.
 ```
 
-## Next steps
+## 다음 단계
 
-Check out {doc}`slow-compilation` if the thing that needs debugging is
-tracing or compile time itself. For the mechanism underlying
-`jax.debug.print` and `jax.debug.callback`, see {doc}`callbacks`.
+트레이싱이나 컴파일 시간 자체를 디버깅해야 한다면 {doc}`slow-compilation`을 확인하세요. `jax.debug.print`와 `jax.debug.callback`의 바탕이 되는 메커니즘은 {doc}`callbacks`을 참고하세요.

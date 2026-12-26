@@ -13,116 +13,77 @@ kernelspec:
 ---
 
 (jax-201-profiling)=
-# Benchmarking and profiling
+# 벤치마킹과 프로파일링
 
 <!--* freshness: { reviewed: '2026-07-09' } *-->
 
-This page covers three levels of measurement for JAX programs:
-*benchmarking* (timing code, which in JAX takes some care), *profiling
-computation* (recording a trace of what actually ran, where, and for how
-long), and *profiling device memory* (seeing what's occupying your
-accelerator's memory, and why). For how JAX *allocates* GPU memory and what
-to do about out-of-memory failures, see {doc}`gpu-memory`.
+이 페이지에서는 JAX 프로그램을 측정하는 세 가지 방법을 다룹니다. *벤치마킹*(코드의 실행 시간을 재는 것으로, JAX에서는 약간의 주의가 필요합니다), *계산 프로파일링*(실제로 무엇이 어디서 얼마나 오래 실행되었는지 트레이스로 기록하기), *장치 메모리 프로파일링*(무엇이 왜 가속기의 메모리를 차지하고 있는지 확인하기)입니다. JAX가 GPU 메모리를 *할당*하는 방식과 메모리 부족 오류에 대처하는 방법은 {doc}`gpu-memory`를 참고하세요.
 
 (jax-201-benchmarking)=
-## Benchmarking JAX code
+## JAX 코드 벤치마킹
 
-You just ported a tricky function to JAX. Did that actually speed things up?
+까다로운 함수를 이제 막 JAX로 포팅했습니다. 정말 빨라졌을까요?
 
-Keep these JAX-specific behaviors in mind whenever you're timing JAX code,
-especially when comparing against any other system:
+JAX 코드의 실행 시간을 잴 때, 특히 다른 시스템과 비교할 때는 JAX 특유의 다음 동작을 항상 염두에 두세요:
 
-1. **JAX code is Just-In-Time (JIT) compiled.** Most JAX code can be written to
-   support JIT compilation, which can make it run *much faster* (see
-   {doc}`jit`). To get maximum performance from JAX, apply {func}`jax.jit` to
-   your outermost function calls.
+1. **JAX 코드는 JIT(Just-In-Time) 컴파일됩니다.** 대부분의 JAX 코드는 JIT 컴파일을 지원하도록 작성할 수 있으며, 그러면 *훨씬 빠르게* 실행될 수 있습니다({doc}`jit` 참고). JAX의 성능을 최대한 끌어내려면 가장 바깥쪽 함수 호출에 {func}`jax.jit`을 적용하세요.
 
-   Keep in mind that the first time you run JAX code, it will be slower because
-   it is being compiled. This is true even if you don't use `jit` in your own
-   code, because JAX's built-in functions are also JIT compiled.
-2. **JAX has asynchronous dispatch.** This means that you need to call
-   `.block_until_ready()` to ensure that computation has actually happened
-   (see {ref}`jax-201-async-dispatch`).
-3. **JAX by default only uses 32-bit dtypes.** Be mindful of dtypes when
-   making performance comparisons: computing in 64-bit costs more than
-   32-bit, so make sure any comparison runs at matched precision (see
-   {ref}`default-dtypes` for controlling JAX's defaults).
-4. **Transferring data between CPUs and accelerators takes time.** If you only
-   want to measure how long it takes to evaluate a function, you may want to
-   transfer data to the device on which you want to run it first.
+   JAX 코드를 처음 실행할 때는 컴파일이 이루어지므로 더 느리다는 점을 기억하세요. JAX의 내장 함수도 JIT 컴파일되므로, 직접 작성한 코드에서 `jit`을 사용하지 않더라도 마찬가지입니다.
+2. **JAX는 비동기 디스패치를 사용합니다.** 따라서 계산이 실제로 수행되었는지 보장하려면 `.block_until_ready()`를 호출해야 합니다({ref}`jax-201-async-dispatch` 참고).
+3. **JAX는 기본적으로 32비트 dtype만 사용합니다.** 성능을 비교할 때는 dtype에 유의하세요. 64비트 계산은 32비트보다 비용이 크므로, 반드시 같은 정밀도로 비교해야 합니다(JAX의 기본값을 제어하는 방법은 {ref}`default-dtypes` 참고).
+4. **CPU와 가속기 사이의 데이터 전송에는 시간이 걸립니다.** 함수를 계산하는 데 걸리는 시간만 측정하고 싶다면, 실행할 장치로 데이터를 먼저 전송해 두는 것이 좋습니다.
 
-Here's how to put all these tricks together in a microbenchmark comparing JAX
-with NumPy, using IPython's convenient
-[`%time` and `%timeit` magics](https://ipython.readthedocs.io/en/stable/interactive/magics.html#magic-time):
+이 요령을 모두 적용해 JAX와 NumPy를 비교하는 마이크로벤치마크는 다음과 같습니다. IPython의 편리한 [`%time`과 `%timeit` 매직](https://ipython.readthedocs.io/en/stable/interactive/magics.html#magic-time)을 사용합니다:
 
 ```python
 import numpy as np
 import jax
 
-def f(x):  # function we're benchmarking (works in both NumPy & JAX)
+def f(x):  # 벤치마크할 함수 (NumPy와 JAX에서 모두 동작)
     return x.T @ (x - x.mean(axis=0))
 
-x_np = np.ones((1000, 1000), dtype=np.float32)  # same as JAX default dtype
-%timeit f(x_np)  # measure NumPy runtime
+x_np = np.ones((1000, 1000), dtype=np.float32)  # JAX의 기본 dtype과 동일
+%timeit f(x_np)  # NumPy 실행 시간 측정
 
-# measure JAX device transfer time
+# JAX 장치 전송 시간 측정
 %time x_jax = jax.device_put(x_np).block_until_ready()
 
 f_jit = jax.jit(f)
-%time f_jit(x_jax).block_until_ready()  # measure JAX compilation time
-%timeit f_jit(x_jax).block_until_ready()  # measure JAX runtime
+%time f_jit(x_jax).block_until_ready()  # JAX 컴파일 시간 측정
+%timeit f_jit(x_jax).block_until_ready()  # JAX 실행 시간 측정
 ```
 
-A benchmark tells you how long something takes. To find out where the time
-goes, take a profile.
+벤치마크는 얼마나 오래 걸리는지를 알려 줍니다. 시간이 어디에 쓰이는지 알아내려면 프로파일을 수집하세요.
 
 (jax-201-profiling-computation)=
-## Profiling computation
+## 계산 프로파일링
 
-The main profiling tool for JAX is [XProf](https://openxla.org/xprof), which
-records and visualizes detailed traces of program execution: per-device
-timelines, op-level statistics, memory usage, and more. Two alternatives are
-covered afterwards: the Perfetto integration, for a quick interactive look at
-a trace, and NVIDIA's Nsight tools for GPU-specific analysis.
+JAX의 주된 프로파일링 도구는 [XProf](https://openxla.org/xprof)입니다. 장치별 타임라인, 연산 수준 통계, 메모리 사용량 등 프로그램 실행의 상세한 트레이스를 기록하고 시각화합니다. 그다음에는 두 가지 대안을 다룹니다. 트레이스를 대화형으로 빠르게 살펴보는 Perfetto 통합과, GPU 전용 분석을 위한 NVIDIA의 Nsight 도구입니다.
 
 (jax-201-xprof)=
-### XProf (TensorBoard profiling)
+### XProf(TensorBoard 프로파일링)
 
-XProf acquires and visualizes performance traces and profiles of your program,
-including activity on GPU and TPU. The end result looks something like this:
+XProf는 GPU와 TPU의 활동을 포함해 프로그램의 성능 트레이스와 프로파일을 수집하고 시각화합니다. 최종 결과는 다음과 같은 모습입니다:
 
-![XProf example](../_static/tensorboard_profiler.png)
+![XProf 예시](../_static/tensorboard_profiler.png)
 
-#### Installation
+#### 설치
 
-XProf is available as a plugin to TensorBoard, as well as an independently
-run program:
+XProf는 TensorBoard 플러그인으로도, 독립 실행 프로그램으로도 사용할 수 있습니다:
 ```shell
 pip install xprof
 ```
 
-If you have TensorBoard installed, the `xprof` pip package will also install
-the TensorBoard Profiler plugin. Be careful to install only one version of
-TensorFlow or TensorBoard; otherwise you may encounter the "duplicate plugins"
-error described {ref}`below <jax-201-multiple-installs>`. See
-<https://www.tensorflow.org/guide/profiler> for more information on installing
-TensorBoard.
+TensorBoard가 설치되어 있다면 `xprof` pip 패키지는 TensorBoard Profiler 플러그인도 함께 설치합니다. TensorFlow나 TensorBoard는 한 가지 버전만 설치하도록 주의하세요. 그렇지 않으면 {ref}`아래 <jax-201-multiple-installs>`에서 설명하는 "duplicate plugins" 오류가 발생할 수 있습니다. TensorBoard 설치에 대한 자세한 내용은 <https://www.tensorflow.org/guide/profiler>를 참고하세요.
 
-Profiling with the nightly version of TensorBoard requires the nightly
-XProf:
+TensorBoard 나이틀리 버전으로 프로파일링하려면 XProf도 나이틀리 버전이 필요합니다:
 ```shell
 pip install tb-nightly xprof-nightly
 ```
 
-#### XProf and TensorBoard
+#### XProf와 TensorBoard
 
-XProf is the underlying tool behind the profiling and trace capturing
-functionality in TensorBoard. As long as `xprof` is installed, a "Profile" tab
-will be present within TensorBoard. Using this is identical to launching XProf
-independently, as long as it is launched pointing to the same log directory.
-This includes profile capture, analysis, and viewing functionality. XProf
-supplants the `tensorboard_plugin_profile` functionality that was previously
-recommended.
+XProf는 TensorBoard의 프로파일링 및 트레이스 캡처 기능을 뒷받침하는 도구입니다. `xprof`가 설치되어 있으면 TensorBoard에 "Profile" 탭이 나타납니다. 같은 로그 디렉터리를 가리키도록 실행하기만 하면, 이 탭을 사용하는 것은 XProf를 독립적으로 실행하는 것과 동일합니다. 프로파일 캡처, 분석, 보기 기능이 모두 포함됩니다. XProf는 이전에 권장되던 `tensorboard_plugin_profile`의 기능을 대체합니다.
 
 ```shell
 $ tensorboard --logdir=/tmp/profile-data
@@ -131,26 +92,20 @@ Serving TensorBoard on localhost; to expose to the network, use a proxy or pass 
 TensorBoard 2.19.0 at http://localhost:6006/ (Press CTRL+C to quit)
 ```
 
-On Google Cloud, we recommend using
-[`cloud-diagnostics-xprof`](https://github.com/AI-Hypercomputer/cloud-diagnostics-xprof)
-for easy setup and hosting of TensorBoard and XProf and storage of post-run analysis.
+Google Cloud에서는 TensorBoard와 XProf를 쉽게 설정하고 호스팅하며 실행 후 분석 결과를 저장할 수 있도록 [`cloud-diagnostics-xprof`](https://github.com/AI-Hypercomputer/cloud-diagnostics-xprof)를 사용할 것을 권장합니다.
 
-#### Programmatic capture
+#### 프로그램으로 캡처하기
 
-You can instrument your code to capture a profiler trace via the
-{func}`jax.profiler.start_trace` and {func}`jax.profiler.stop_trace` functions.
-Call {func}`~jax.profiler.start_trace` with the directory to write trace files
-to. This should be the same `--logdir` directory used to start XProf.
-Then you can use XProf to view the traces.
+{func}`jax.profiler.start_trace`와 {func}`jax.profiler.stop_trace` 함수를 코드에 넣어 프로파일러 트레이스를 캡처할 수 있습니다. 트레이스 파일을 기록할 디렉터리를 지정해 {func}`~jax.profiler.start_trace`를 호출하세요. 이 디렉터리는 XProf를 시작할 때 사용하는 `--logdir` 디렉터리와 같아야 합니다. 그런 다음 XProf로 트레이스를 볼 수 있습니다.
 
-For example, to take a profiler trace:
+예를 들어 프로파일러 트레이스를 수집하려면 다음과 같이 합니다:
 
 ```python
 import jax
 
 jax.profiler.start_trace("/tmp/profile-data")
 
-# Run the operations to be profiled
+# 프로파일링할 연산을 실행합니다
 key = jax.random.key(0)
 x = jax.random.normal(key, (5000, 5000))
 y = x @ x
@@ -159,12 +114,9 @@ y.block_until_ready()
 jax.profiler.stop_trace()
 ```
 
-Note the {func}`~jax.block_until_ready` call. We use this to make sure on-device
-execution is captured by the trace. See {ref}`jax-201-async-dispatch` for details on why
-this is necessary.
+{func}`~jax.block_until_ready` 호출에 주목하세요. 장치에서의 실행이 트레이스에 확실히 캡처되도록 하기 위한 것입니다. 이것이 필요한 이유는 {ref}`jax-201-async-dispatch`를 참고하세요.
 
-You can also use the {func}`jax.profiler.trace` context manager as an
-alternative to `start_trace` and `stop_trace`:
+`start_trace`와 `stop_trace` 대신 {func}`jax.profiler.trace` 컨텍스트 관리자를 사용할 수도 있습니다:
 
 ```python
 import jax
@@ -177,12 +129,11 @@ with jax.profiler.trace("/tmp/profile-data"):
 ```
 
 (jax-201-viewing-trace)=
-#### Viewing the trace
+#### 트레이스 보기
 
-After capturing a trace, you can view it using the XProf UI.
+트레이스를 캡처한 뒤에는 XProf UI로 볼 수 있습니다.
 
-You can launch the profiler UI directly using the standalone XProf command by
-pointing it to your log directory:
+독립 실행형 XProf 명령에 로그 디렉터리를 지정하면 프로파일러 UI를 바로 실행할 수 있습니다:
 
 ```shell
 $ xprof --port 8791 /tmp/profile-data
@@ -192,17 +143,11 @@ Attempting to start XProf server:
 XProf at http://localhost:8791/ (Press CTRL+C to quit)
 ```
 
-Navigate to the provided URL (e.g., http://localhost:8791/) in your browser
-to view the profile.
+브라우저에서 표시된 URL(예: http://localhost:8791/)로 이동하면 프로파일을 볼 수 있습니다.
 
-Available traces appear in the "Runs" dropdown menu on the left. Select the
-run you're interested in, and then under the "Tools" dropdown, select
-trace_viewer. You should now see a timeline of the execution. You can use the
-WASD keys to navigate the trace, and click or drag to select events for more
-details. See [the XProf trace viewer docs](https://openxla.org/xprof/trace_viewer)
-for more on using the trace viewer.
+사용할 수 있는 트레이스는 왼쪽의 "Runs" 드롭다운 메뉴에 나타납니다. 관심 있는 실행을 선택한 다음 "Tools" 드롭다운에서 trace_viewer를 선택하세요. 그러면 실행 타임라인이 보일 것입니다. WASD 키로 트레이스를 탐색하고, 클릭하거나 드래그해 이벤트를 선택하면 자세한 정보를 볼 수 있습니다. 트레이스 뷰어 사용법에 대한 자세한 내용은 [XProf 트레이스 뷰어 문서](https://openxla.org/xprof/trace_viewer)를 참고하세요.
 
-Beyond the trace viewer, XProf has other tools for analyzing the same profile:
+트레이스 뷰어 외에도 XProf에는 같은 프로파일을 분석하는 다른 도구가 있습니다:
 
 - [Framework Op Stats](https://openxla.org/xprof/framework_op_stats)
 - [Graph Viewer](https://openxla.org/xprof/graph_viewer)
@@ -212,78 +157,47 @@ Beyond the trace viewer, XProf has other tools for analyzing the same profile:
 - [HLO Op Profile](https://openxla.org/xprof/hlo_op_profile)
 - [Roofline Model](https://openxla.org/xprof/roofline_model)
 
-#### Manual capture via XProf
+#### XProf로 수동 캡처하기
 
-The following are instructions for capturing a manually triggered N-second trace
-from a running program.
+다음은 실행 중인 프로그램에서 N초 동안의 트레이스를 수동으로 캡처하는 방법입니다.
 
-1. Start an XProf server:
+1. XProf 서버를 시작합니다:
 
     ```shell
     xprof --logdir /tmp/profile-data/
     ```
 
-    You should be able to load XProf at <http://localhost:8791/>. You can
-    specify a different port with the `--port` flag. See {ref}`jax-201-remote-profiling`
-    below if running JAX on a remote server.<br /><br />
+    <http://localhost:8791/>에서 XProf를 불러올 수 있어야 합니다. `--port` 플래그로 다른 포트를 지정할 수 있습니다. 원격 서버에서 JAX를 실행한다면 아래의 {ref}`jax-201-remote-profiling`을 참고하세요.<br /><br />
 
-1. In the Python program or process you'd like to profile, add the following
-   somewhere near the beginning:
+1. 프로파일링할 Python 프로그램이나 프로세스에서, 시작 부분에 가까운 곳에 다음을 추가합니다:
 
    ```python
    import jax.profiler
    jax.profiler.start_server(9999)
    ```
 
-    This starts the profiler server that XProf connects to. The profiler
-    server must be running before you move on to the next step. When you're done
-    using the server, you can call `jax.profiler.stop_server()` to shut it down.
+    이 코드는 XProf가 연결할 프로파일러 서버를 시작합니다. 다음 단계로 넘어가기 전에 프로파일러 서버가 실행 중이어야 합니다. 서버를 다 사용했으면 `jax.profiler.stop_server()`를 호출해 종료할 수 있습니다.
 
-    If you'd like to profile a snippet of a long-running program (e.g. a long
-    training loop), you can put this at the beginning of the program and start
-    your program as usual. If you'd like to profile a short program (e.g. a
-    microbenchmark), one option is to start the profiler server in an IPython
-    shell, and run the short program with `%run` after starting the capture in
-    the next step. Another option is to start the profiler server at the
-    beginning of the program and use `time.sleep()` to give you enough time to
-    start the capture.<br /><br />
+    오래 실행되는 프로그램의 일부(예: 긴 학습 루프)를 프로파일링하려면, 이 코드를 프로그램의 시작 부분에 넣고 평소처럼 프로그램을 시작하면 됩니다. 짧은 프로그램(예: 마이크로벤치마크)을 프로파일링하려면, IPython 셸에서 프로파일러 서버를 시작하고 다음 단계에서 캡처를 시작한 뒤 `%run`으로 짧은 프로그램을 실행하는 방법이 있습니다. 또는 프로그램의 시작 부분에서 프로파일러 서버를 시작하고 `time.sleep()`을 사용해 캡처를 시작할 시간을 충분히 확보하는 방법도 있습니다.<br /><br />
 
-1. Open <http://localhost:8791/>, and click the "CAPTURE PROFILE" button
-   in the upper left. Enter "localhost:9999" as the profile service URL (this is
-   the address of the profiler server you started in the previous step). Enter
-   the number of milliseconds you'd like to profile for, and click "CAPTURE".<br
-   /><br />
+1. <http://localhost:8791/>을 열고 왼쪽 위의 "CAPTURE PROFILE" 버튼을 클릭합니다. 프로파일 서비스 URL로 "localhost:9999"를 입력합니다(이전 단계에서 시작한 프로파일러 서버의 주소입니다). 프로파일링할 시간을 밀리초 단위로 입력하고 "CAPTURE"를 클릭합니다.<br /><br />
 
-1. If the code you'd like to profile isn't already running (e.g. if you started
-   the profiler server in a Python shell), run it while the capture is
-   running.<br /><br />
+1. 프로파일링할 코드가 아직 실행 중이 아니라면(예: Python 셸에서 프로파일러 서버를 시작한 경우), 캡처가 진행되는 동안 코드를 실행합니다.<br /><br />
 
-1. After the capture finishes, XProf should automatically refresh. (Not
-   all of the XProf profiling features are hooked up with JAX, so it may
-   initially look like nothing was captured.) On the left under "Tools", select
-   `trace_viewer`, and explore the profile as described in
-   {ref}`jax-201-viewing-trace` above.
+1. 캡처가 끝나면 XProf가 자동으로 새로 고쳐집니다. (XProf의 모든 프로파일링 기능이 JAX와 연결되어 있지는 않으므로, 처음에는 아무것도 캡처되지 않은 것처럼 보일 수 있습니다.) 왼쪽의 "Tools"에서 `trace_viewer`를 선택하고, 위의 {ref}`jax-201-viewing-trace`에서 설명한 대로 프로파일을 살펴보세요.
 
-#### Adding custom trace events
+#### 커스텀 트레이스 이벤트 추가하기
 
-By default, the events in the trace viewer are mostly low-level internal JAX
-functions. You can add your own events and functions by using
-{class}`jax.profiler.TraceAnnotation` and {func}`jax.profiler.annotate_function` in
-your code.
+기본적으로 트레이스 뷰어의 이벤트는 대부분 저수준의 JAX 내부 함수입니다. 코드에서 {class}`jax.profiler.TraceAnnotation`과 {func}`jax.profiler.annotate_function`을 사용하면 직접 정의한 이벤트와 함수를 추가할 수 있습니다.
 
-A complementary tool is {func}`jax.named_scope`, which attaches a name to the
-*operations* created within its context. Unlike trace annotations, these
-names flow into the jaxpr and the compiled HLO, so they show up in XProf's
-op-level views (and in compiler dumps), not just on the trace timeline.
+이를 보완하는 도구로 {func}`jax.named_scope`가 있습니다. 컨텍스트 안에서 만들어진 *연산*에 이름을 붙입니다. 트레이스 어노테이션과 달리 이 이름은 jaxpr과 컴파일된 HLO까지 전달되므로, 트레이스 타임라인뿐 아니라 XProf의 연산 수준 화면(그리고 컴파일러 덤프)에도 나타납니다.
 
-#### Configuring profiler options
+#### 프로파일러 옵션 설정하기
 
-The `start_trace` function accepts an optional `profiler_options` parameter, which
-allows for fine-grained control over the profiler's behavior. This parameter
-should be an instance of `jax.profiler.ProfileOptions`.
+`start_trace` 함수는 선택적 매개변수 `profiler_options`를 받으며, 이를 통해 프로파일러의 동작을 세밀하게 제어할 수 있습니다. 이 매개변수는 `jax.profiler.ProfileOptions`의 인스턴스여야 합니다.
 <!-- TODO: Add API documentation for jax.profiler.ProfileOptions -->
 
-For example, to disable all Python and host traces:
+예를 들어 모든 Python 및 호스트 트레이스를 비활성화하려면 다음과 같이 합니다:
 
 ```python
 import jax
@@ -293,7 +207,7 @@ options.python_tracer_level = 0
 options.host_tracer_level = 0
 jax.profiler.start_trace("/tmp/profile-data", profiler_options=options)
 
-# Run the operations to be profiled
+# 프로파일링할 연산을 실행합니다
 key = jax.random.key(0)
 x = jax.random.normal(key, (5000, 5000))
 y = x @ x
@@ -302,338 +216,213 @@ y.block_until_ready()
 jax.profiler.stop_trace()
 ```
 
-##### General options
+##### 일반 옵션
 
-1.  `host_tracer_level`: Sets the trace level for host-side activities.
+1.  `host_tracer_level`: 호스트 측 활동의 트레이스 수준을 설정합니다.
 
-    Supported Values:
+    지원되는 값:
 
-    `0`: Disables host (CPU) tracing entirely.
+    `0`: 호스트(CPU) 트레이싱을 완전히 비활성화합니다.
 
-    `1`: Enables tracing of only user-instrumented TraceMe events.
+    `1`: 사용자가 계측한 TraceMe 이벤트만 트레이싱합니다.
 
-    `2`: Includes level 1 traces plus high-level program execution details like
-    expensive XLA operations (default).
+    `2`: 수준 1의 트레이스에 더해, 비용이 큰 XLA 연산 같은 고수준 프로그램 실행 세부 정보를 포함합니다(기본값).
 
-    `3`: Includes level 2 traces plus more verbose, low-level program execution
-    details such as cheap XLA operations.
+    `3`: 수준 2의 트레이스에 더해, 비용이 작은 XLA 연산 같은 더 상세한 저수준 프로그램 실행 세부 정보를 포함합니다.
 
-2.  `python_tracer_level`: Controls whether Python tracing is enabled.
+2.  `python_tracer_level`: Python 트레이싱의 활성화 여부를 제어합니다.
 
-    Supported Values:
+    지원되는 값:
 
-    `0`: Disables Python function call tracing.
+    `0`: Python 함수 호출 트레이싱을 비활성화합니다.
 
-    `1`: Enables Python tracing (default).
+    `1`: Python 트레이싱을 활성화합니다(기본값).
 
-##### Advanced configuration options
+##### 고급 설정 옵션
 
-###### TPU options
+###### TPU 옵션
 
-1.  `tpu_trace_mode`: Specifies the mode for TPU tracing.
+1.  `tpu_trace_mode`: TPU 트레이싱 모드를 지정합니다.
 
-    Supported Values:
+    지원되는 값:
 
-    `TRACE_ONLY_HOST`: This means only host-side (CPU) activities are traced,
-    and no device (TPU/GPU) traces are collected.
+    `TRACE_ONLY_HOST`: 호스트 측(CPU) 활동만 트레이싱하고, 장치(TPU/GPU) 트레이스는 수집하지 않습니다.
 
-    `TRACE_ONLY_XLA`: This means only XLA-level operations on the device are
-    traced.
+    `TRACE_ONLY_XLA`: 장치에서 XLA 수준의 연산만 트레이싱합니다.
 
-    `TRACE_COMPUTE`: This traces compute operations on the device.
+    `TRACE_COMPUTE`: 장치에서 계산 연산을 트레이싱합니다.
 
-    `TRACE_COMPUTE_AND_SYNC`: This traces both compute operations and
-    synchronization events on the device.
+    `TRACE_COMPUTE_AND_SYNC`: 장치에서 계산 연산과 동기화 이벤트를 모두 트레이싱합니다.
 
-    If `tpu_trace_mode` is not provided, the trace mode defaults to
-    `TRACE_ONLY_XLA`.
+    `tpu_trace_mode`를 지정하지 않으면 트레이스 모드는 기본값인 `TRACE_ONLY_XLA`가 됩니다.
 
-2.  `tpu_num_sparse_cores_to_trace`: Specifies the number of sparse cores to
-    trace on the TPU.
-3.  `tpu_num_sparse_core_tiles_to_trace`: Specifies the number of tiles within
-    each sparse core to trace on the TPU.
-4.  `tpu_num_chips_to_profile_per_task`: Specifies the number of TPU chips to
-    profile per task.
-5.  `tpu_perf_counters`: Controls the collection of performance counters.
-    Defaults to `True`.
+2.  `tpu_num_sparse_cores_to_trace`: TPU에서 트레이싱할 희소 코어(sparse core)의 수를 지정합니다.
+3.  `tpu_num_sparse_core_tiles_to_trace`: TPU에서 각 희소 코어 안의 트레이싱할 타일 수를 지정합니다.
+4.  `tpu_num_chips_to_profile_per_task`: 태스크당 프로파일링할 TPU 칩의 수를 지정합니다.
+5.  `tpu_perf_counters`: 성능 카운터의 수집을 제어합니다. 기본값은 `True`입니다.
 
 ```{note}
-For a complete list of advanced profiling flags, including power monitoring
-and periodic counter sampling, see the [Advanced Profiler Options](https://github.com/openxla/xprof/blob/master/docs/advanced_profiler_options.md)
-in the OpenXLA XProf repository.
+전력 모니터링과 주기적 카운터 샘플링을 포함한 고급 프로파일링 플래그의 전체 목록은 OpenXLA XProf 저장소의 [고급 프로파일러 옵션](https://github.com/openxla/xprof/blob/master/docs/advanced_profiler_options.md)을 참고하세요.
 ```
 
-###### GPU options
+###### GPU 옵션
 
-The following options are available for GPU profiling:
+GPU 프로파일링에는 다음 옵션을 사용할 수 있습니다:
 
-*   `gpu_max_callback_api_events`: Sets the maximum number of events collected
-    by the CUPTI callback API. Defaults to `2*1024*1024`.
-*   `gpu_max_activity_api_events`: Sets the maximum number of events collected
-    by the CUPTI activity API. Defaults to `2*1024*1024`.
-*   `gpu_max_annotation_strings`: Sets the maximum number of annotation
-    strings that can be collected. Defaults to `1024*1024`.
-*   `gpu_enable_nvtx_tracking`: Enables NVTX tracking in CUPTI. Defaults to
-    `False`.
-*   `gpu_enable_cupti_activity_graph_trace`: Enables CUPTI activity graph
-    tracing for CUDA graphs. Defaults to `False`.
-*   `gpu_pm_sample_counters`: A comma-separated string of GPU
-    Performance Monitoring metrics to collect using CUPTI's PM sampling feature
-    (e.g. `"sm__cycles_active.avg.pct_of_peak_sustained_elapsed"`). PM sampling
-    is disabled by default. For available metrics, see
-    [NVIDIA's CUPTI documentation](https://docs.nvidia.com/cupti/main/main.html#metrics-table).
-*   `gpu_pm_sample_interval_us`: Sets the sampling interval in microseconds
-    for CUPTI PM sampling. Defaults to `500`.
-*   `gpu_pm_sample_buffer_size_per_gpu_mb`: Sets the system memory buffer size
-    per device in MB for CUPTI PM sampling. Defaults to 64MB. The maximum
-    supported value is 4GB.
-*   `gpu_num_chips_to_profile_per_task`: Specifies the number of GPU devices to
-    profile per task. If not specified, set to 0, or set to an invalid value,
-    all available GPUs will be profiled. This can be used to decrease the trace
-    collection size.
-*   `gpu_dump_graph_node_mapping`: If enabled, dumps CUDA graph node
-    mapping information into the trace. Defaults to `False`.
+*   `gpu_max_callback_api_events`: CUPTI 콜백 API가 수집하는 이벤트의 최대 수를 설정합니다. 기본값은 `2*1024*1024`입니다.
+*   `gpu_max_activity_api_events`: CUPTI 활동 API가 수집하는 이벤트의 최대 수를 설정합니다. 기본값은 `2*1024*1024`입니다.
+*   `gpu_max_annotation_strings`: 수집할 수 있는 어노테이션 문자열의 최대 수를 설정합니다. 기본값은 `1024*1024`입니다.
+*   `gpu_enable_nvtx_tracking`: CUPTI에서 NVTX 추적을 활성화합니다. 기본값은 `False`입니다.
+*   `gpu_enable_cupti_activity_graph_trace`: CUDA 그래프에 대한 CUPTI 활동 그래프 트레이싱을 활성화합니다. 기본값은 `False`입니다.
+*   `gpu_pm_sample_counters`: CUPTI의 PM 샘플링 기능으로 수집할 GPU 성능 모니터링(Performance Monitoring) 지표를 쉼표로 구분한 문자열입니다(예: `"sm__cycles_active.avg.pct_of_peak_sustained_elapsed"`). PM 샘플링은 기본적으로 비활성화되어 있습니다. 사용할 수 있는 지표는 [NVIDIA의 CUPTI 문서](https://docs.nvidia.com/cupti/main/main.html#metrics-table)를 참고하세요.
+*   `gpu_pm_sample_interval_us`: CUPTI PM 샘플링의 샘플링 간격을 마이크로초 단위로 설정합니다. 기본값은 `500`입니다.
+*   `gpu_pm_sample_buffer_size_per_gpu_mb`: CUPTI PM 샘플링을 위한 장치당 시스템 메모리 버퍼 크기를 MB 단위로 설정합니다. 기본값은 64MB이고, 지원되는 최댓값은 4GB입니다.
+*   `gpu_num_chips_to_profile_per_task`: 태스크당 프로파일링할 GPU 장치의 수를 지정합니다. 지정하지 않거나, 0으로 설정하거나, 유효하지 않은 값으로 설정하면 사용 가능한 모든 GPU를 프로파일링합니다. 트레이스 수집 크기를 줄이는 데 사용할 수 있습니다.
+*   `gpu_dump_graph_node_mapping`: 활성화하면 CUDA 그래프 노드 매핑 정보를 트레이스에 덤프합니다. 기본값은 `False`입니다.
 
-###### Example
+###### 예제
 
 ```python
 options = jax.profiler.ProfileOptions()
 options.advanced_configuration = {"tpu_trace_mode" : "TRACE_ONLY_HOST", "tpu_num_sparse_cores_to_trace" : 2}
 ```
 
-Unrecognized keys or option values produce an `InvalidArgumentError`.
+인식할 수 없는 키나 옵션 값을 사용하면 `InvalidArgumentError`가 발생합니다.
 
-#### Troubleshooting
+#### 문제 해결
 
-##### GPU profiling
+##### GPU 프로파일링
 
-Programs running on GPU should produce traces for the GPU streams near the top
-of the trace viewer. If you're only seeing the host traces, check your program
-logs and/or output for the following error messages.
+GPU에서 실행되는 프로그램이라면 트레이스 뷰어의 위쪽에 GPU 스트림의 트레이스가 나타나야 합니다. 호스트 트레이스만 보인다면 프로그램 로그나 출력에 다음 오류 메시지가 있는지 확인하세요.
 
-**If you get an error saying CUPTI or `libcupti.so` could not be loaded:**
-GPU tracing uses NVIDIA's CUPTI library.
+**CUPTI 또는 `libcupti.so`를 불러올 수 없다는 오류가 발생하는 경우:** GPU 트레이싱은 NVIDIA의 CUPTI 라이브러리를 사용합니다.
 
-- With the recommended pip installation (`jax[cuda13]` or `jax[cuda12]`),
-  CUPTI comes from an `nvidia-cuda-cupti` wheel that JAX installs, so rerun
-  the installation command to restore it. Also make sure `LD_LIBRARY_PATH`
-  isn't set, since it can override the pip-installed CUDA libraries (see
-  {doc}`/installation`).
-- With a local CUDA installation (`jax[cuda13-local]` or
-  `jax[cuda12-local]`), add the directory containing `libcupti.so` to
-  `LD_LIBRARY_PATH`. It's usually under `extras/CUPTI/lib64` in the CUDA
-  installation; `find / -name 'libcupti.so*' 2>/dev/null` will locate it.
+- 권장되는 pip 설치 방식(`jax[cuda13]` 또는 `jax[cuda12]`)에서는 JAX가 설치하는 `nvidia-cuda-cupti` 휠에 CUPTI가 들어 있으므로, 설치 명령을 다시 실행해 복구하세요. 또한 `LD_LIBRARY_PATH`가 설정되어 있지 않은지 확인하세요. 이 변수는 pip로 설치한 CUDA 라이브러리보다 우선할 수 있습니다({doc}`/installation` 참고).
+- 로컬 CUDA 설치 방식(`jax[cuda13-local]` 또는 `jax[cuda12-local]`)에서는 `libcupti.so`가 들어 있는 디렉터리를 `LD_LIBRARY_PATH`에 추가하세요. 보통 CUDA 설치 경로의 `extras/CUPTI/lib64` 아래에 있으며, `find / -name 'libcupti.so*' 2>/dev/null`로 찾을 수 있습니다.
 
-If the message persists, check whether the GPU streams show up in the trace
-viewer anyway: the library is looked for in several places, so the message
-sometimes appears even when everything is working.
+메시지가 계속 나타나더라도 트레이스 뷰어에 GPU 스트림이 표시되는지 확인해 보세요. 라이브러리를 여러 위치에서 찾기 때문에, 모든 것이 정상적으로 동작할 때도 메시지가 나타나는 경우가 있습니다.
 
-**If you get an error like: `failed with error CUPTI_ERROR_INSUFFICIENT_PRIVILEGES`**<br />
-The NVIDIA driver is restricting GPU performance counters to admin users. To
-lift the restriction, run the following commands (note this requires a
-reboot):
+**다음과 같은 오류가 발생하는 경우: `failed with error CUPTI_ERROR_INSUFFICIENT_PRIVILEGES`**<br />
+NVIDIA 드라이버가 GPU 성능 카운터의 사용을 관리자로 제한하고 있습니다. 제한을 해제하려면 다음 명령을 실행하세요(재부팅이 필요합니다):
 ```shell
 echo 'options nvidia "NVreg_RestrictProfilingToAdminUsers=0"' | sudo tee -a /etc/modprobe.d/nvidia-kernel-common.conf
 sudo update-initramfs -u
 sudo reboot now
 ```
 
-See [NVIDIA's documentation on this
-error](https://developer.nvidia.com/nvidia-development-tools-solutions-err-nvgpuctrperm-cupti)
-for more information.
+자세한 내용은 [이 오류에 대한 NVIDIA 문서](https://developer.nvidia.com/nvidia-development-tools-solutions-err-nvgpuctrperm-cupti)를 참고하세요.
 
 (jax-201-remote-profiling)=
-##### Profiling on a remote machine
+##### 원격 머신에서 프로파일링하기
 
-If the JAX program you'd like to profile is running on a remote machine, one
-option is to run all the instructions above on the remote machine (in
-particular, start the TensorBoard server on the remote machine), then use SSH
-local port forwarding to access the TensorBoard web UI from your local
-machine. Use the following SSH command to forward the default TensorBoard port
-6006 from the local to the remote machine (for standalone XProf, forward its
-port instead, 8791 by default):
+프로파일링할 JAX 프로그램이 원격 머신에서 실행 중이라면, 위의 모든 절차를 원격 머신에서 실행하고(특히 TensorBoard 서버를 원격 머신에서 시작하고), SSH 로컬 포트 포워딩을 사용해 로컬 머신에서 TensorBoard 웹 UI에 접속하는 방법이 있습니다. 다음 SSH 명령으로 TensorBoard의 기본 포트 6006을 로컬 머신에서 원격 머신으로 포워딩하세요(독립 실행형 XProf라면 대신 XProf의 포트를 포워딩하세요. 기본값은 8791입니다):
 
 ```shell
 ssh -L 6006:localhost:6006 <remote server address>
 ```
 
-or if you're using Google Cloud:
+Google Cloud를 사용한다면 다음과 같이 합니다:
 ```bash
 $ gcloud compute ssh <machine-name> -- -L 6006:localhost:6006
 ```
 
 (jax-201-multiple-installs)=
-##### Multiple TensorBoard installs
+##### 여러 TensorBoard가 설치된 경우
 
-**If starting TensorBoard fails with an error like: `ValueError: Duplicate
-plugins for name projector`**
+**TensorBoard를 시작할 때 다음과 같은 오류가 발생하며 실패하는 경우: `ValueError: Duplicate plugins for name projector`**
 
-It's often because there are two versions of TensorBoard and/or TensorFlow
-installed (e.g. the `tensorflow`, `tf-nightly`, `tensorboard`, and `tb-nightly`
-pip packages all include TensorBoard). Uninstalling a single pip package can
-remove the `tensorboard` executable, which is then hard to replace, so it may be necessary to uninstall everything and reinstall a single
-version:
+보통 두 가지 버전의 TensorBoard나 TensorFlow가 설치되어 있기 때문입니다(예를 들어 `tensorflow`, `tf-nightly`, `tensorboard`, `tb-nightly` pip 패키지에는 모두 TensorBoard가 포함되어 있습니다). pip 패키지 하나만 제거하면 `tensorboard` 실행 파일이 삭제될 수 있고 이를 되돌리기가 어려우므로, 모두 제거한 뒤 한 가지 버전만 다시 설치해야 할 수도 있습니다:
 
 ```shell
 pip uninstall tensorflow tf-nightly tensorboard tb-nightly xprof xprof-nightly tensorboard-plugin-profile tbp-nightly
 pip install tensorboard xprof
 ```
 
-### What to look for in a trace
+### 트레이스에서 살펴볼 것
 
-Some common signatures in a trace, and what they usually mean:
+트레이스에서 흔히 볼 수 있는 특징과 그 일반적인 의미는 다음과 같습니다:
 
-- **Gaps between ops on the device timeline.** The device is idle, waiting on
-  the host. Typical causes: eager op-by-op dispatch (wrap more of the program
-  in `jax.jit`), Python work on the critical path between steps (data
-  loading, logging), or synchronization forced by fetching values back to the
-  host (including debug prints; see {doc}`debugging`).
-- **A long first step.** Compilation, expected once per JAX type signature.
-  If it keeps happening, you're retracing; see {doc}`slow-compilation`.
-- **Many tiny kernels back to back.** Per-op overhead is dominating; larger
-  jitted regions give the compiler more to fuse.
-- **Long collective ops.** For sharded programs, time spent in ops like
-  `all-gather`, `reduce-scatter`, and `all-reduce` is communication. Compare
-  it to compute time to judge whether the program is communication-bound, and
-  revisit the sharding strategy ({doc}`sharding`) if so.
-- **Memory pressure.** Use the Memory Profile and Memory Viewer tools to see
-  allocation over time and the breakdown at peak; see
-  {ref}`jax-201-memory-profiling` below.
+- **장치 타임라인에서 연산 사이의 빈틈.** 장치가 유휴 상태로 호스트를 기다리고 있습니다. 일반적인 원인은 연산을 하나씩 즉시 디스패치하는 것(프로그램의 더 많은 부분을 `jax.jit`으로 감싸세요), 스텝 사이의 임계 경로에 있는 Python 작업(데이터 로딩, 로깅), 또는 값을 호스트로 가져오면서 강제되는 동기화(디버그 출력 포함, {doc}`debugging` 참고)입니다.
+- **오래 걸리는 첫 번째 스텝.** 컴파일 때문이며, JAX 타입 시그니처마다 한 번씩 발생하는 것이 정상입니다. 계속 발생한다면 다시 트레이싱하고 있는 것입니다. {doc}`slow-compilation`을 참고하세요.
+- **연달아 실행되는 수많은 작은 커널.** 연산당 오버헤드가 지배적입니다. JIT 컴파일하는 영역을 더 크게 잡으면 컴파일러가 융합할 수 있는 대상이 늘어납니다.
+- **오래 걸리는 집합 연산.** 샤딩된 프로그램에서 `all-gather`, `reduce-scatter`, `all-reduce` 같은 연산에 쓰인 시간은 통신 시간입니다. 이를 계산 시간과 비교해 프로그램이 통신에 의해 제한되는지 판단하고, 그렇다면 샤딩 전략({doc}`sharding`)을 다시 검토하세요.
+- **메모리 압박.** Memory Profile과 Memory Viewer 도구를 사용해 시간에 따른 할당량과 최대 사용 시점의 세부 내역을 확인하세요. 아래의 {ref}`jax-201-memory-profiling`을 참고하세요.
 
-### Profiling distributed code
+### 분산 코드 프로파일링
 
-Traces are captured per process, with one timeline per local device, so a
-single-process program running on all eight of a host's GPUs (or all of a TPU
-host's chips) is covered without extra setup, including the collective operations
-that sharded computations execute. For multi-process programs, start a
-profiler server in each process; XProf's capture dialog accepts a
-comma-separated list of profiler-service addresses, so you can capture
-several hosts into one profile. (The multi-process programming story itself
-is covered in the systems docs; see {ref}`jax-501-multiprocess`.)
+트레이스는 프로세스별로 캡처되며 로컬 장치마다 타임라인이 하나씩 있습니다. 따라서 한 호스트의 GPU 8개 전부(또는 TPU 호스트의 모든 칩)에서 실행되는 단일 프로세스 프로그램은 별도의 설정 없이도 캡처할 수 있으며, 샤딩된 계산이 실행하는 집합 연산도 포함됩니다. 멀티 프로세스 프로그램에서는 각 프로세스에서 프로파일러 서버를 시작하세요. XProf의 캡처 대화 상자에는 쉼표로 구분한 프로파일러 서비스 주소 목록을 입력할 수 있으므로, 여러 호스트를 하나의 프로파일로 캡처할 수 있습니다. (멀티 프로세스 프로그래밍 자체는 시스템 문서에서 다룹니다. {ref}`jax-501-multiprocess`를 참고하세요.)
 
-### Viewing program traces with Perfetto
+### Perfetto로 프로그램 트레이스 보기
 
-As a lighter-weight alternative to XProf, the JAX profiler can generate
-traces viewable in the [Perfetto visualizer](https://ui.perfetto.dev), useful
-for a quick interactive look with nothing to install. Currently, this method
-blocks the program until a link is clicked and the Perfetto UI loads the
-trace.
+XProf보다 가벼운 대안으로, JAX 프로파일러는 [Perfetto 시각화 도구](https://ui.perfetto.dev)에서 볼 수 있는 트레이스를 생성할 수 있습니다. 아무것도 설치하지 않고 대화형으로 빠르게 살펴볼 때 유용합니다. 현재 이 방법은 링크를 클릭하고 Perfetto UI가 트레이스를 불러올 때까지 프로그램을 멈춥니다.
 
 ```python
 with jax.profiler.trace("/tmp/jax-trace", create_perfetto_link=True):
-  # Run the operations to be profiled
+  # 프로파일링할 연산을 실행합니다
   key = jax.random.key(0)
   x = jax.random.normal(key, (5000, 5000))
   y = x @ x
   y.block_until_ready()
 ```
 
-After this computation is done, the program will prompt you to open a link to
-`ui.perfetto.dev`. When you open the link, the Perfetto UI will load the trace
-file and open a visualizer.
+이 계산이 끝나면 프로그램이 `ui.perfetto.dev` 링크를 열라는 안내를 표시합니다. 링크를 열면 Perfetto UI가 트레이스 파일을 불러와 시각화 도구를 엽니다.
 
-![Perfetto trace viewer](../_static/perfetto.png)
+![Perfetto 트레이스 뷰어](../_static/perfetto.png)
 
-Program execution will continue after loading the link. The link is no longer
-valid after opening once, but it will redirect to a new URL that remains valid.
-You can then click the "Share" button in the Perfetto UI to create a permalink
-to the trace that can be shared with others.
+링크를 불러온 뒤에는 프로그램 실행이 계속됩니다. 이 링크는 한 번 열면 더 이상 유효하지 않지만, 계속 유효한 새 URL로 리디렉션됩니다. 그런 다음 Perfetto UI의 "Share" 버튼을 클릭하면 다른 사람과 공유할 수 있는 트레이스의 영구 링크를 만들 수 있습니다.
 
-#### Remote profiling
+#### 원격 프로파일링
 
-When profiling code that is running remotely (for example on a hosted VM),
-you need to establish an SSH tunnel on port 9001 for the link to work. You can
-do that with this command:
+(호스팅된 VM 등) 원격으로 실행 중인 코드를 프로파일링할 때 링크가 동작하려면 포트 9001에 SSH 터널을 만들어야 합니다. 다음 명령으로 할 수 있습니다:
 ```bash
 $ ssh -L 9001:127.0.0.1:9001 <user>@<host>
 ```
-or if you're using Google Cloud:
+Google Cloud를 사용한다면 다음과 같이 합니다:
 ```bash
 $ gcloud compute ssh <machine-name> -- -L 9001:127.0.0.1:9001
 ```
 
-#### Manual capture
+#### 수동 캡처
 
-Instead of capturing traces programmatically using `jax.profiler.trace`, you can
-start a profiling server in the script of interest by calling
-`jax.profiler.start_server(<port>)`. If you only need the profiler server to be
-active for a portion of your script, you can shut it down by calling
-`jax.profiler.stop_server()`.
+`jax.profiler.trace`를 사용해 프로그램으로 트레이스를 캡처하는 대신, 대상 스크립트에서 `jax.profiler.start_server(<port>)`를 호출해 프로파일링 서버를 시작할 수 있습니다. 스크립트의 일부에서만 프로파일러 서버가 필요하다면 `jax.profiler.stop_server()`를 호출해 종료할 수 있습니다.
 
-Once the script is running and the profiler server has started, you can
-capture a trace manually by running:
+스크립트가 실행 중이고 프로파일러 서버가 시작되었다면, 다음을 실행해 트레이스를 수동으로 캡처할 수 있습니다:
 ```bash
 $ python -m jax.collect_profile <port> <duration_in_ms>
 ```
 
-By default, the resulting trace information is dumped into a temporary
-directory, but you can override this by passing `--log_dir=<directory of choice>`.
-Tracer levels can be passed as flags too, like `--host_tracer_level=2`,
-`--device_tracer_level=1`, and `--python_tracer_level=1` (the defaults);
-`--device_tracer_level=0` turns off device tracing.
-Also by default, the program will prompt you to open a link to
-`ui.perfetto.dev`. When you open the link, the Perfetto UI will load the trace
-file and open a visualizer. To disable this, pass `--no_perfetto_link`.
-Alternatively, you can point TensorBoard to the `log_dir` to analyze the trace (see the
-"XProf (TensorBoard profiling)" section above).
+기본적으로 결과 트레이스 정보는 임시 디렉터리에 저장되지만, `--log_dir=<directory of choice>`를 전달해 바꿀 수 있습니다. 트레이서 수준도 `--host_tracer_level=2`, `--device_tracer_level=1`, `--python_tracer_level=1`(모두 기본값)처럼 플래그로 전달할 수 있으며, `--device_tracer_level=0`은 장치 트레이싱을 끕니다. 또한 기본적으로 프로그램은 `ui.perfetto.dev` 링크를 열라는 안내를 표시합니다. 링크를 열면 Perfetto UI가 트레이스 파일을 불러와 시각화 도구를 엽니다. 이 동작을 비활성화하려면 `--no_perfetto_link`를 전달하세요. 또는 TensorBoard가 `log_dir`을 가리키게 하여 트레이스를 분석할 수도 있습니다(위의 "XProf(TensorBoard 프로파일링)" 섹션 참고).
 
 ### Nsight
 
-NVIDIA's `Nsight` tools can be used to trace and profile JAX code on GPU. For
-details, see the [`Nsight`
-documentation](https://developer.nvidia.com/tools-overview).
+NVIDIA의 `Nsight` 도구를 사용해 GPU에서 JAX 코드를 트레이싱하고 프로파일링할 수 있습니다. 자세한 내용은 [`Nsight` 문서](https://developer.nvidia.com/tools-overview)를 참고하세요.
 
 (jax-201-memory-profiling)=
-## Profiling device memory
+## 장치 메모리 프로파일링
 
-For most device-memory questions (above all, "why did my program run out of
-memory?") the recommended tool is [XProf](jax-201-xprof), using the same
-trace capture described above: take a profile, then open the
-[Memory Profile](https://openxla.org/xprof/memory_profile) and
-[Memory Viewer](https://openxla.org/xprof/memory_viewer) tools to see memory
-usage over time, the breakdown of allocations at peak, and each buffer's size
-and lifetime.
+대부분의 장치 메모리 관련 질문(무엇보다 "프로그램이 왜 메모리 부족으로 종료되었을까?")에는 [XProf](jax-201-xprof)를 권장하며, 위에서 설명한 것과 같은 트레이스 캡처를 사용합니다. 프로파일을 수집한 다음 [Memory Profile](https://openxla.org/xprof/memory_profile)과 [Memory Viewer](https://openxla.org/xprof/memory_viewer) 도구를 열면 시간에 따른 메모리 사용량, 최대 사용 시점의 할당 내역, 각 버퍼의 크기와 수명을 볼 수 있습니다.
 
-JAX also has a second, complementary memory profiler with a different view: a
-*snapshot* of every live buffer on the device, attributed to the Python call
-stack that allocated it. Where XProf shows what happens *within* a profiled
-window, these snapshots show what's resident at a moment you choose, and
-snapshots taken at different times can be diffed. That makes them well
-suited to tracking down memory *leaks*: buffers kept alive by Python
-references, accumulating across steps.
+JAX에는 다른 관점을 제공하는 두 번째 보완적인 메모리 프로파일러도 있습니다. 장치에 살아 있는 모든 버퍼의 *스냅샷*을 만들고, 각 버퍼를 할당한 Python 호출 스택과 연결해 보여 줍니다. XProf는 프로파일링한 구간 *안에서* 일어나는 일을 보여 주는 반면, 이 스냅샷은 원하는 순간에 무엇이 메모리에 상주하는지 보여 주며, 서로 다른 시점의 스냅샷을 비교할 수도 있습니다. 따라서 Python 참조 때문에 계속 살아 있으면서 스텝마다 쌓이는 버퍼, 즉 메모리 *누수*를 찾아내는 데 적합합니다.
 
-### Installation
+### 설치
 
-The JAX device memory profiler emits output that can be interpreted using
-pprof (<https://github.com/google/pprof>). Start by installing `pprof`,
-following its
-[installation instructions](https://github.com/google/pprof#building-pprof).
-At the time of writing, installing `pprof` requires first installing
-[Go](https://golang.org/) 1.16+ and
-[Graphviz](http://www.graphviz.org/), then running
+JAX 장치 메모리 프로파일러의 출력은 pprof(<https://github.com/google/pprof>)로 해석할 수 있습니다. 먼저 [설치 안내](https://github.com/google/pprof#building-pprof)에 따라 `pprof`를 설치하세요. 이 글을 쓰는 시점에 `pprof`를 설치하려면 먼저 [Go](https://golang.org/) 1.16 이상과 [Graphviz](http://www.graphviz.org/)를 설치한 다음, 아래 명령을 실행해야 합니다.
 
 ```shell
 go install github.com/google/pprof@latest
 ```
 
-which installs `pprof` as `$GOPATH/bin/pprof`, where `GOPATH` defaults to
-`~/go`.
+그러면 `pprof`가 `$GOPATH/bin/pprof`로 설치됩니다. `GOPATH`의 기본값은 `~/go`입니다.
 
 ```{note}
-The version of `pprof` from <https://github.com/google/pprof> is not the same as
-the older tool of the same name distributed as part of the `gperftools` package.
-The `gperftools` version of `pprof` will not work with JAX.
+<https://github.com/google/pprof>의 `pprof`는 `gperftools` 패키지의 일부로 배포되는 같은 이름의 오래된 도구와 다릅니다. `gperftools` 버전의 `pprof`는 JAX에서 동작하지 않습니다.
 ```
 
-### Understanding how a JAX program is using GPU or TPU memory
+### JAX 프로그램이 GPU 또는 TPU 메모리를 사용하는 방식 이해하기
 
-A common use of the device memory profiler is to figure out why a JAX program is
-using a large amount of GPU or TPU memory, for example when debugging an
-out-of-memory problem.
+장치 메모리 프로파일러는 JAX 프로그램이 GPU나 TPU 메모리를 많이 사용하는 이유를 알아내는 데 흔히 쓰입니다. 예를 들어 메모리 부족 문제를 디버깅할 때 사용합니다.
 
-To capture a device memory profile to disk, use
-{func}`jax.profiler.save_device_memory_profile`. For example, consider the
-following Python program:
+장치 메모리 프로파일을 디스크에 캡처하려면 {func}`jax.profiler.save_device_memory_profile`을 사용하세요. 예를 들어 다음 Python 프로그램을 생각해 봅시다:
 
 ```python
 import jax
@@ -655,42 +444,25 @@ z.block_until_ready()
 jax.profiler.save_device_memory_profile("memory.prof")
 ```
 
-If we first run the program above and then execute
+먼저 위 프로그램을 실행한 다음, 아래 명령을 실행합니다.
 
 ```shell
 pprof --http=: memory.prof
 ```
 
-`pprof` opens a web browser containing the following visualization of the device
-memory profile in callgraph format:
+그러면 `pprof`가 웹 브라우저를 열어, 장치 메모리 프로파일을 콜 그래프 형식으로 시각화한 다음 화면을 보여 줍니다:
 
-![Device memory profiling example](../_static/device_memory_profile.svg)
+![장치 메모리 프로파일링 예시](../_static/device_memory_profile.svg)
 
-The callgraph is a visualization of
-the Python stack at the point the allocation of each live buffer was made.
-For example, in this specific case, the visualization shows that
-`func2` and its callees were responsible for allocating 76.30MB, of which
-38.15MB was allocated inside the call from `func2` to `func1`.
-For more information about how to interpret callgraph visualizations, see the
-[pprof documentation](https://github.com/google/pprof/blob/master/doc/README.md#interpreting-the-callgraph).
+콜 그래프는 살아 있는 각 버퍼가 할당된 시점의 Python 스택을 시각화한 것입니다. 예를 들어 이 경우 시각화 결과를 보면 `func2`와 그것이 호출한 함수들이 76.30MB를 할당했고, 그중 38.15MB는 `func2`가 `func1`을 호출한 부분에서 할당되었음을 알 수 있습니다. 콜 그래프 시각화를 해석하는 방법에 대한 자세한 내용은 [pprof 문서](https://github.com/google/pprof/blob/master/doc/README.md#interpreting-the-callgraph)를 참고하세요.
 
-Functions compiled with {func}`jax.jit` are opaque to the device memory profiler.
-That is, any memory allocated inside a `jit`-compiled function will be
-attributed to the function as a whole.
+{func}`jax.jit`으로 컴파일한 함수의 내부는 장치 메모리 프로파일러에서 볼 수 없습니다. 즉 `jit`으로 컴파일한 함수 안에서 할당된 메모리는 모두 그 함수 전체에 귀속됩니다.
 
-In the example, the call to `block_until_ready()` is to ensure that `func2`
-completes before the device memory profile is collected. See
-{ref}`jax-201-async-dispatch` for more details.
+이 예제에서 `block_until_ready()`를 호출하는 이유는 장치 메모리 프로파일을 수집하기 전에 `func2`가 완료되도록 하기 위해서입니다. 자세한 내용은 {ref}`jax-201-async-dispatch`를 참고하세요.
 
-### Debugging memory leaks
+### 메모리 누수 디버깅
 
-For a quick first check at the REPL, {func}`jax.live_arrays` returns every
-array currently alive on the backend, which is often enough to spot an
-accumulating collection of arrays without any tooling. To attribute growing
-memory to the code responsible, use snapshots: `pprof` can visualize the
-change in memory usage between two device memory profiles taken at different
-times. For example, consider the following program, which accumulates JAX
-arrays into a constantly growing Python list:
+REPL에서 먼저 간단히 확인할 때는 {func}`jax.live_arrays`를 사용하세요. 현재 백엔드에 살아 있는 모든 배열을 반환하므로, 별도의 도구 없이도 배열이 쌓이고 있는지 알아채기에 충분한 경우가 많습니다. 늘어나는 메모리의 원인이 되는 코드를 찾으려면 스냅샷을 사용하세요. `pprof`는 서로 다른 시점에 수집한 두 장치 메모리 프로파일 사이의 메모리 사용량 변화를 시각화할 수 있습니다. 예를 들어 계속 커지는 Python 리스트에 JAX 배열을 쌓는 다음 프로그램을 생각해 봅시다:
 
 ```python
 import jax
@@ -713,29 +485,22 @@ def anotherfunc():
 anotherfunc()
 ```
 
-If we simply visualize the device memory profile at the end of execution
-(`memory9.prof`), it may not be obvious that each iteration of the loop in
-`anotherfunc` accumulates more device memory allocations:
+실행이 끝난 시점의 장치 메모리 프로파일(`memory9.prof`)만 시각화하면, `anotherfunc`의 루프가 반복될 때마다 장치 메모리 할당이 더 쌓인다는 사실이 분명히 드러나지 않을 수 있습니다:
 
 ```shell
 pprof --http=: memory9.prof
 ```
 
-![Device memory profile at end of execution](../_static/device_memory_profile_leak1.svg)
+![실행이 끝난 시점의 장치 메모리 프로파일](../_static/device_memory_profile_leak1.svg)
 
-The large but fixed allocation inside `afunction` dominates the profile but does
-not grow over time.
+`afunction` 안의 크지만 고정된 할당이 프로파일의 대부분을 차지하지만, 시간이 지나도 늘어나지는 않습니다.
 
-By using `pprof`'s
-[`--diff_base` feature](https://github.com/google/pprof/blob/master/doc/README.md#comparing-profiles) to visualize the change in memory usage
-across loop iterations, we can identify why the memory usage of the
-program increases over time:
+`pprof`의 [`--diff_base` 기능](https://github.com/google/pprof/blob/master/doc/README.md#comparing-profiles)으로 루프 반복에 따른 메모리 사용량 변화를 시각화하면, 시간이 지나면서 프로그램의 메모리 사용량이 늘어나는 이유를 찾을 수 있습니다:
 
 ```shell
 pprof --http=: --diff_base memory1.prof memory9.prof
 ```
 
-![Device memory profile diff across loop iterations](../_static/device_memory_profile_leak2.svg)
+![루프 반복에 따른 장치 메모리 프로파일의 차이](../_static/device_memory_profile_leak2.svg)
 
-The visualization shows that the memory growth can be attributed to the call to
-`normal` inside `anotherfunc`.
+시각화 결과를 보면 메모리 증가의 원인이 `anotherfunc` 안의 `normal` 호출임을 알 수 있습니다.
