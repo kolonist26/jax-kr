@@ -13,40 +13,40 @@ kernelspec:
 ---
 
 (jax-internals-jax-primitives)=
-# Primitives
+# 프리미티브
 
 <!--* freshness: { reviewed: '2026-09-22' } *-->
 
-## Introduction to JAX primitives
+## JAX 프리미티브 소개
 
-A JAX primitive is the basic computational unit of a JAX program. This document explains the interface that a JAX primitive must support to allow JAX to perform all its transformations. It isn't a how-to guide: to add an operation of your own with custom transformation rules, the recommended way is a hijax primitive ({doc}`/301/custom-derivatives`), and to call external C++ or CUDA code, see {doc}`/401/ffi`.
+JAX 프리미티브는 JAX 프로그램의 기본 계산 단위입니다. 이 문서에서는 JAX가 모든 변환을 수행할 수 있도록 JAX 프리미티브가 지원해야 하는 인터페이스를 설명합니다. 이 문서는 실용 가이드가 아닙니다. 커스텀 변환 규칙을 가진 연산을 직접 추가하려면 hijax 프리미티브({doc}`/301/custom-derivatives`)를 사용하는 것이 권장되는 방법이고, 외부 C++ 또는 CUDA 코드를 호출하려면 {doc}`/401/ffi` 문서를 참고하세요.
 
-For example, the multiply-add operation can be implemented in terms of the low-level `jax.lax.*` primitives (which are like XLA operator wrappers) or `jax.extend.core.Primitive("multiply_add")`, as demonstrated further below.
+예를 들어 곱셈-덧셈(multiply-add) 연산은 아래에서 보여 주듯이 (XLA 연산자의 래퍼와 비슷한) 저수준 `jax.lax.*` 프리미티브나 `jax.extend.core.Primitive("multiply_add")`로 구현할 수 있습니다.
 
-And JAX is able to take sequences of such primitive operations, and transform them via its composable transformations of Python functions, such as {func}`jax.jit`, {func}`jax.grad` and {func}`jax.vmap`. JAX implements these transforms in a *JAX-traceable* way. This means that when a Python function is executed, the only operations it applies to the data are either:
+그리고 JAX는 이런 프리미티브 연산의 시퀀스를 {func}`jax.jit`, {func}`jax.grad`, {func}`jax.vmap` 같은, 합성 가능한 Python 함수 변환으로 변환할 수 있습니다. JAX는 이러한 변환을 *JAX로 트레이싱할 수 있는*(JAX-traceable) 방식으로 구현합니다. 즉, Python 함수가 실행될 때 데이터에 적용하는 연산은 다음 두 가지뿐입니다:
 
-- **Inspections of data attributes:** Data information, such as shape or type; or
-- **JAX primitives:** These are the JAX special operations covered in this tutorial.
+- **데이터 속성 검사:** 형태나 타입 같은 데이터 정보를 확인합니다. 또는
+- **JAX 프리미티브:** 이 튜토리얼에서 다루는 JAX의 특수 연산입니다.
 
-JAX primitives know how to operate on both concrete data values and abstract JAX values. *A JAX-traceable function* can be invoked by JAX with abstract arguments. For example, a JAX abstract value — `ShapedArray(float32[2,2])` — captures the type and the shape of values, but not the concrete data values.
+JAX 프리미티브는 구체적인 데이터 값과 추상적인 JAX 값을 모두 다룰 줄 압니다. *JAX로 트레이싱할 수 있는 함수*는 JAX가 추상 인자로 호출할 수 있습니다. 예를 들어 JAX의 추상 값 `ShapedArray(float32[2,2])`는 값의 타입과 형태를 담지만 구체적인 데이터 값은 담지 않습니다.
 
-The JAX-transformed functions must themselves be JAX-traceable functions *to make sure that these transformations are composable*, for example like `jax.jit(jax.jacfwd(jax.grad(f)))`.
+*이러한 변환을 합성할 수 있으려면*, 예를 들어 `jax.jit(jax.jacfwd(jax.grad(f)))`처럼 쓸 수 있으려면, JAX로 변환된 함수도 JAX로 트레이싱할 수 있어야 합니다.
 
-JAX provides pre-defined primitives corresponding to most XLA operations, including add, matmul, sin, cos, and indexing.
+JAX는 add, matmul, sin, cos, 인덱싱을 비롯해 대부분의 XLA 연산에 대응하는 미리 정의된 프리미티브를 제공합니다.
 
-In addition, JAX offers an implementation of NumPy functions in terms of JAX primitives. This means that *Python programs using JAX's implementation of NumPy are JAX-traceable and, therefore, transformable*. Other libraries can be made JAX-traceable by implementing them in terms of JAX primitives.
+또한 JAX는 JAX 프리미티브로 구현한 NumPy 함수들을 제공합니다. 따라서 *JAX의 NumPy 구현을 사용하는 Python 프로그램은 JAX로 트레이싱할 수 있고, 그러므로 변환할 수도 있습니다*. 다른 라이브러리도 JAX 프리미티브로 구현하면 JAX로 트레이싱할 수 있게 만들 수 있습니다.
 
-Furthermore, the set of JAX primitives is extensible, so instead of reimplementing a function in terms of pre-defined JAX primitives, you can define a new primitive that encapsulates the behavior of the function.
+게다가 JAX 프리미티브 집합은 확장할 수 있으므로, 미리 정의된 JAX 프리미티브로 함수를 다시 구현하는 대신 함수의 동작을 캡슐화하는 새 프리미티브를 정의할 수도 있습니다.
 
-Consider the following example: you want to add to JAX support for a multiply-add function with three arguments, defined mathematically as `multiply_add(x, y, z) = x * y + z`. This function operates on three identically shaped arrays of floating point values and performs the operations pointwise. You can do this by:
+다음 예를 생각해 보세요. 수학적으로 `multiply_add(x, y, z) = x * y + z`로 정의되고 인자가 세 개인 곱셈-덧셈 함수를 JAX에 추가하려 합니다. 이 함수는 형태가 똑같은 부동소수점 배열 세 개를 받아 원소별로 연산합니다. 다음 두 가지 방법이 있습니다:
 
-- {ref}`using-existing-jax-primitives`; or
+- {ref}`using-existing-jax-primitives` 또는
 - {ref}`defining-new-jax-primitives`
 
 (using-existing-jax-primitives)=
-## Using existing JAX primitives
+## 기존 JAX 프리미티브 사용하기
 
-The easiest way to define new functions is to write them in terms of JAX primitives, or in terms of other functions that are themselves written using JAX primitives, for example, those defined in the {mod}`jax.lax` module:
+새 함수를 정의하는 가장 쉬운 방법은 JAX 프리미티브로 작성하거나, {mod}`jax.lax` 모듈에 정의된 함수처럼 그 자체가 JAX 프리미티브로 작성된 다른 함수로 작성하는 것입니다:
 
 ```{code-cell}
 import jax
@@ -62,14 +62,14 @@ def square_add_lax(a, b):
   return multiply_add_lax(a, a, b)
 
 print("square_add_lax = ", square_add_lax(2., 10.))
-# Differentiate w.r.t. the first argument
+# 첫 번째 인자에 대해 미분합니다.
 print("grad(square_add_lax) = ", jax.grad(square_add_lax, argnums=0)(2.0, 10.))
 ```
 
-To understand how JAX is internally using the primitives, add some helpers for tracing function calls:
+JAX가 내부에서 프리미티브를 어떻게 사용하는지 이해할 수 있도록, 함수 호출을 추적하는 헬퍼를 몇 개 추가합니다:
 
 ```{code-cell}
-# Helpers for tracing function calls and expected errors.
+# 함수 호출과 예상되는 오류를 추적하는 헬퍼입니다.
 import functools
 import traceback
 
@@ -136,14 +136,13 @@ class expectNotImplementedError(object):
       print("\nFound expected exception:")
       traceback.print_exc(limit=3)
       return True
-    elif type is None:  # No exception
+    elif type is None:  # 예외 없음
       assert False, "Expected NotImplementedError"
     else:
       return False
 ```
 
-Instead of using {mod}`jax.lax` primitives directly, you can use other functions
-that are already written in terms of those primitives, such as those in `jax.numpy`:
+{mod}`jax.lax` 프리미티브를 직접 사용하는 대신, `jax.numpy`의 함수처럼 이미 이런 프리미티브로 작성된 다른 함수를 사용할 수도 있습니다:
 
 ```{code-cell}
 import jax.numpy as jnp
@@ -163,19 +162,19 @@ print("\nGradient evaluation:")
 print("grad(square_add_numpy) = ", jax.grad(square_add_numpy)(2.0, 10.))
 ```
 
-Notice that in the process of computing {func}`jax.grad`, JAX invokes `square_add_numpy` and `multiply_add_numpy` with special tracer arguments, which carry the concrete primal value along with derivative bookkeeping. It is important to remember that a JAX-traceable function must be able to operate not only on concrete arguments but also on special abstract arguments that JAX may use to abstract the function execution.
+{func}`jax.grad`를 계산하는 과정에서 JAX가 `square_add_numpy`와 `multiply_add_numpy`를 특별한 트레이서(tracer) 인자로 호출한다는 점에 주목하세요. 이 인자는 구체적인 프라이멀 값과 함께 도함수 계산에 필요한 정보를 담고 있습니다. JAX로 트레이싱할 수 있는 함수는 구체적인 인자뿐 아니라, JAX가 함수 실행을 추상화하는 데 사용하는 특별한 추상 인자에 대해서도 동작해야 한다는 점을 기억해야 합니다.
 
-The JAX traceability property is satisfied as long as the function is written in terms of JAX primitives.
+함수를 JAX 프리미티브로 작성하기만 하면 JAX 트레이싱 가능성은 충족됩니다.
 
 (defining-new-jax-primitives)=
-## Defining new JAX primitives
+## 새 JAX 프리미티브 정의하기
 
-The right way to add support for multiply-add is in terms of existing JAX primitives, as shown above. However, to demonstrate how JAX primitives work, pretend that you want to add a new primitive to JAX for the multiply-add functionality.
+곱셈-덧셈을 지원하는 올바른 방법은 위에서 본 것처럼 기존 JAX 프리미티브를 사용하는 것입니다. 하지만 JAX 프리미티브의 동작 방식을 보여 주기 위해, 곱셈-덧셈 기능을 위한 새 프리미티브를 JAX에 추가한다고 가정해 봅시다.
 
 ```{code-cell}
 from jax.extend import core
 
-multiply_add_p = core.Primitive("multiply_add")  # Create the primitive
+multiply_add_p = core.Primitive("multiply_add")  # 프리미티브 생성
 
 @trace("multiply_add_prim")
 def multiply_add_prim(x, y, z):
@@ -192,7 +191,7 @@ def square_add_prim(a, b):
   return multiply_add_prim(a, a, b)
 ```
 
-If you try to call the newly defined functions, you'll get an error, because you haven't yet told JAX anything about the semantics of the new primitive.
+새로 정의한 함수를 호출하려고 하면 오류가 발생합니다. 새 프리미티브의 의미를 아직 JAX에 전혀 알려 주지 않았기 때문입니다.
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -201,7 +200,7 @@ with expectNotImplementedError():
   square_add_prim(2., 10.)
 ```
 
-### Primal evaluation rules
+### 프라이멀 평가 규칙
 
 ```{code-cell}
 @trace("multiply_add_impl")
@@ -217,10 +216,10 @@ def multiply_add_impl(x, y, z):
   Returns:
     the concrete result of the primitive.
   """
-  # Note: you can use the ordinary (non-JAX) NumPy, which is not JAX-traceable.
+  # 참고: JAX로 트레이싱할 수 없는 일반(JAX가 아닌) NumPy를 사용해도 됩니다.
   return np.add(np.multiply(x, y), z)
 
-# Now, register the primal implementation with JAX:
+# 이제 프라이멀 구현을 JAX에 등록합니다:
 multiply_add_p.def_impl(multiply_add_impl)
 ```
 
@@ -228,9 +227,9 @@ multiply_add_p.def_impl(multiply_add_impl)
 assert square_add_prim(2., 10.) == 14.
 ```
 
-### What happens when you use `jit`
+### `jit`을 사용하면 일어나는 일
 
-Now, if you try to use `jit`, you'll get a `NotImplementedError`:
+이제 `jit`을 사용하려고 하면 `NotImplementedError`가 발생합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -239,14 +238,14 @@ with expectNotImplementedError():
   jax.jit(square_add_prim)(2., 10.)
 ```
 
-#### Abstract evaluation rules
+#### 추상 평가 규칙
 
-To JIT the function, and for other transformations as well, JAX first evaluates it abstractly using only the shape and type of the arguments. This abstract evaluation serves multiple purposes:
+함수를 JIT 컴파일하려면, 그리고 다른 변환을 적용할 때도 마찬가지로, JAX는 먼저 인자의 형태와 타입만 사용해 함수를 추상적으로 평가합니다. 이 추상 평가에는 여러 가지 목적이 있습니다:
 
-  * Gets the sequence of JAX primitives that are used in the computation. This sequence will be compiled.
-  * Computes the shape and type of all arrays and operations used in the computation.
+  * 계산에 사용되는 JAX 프리미티브의 시퀀스를 얻습니다. 이 시퀀스가 컴파일됩니다.
+  * 계산에 사용되는 모든 배열과 연산의 형태와 타입을 계산합니다.
 
-For example, the abstraction of a vector with 3 elements is `ShapedArray(float32[3])`, which records its shape and dtype but not its values.
+예를 들어 원소가 3개인 벡터의 추상화는 `ShapedArray(float32[3])`이며, 형태와 dtype은 기록하지만 값은 기록하지 않습니다.
 
 ```{code-cell}
 from jax.core import ShapedArray
@@ -268,11 +267,11 @@ def multiply_add_abstract_eval(xs, ys, zs):
   assert xs.shape == zs.shape
   return ShapedArray(xs.shape, xs.dtype)
 
-# Now, register the abstract evaluation with JAX:
+# 이제 추상 평가를 JAX에 등록합니다:
 multiply_add_p.def_abstract_eval(multiply_add_abstract_eval)
 ```
 
-If you re-attempt to apply `jit`, you can inspect how the abstract evaluation proceeds, but you'll get another error about the missing lowering rule:
+`jit`을 다시 적용해 보면 추상 평가가 어떻게 진행되는지 살펴볼 수 있지만, 이번에는 로우어링 규칙이 없다는 다른 오류가 발생합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -281,11 +280,11 @@ with expectNotImplementedError():
   jax.jit(square_add_prim)(2., 10.)
 ```
 
-#### XLA compilation rules
+#### XLA 컴파일 규칙
 
-JAX compiles a program by *lowering* each primitive to operations in StableHLO, the MLIR dialect that XLA consumes.
+JAX는 각 프리미티브를 XLA가 소비하는 MLIR 방언(dialect)인 StableHLO의 연산으로 *로우어링*(lowering)해서 프로그램을 컴파일합니다.
 
-This is the biggest hurdle to adding new functionality to JAX, because the set of XLA operations is limited, and JAX already has predefined primitives for most of them. However, XLA includes a `CustomCall` operation that can be used to encapsulate arbitrary functionality defined using C++ (see {doc}`/401/ffi`).
+이것이 JAX에 새 기능을 추가할 때 가장 큰 장애물입니다. XLA 연산의 집합은 한정되어 있고, 대부분의 연산에 대해 이미 JAX에 미리 정의된 프리미티브가 있기 때문입니다. 하지만 XLA에는 C++로 정의한 임의의 기능을 캡슐화할 수 있는 `CustomCall` 연산이 있습니다({doc}`/401/ffi` 문서를 참고하세요).
 
 ```{code-cell}
 from jax.extend.mlir.dialects import stablehlo as hlo
@@ -301,37 +300,37 @@ def multiply_add_lowering(ctx, xc, yc, zc):
   """
   return [hlo.AddOp(hlo.MulOp(xc, yc), zc).result]
 
-# Now, register the lowering rule with JAX (here, for CPU only).
+# 이제 로우어링 규칙을 JAX에 등록합니다(여기서는 CPU용만).
 from jax.interpreters import mlir
 
 mlir.register_lowering(multiply_add_p, multiply_add_lowering, platform='cpu')
 ```
 
-Now `jax.jit` succeeds. Notice below that JAX first evaluates the function abstractly, which triggers the `multiply_add_abstract_eval` function, and then lowers the primitives it has encountered, including `multiply_add`. At this point JAX invokes `multiply_add_lowering`.
+이제 `jax.jit`이 성공합니다. 아래에서 JAX가 먼저 함수를 추상적으로 평가하면서 `multiply_add_abstract_eval` 함수를 실행하고, 그런 다음 `multiply_add`를 포함해 도중에 만난 프리미티브를 로우어링하는 것을 확인하세요. JAX는 이 시점에 `multiply_add_lowering`을 호출합니다.
 
 ```{code-cell}
 assert jax.jit(lambda x, y: square_add_prim(x, y))(2., 10.) == 14.
 ```
 
-Below is another use of `jit`, where you compile only with respect to the first argument. Notice that the second argument to `square_add_prim` is the concrete value `10.0`, but `multiply_add_abstract_eval` still receives abstract values for all three arguments: abstract evaluation rules see only types, never values.
+다음은 `jit`의 또 다른 사용 예로, 첫 번째 인자에 대해서만 컴파일합니다. `square_add_prim`의 두 번째 인자는 구체적인 값 `10.0`이지만 `multiply_add_abstract_eval`은 여전히 세 인자 모두 추상 값으로 받는다는 점에 주목하세요. 추상 평가 규칙은 타입만 볼 뿐 값은 절대 보지 않습니다.
 
 ```{code-cell}
 assert jax.jit(lambda x, y: square_add_prim(x, y),
                static_argnums=1)(2., 10.) == 14.
 ```
 
-### Forward differentiation
+### 순방향 미분
 
-JAX implements forward differentiation in the form of a Jacobian-Vector Product (JVP) (you can learn more about it in {ref}`jax-301-cookbook`).
+JAX는 순방향 미분을 야코비안-벡터 곱(JVP)의 형태로 구현합니다(자세한 내용은 {ref}`jax-301-cookbook` 문서를 참고하세요).
 
-If you attempt to compute the `jvp` function, you'll get an error because you have not yet told JAX how to differentiate the `multiply_add` primitive.
+`jvp` 함수를 계산하려고 하면, `multiply_add` 프리미티브를 미분하는 방법을 아직 JAX에 알려 주지 않았으므로 오류가 발생합니다.
 
 ```{code-cell}
 :tags: [raises-exception]
 
-# The second argument is set to `(2., 10.)` values where you
-# evaluate the Jacobian, and the third argument `(1., 1.)`
-# contains the values of the tangents for the arguments.
+# 두 번째 인자에는 야코비안을 평가할 지점의 값 `(2., 10.)`을
+# 지정하고, 세 번째 인자 `(1., 1.)`에는 인자들의 탄젠트 값을
+# 담습니다.
 with expectNotImplementedError():
   jax.jvp(square_add_prim, (2., 10.), (1., 1.))
 ```
@@ -361,37 +360,37 @@ def multiply_add_value_and_jvp(arg_values, arg_tangents):
   x, y, z = arg_values
   xt, yt, zt = arg_tangents
   _trace("Primal evaluation:")
-  # Now, you have a JAX-traceable computation of the output.
-  # Normally, you can use the multiply add (`ma`) primitive itself to compute the primal output.
+  # 이제 JAX로 트레이싱할 수 있는 방식으로 출력을 계산합니다.
+  # 보통은 곱셈-덧셈(`ma`) 프리미티브 자체를 사용해 프라이멀 출력을 계산할 수 있습니다.
   primal_out = multiply_add_prim(x, y, z)
 
   _trace("Tangent evaluation:")
-  # You must use a JAX-traceable way to compute the tangent. It turns out that
-  # the output tangent can be computed as (xt * y + x * yt + zt),
-  # which you can implement in a JAX-traceable way using the same "multiply_add_prim" primitive.
+  # 탄젠트는 JAX로 트레이싱할 수 있는 방식으로 계산해야 합니다. 알고 보면
+  # 출력 탄젠트는 (xt * y + x * yt + zt)로 계산할 수 있으며,
+  # 같은 "multiply_add_prim" 프리미티브를 사용해 JAX로 트레이싱할 수 있게 구현할 수 있습니다.
 
-  # You do need to deal specially with `Zero`. Here, you just turn it into a
-  # proper tensor of 0s (of the same shape as 'x').
-  # An alternative would be to check for `Zero` and perform algebraic
-  # simplification of the output tangent computation.
+  # `Zero`는 특별히 처리해야 합니다. 여기서는 그냥 ('x'와 형태가 같은)
+  # 0으로 채운 제대로 된 텐서로 바꿉니다.
+  # `Zero`인지 확인해서 출력 탄젠트 계산을 대수적으로 단순화하는
+  # 방법도 있습니다.
   def make_zero(tan):
     return lax.full_like(x, 0) if type(tan) is ad.Zero else tan
 
   output_tangent = multiply_add_prim(make_zero(xt), y, multiply_add_prim(x, make_zero(yt), make_zero(zt)))
   return (primal_out, output_tangent)
 
-# Register the forward differentiation rule with JAX:
+# 순방향 미분 규칙을 JAX에 등록합니다:
 ad.primitive_jvps[multiply_add_p] = multiply_add_value_and_jvp
 ```
 
 ```{code-cell}
-# Tangent is: xt*y + x*yt + zt = 1.*2. + 2.*1. + 1. = 5.
+# 탄젠트: xt*y + x*yt + zt = 1.*2. + 2.*1. + 1. = 5.
 assert jax.jvp(square_add_prim, (2., 10.), (1., 1.)) == (14., 5.)
 ```
 
-#### JIT of forward differentiation
+#### 순방향 미분의 JIT 컴파일
 
-You can apply `jit` to the forward differentiation function:
+순방향 미분 함수에 `jit`을 적용할 수 있습니다:
 
 ```{code-cell}
 assert jax.jit(lambda arg_values, arg_tangents:
@@ -399,35 +398,35 @@ assert jax.jit(lambda arg_values, arg_tangents:
          (2., 10.), (1., 1.)) == (14., 5.)
 ```
 
-Notice that first, JAX evaluates `multiply_add_value_and_jvp` abstractly, which in turn evaluates abstractly both the primal and the tangent evaluation (a total of 3 invocations of the `multiply_add` primitive). Then JAX lowers the 3 occurrences of the primitive. (The lowering rule runs only twice, because JAX caches lowerings for identical argument types.)
+먼저 JAX가 `multiply_add_value_and_jvp`를 추상적으로 평가하고, 그 과정에서 프라이멀 평가와 탄젠트 평가를 모두 추상적으로 평가한다는 점에 주목하세요(`multiply_add` 프리미티브를 총 3번 호출합니다). 그런 다음 JAX는 3번 나타난 프리미티브를 로우어링합니다. (JAX는 인자 타입이 같은 로우어링을 캐시하므로 로우어링 규칙은 두 번만 실행됩니다.)
 
 
-### Reverse differentiation
+### 역방향 미분
 
-If you attempt now to use reverse differentiation, you'll notice that JAX starts by using the `multiply_add_value_and_jvp` to compute the forward differentiation for abstract values, but then runs into a `NotImplementedError`.
+이제 역방향 미분을 사용하려고 하면, JAX가 먼저 `multiply_add_value_and_jvp`를 사용해 추상 값에 대한 순방향 미분을 계산하지만, 그다음에 `NotImplementedError`가 발생하는 것을 볼 수 있습니다.
 
-When computing the reverse differentiation, JAX first performs an abstract evaluation of the forward differentiation code `multiply_add_value_and_jvp` to obtain a trace of primitives that compute the output tangent.
+역방향 미분을 계산할 때 JAX는 먼저 순방향 미분 코드 `multiply_add_value_and_jvp`를 추상적으로 평가해, 출력 탄젠트를 계산하는 프리미티브의 트레이스(trace)를 얻습니다.
 
-- Observe that JAX performs this abstract evaluation with concrete values for the differentiation point, and abstract values for the tangents.
-- Notice that JAX uses the special abstract tangent value `Zero` for the tangent corresponding to the third argument of `multiply_add`. This reflects the fact that you do not differentiate w.r.t. the second argument to `square_add_prim`, which flows to the third argument to `multiply_add_prim`.
-- Notice also that during the abstract evaluation of the tangent you pass the value `0.0` as the tangent for the third argument. This is because of the use of the `make_zero` function in the definition of `multiply_add_value_and_jvp`.
+- 이 추상 평가에서 JAX가 미분하는 지점에는 구체적인 값을, 탄젠트에는 추상 값을 사용한다는 점을 살펴보세요.
+- JAX가 `multiply_add`의 세 번째 인자에 대응하는 탄젠트로 특별한 추상 탄젠트 값 `Zero`를 사용한다는 점에 주목하세요. 이는 `multiply_add_prim`의 세 번째 인자로 흘러 들어가는 `square_add_prim`의 두 번째 인자에 대해서는 미분하지 않는다는 사실을 반영합니다.
+- 탄젠트를 추상적으로 평가하는 동안 세 번째 인자의 탄젠트로 값 `0.0`을 전달한다는 점에도 주목하세요. `multiply_add_value_and_jvp`의 정의에서 `make_zero` 함수를 사용했기 때문입니다.
 
 ```{code-cell}
 :tags: [raises-exception]
 
-# This is reverse differentiation w.r.t. the first argument of `square_add_prim`
+# `square_add_prim`의 첫 번째 인자에 대한 역방향 미분입니다.
 with expectNotImplementedError():
   jax.grad(square_add_prim)(2., 10.)
 ```
 
-The above error is because there is a missing piece for JAX to be able to use the forward differentiation code to compute reverse differentiation.
+위 오류가 발생한 이유는, JAX가 순방향 미분 코드를 사용해 역방향 미분을 계산하는 데 필요한 조각이 하나 빠져 있기 때문입니다.
 
 
-#### Transposition
+#### 전치
 
-As previously explained, when computing reverse differentiation, JAX obtains a trace of primitives that compute the tangent using forward differentiation. Then, **JAX interprets this trace abstractly backwards** and for each primitive it applies a **transposition rule**.
+앞에서 설명했듯이 역방향 미분을 계산할 때 JAX는 순방향 미분을 사용해 탄젠트를 계산하는 프리미티브의 트레이스를 얻습니다. 그런 다음 **JAX는 이 트레이스를 추상적으로 거꾸로 해석하면서**, 각 프리미티브에 **전치 규칙을 적용합니다**.
 
-To understand what is going on, consider a simpler example of the function `f(x, y) = x * y + y`. Suppose you need to differentiate at the point `(2., 4.)`. JAX will produce the following JVP tangent calculation of `ft` from the tangents of the input `xt` and `yt`:
+무슨 일이 일어나는지 이해하기 위해 더 간단한 함수 `f(x, y) = x * y + y`를 예로 들어 봅시다. 점 `(2., 4.)`에서 미분해야 한다고 합시다. JAX는 입력의 탄젠트 `xt`와 `yt`로부터 `ft`를 구하는 다음과 같은 JVP 탄젠트 계산을 만듭니다:
 
 ```python
    a = xt * 4.
@@ -436,39 +435,38 @@ To understand what is going on, consider a simpler example of the function `f(x,
    ft = c + yt
 ```
 
-By construction, the tangent calculation is always linear in the input tangents. The only non-linear operator that may arise in the tangent calculation is multiplication, but then one of the operands is constant.
+탄젠트 계산은 그 구성 방식상 항상 입력 탄젠트에 대해 선형입니다. 탄젠트 계산에 나타날 수 있는 유일한 비선형 연산자는 곱셈이지만, 이때 피연산자 중 하나는 상수입니다.
 
-JAX will produce the reverse differentiation computation by processing the JVP computation backwards. For each operation in the tangent computation, it accumulates the cotangents of the variables used by the operation, using the cotangent of the result of the operation:
+JAX는 JVP 계산을 거꾸로 처리해서 역방향 미분 계산을 만듭니다. 탄젠트 계산의 각 연산마다, 그 연산 결과의 코탄젠트를 사용해 연산이 사용하는 변수들의 코탄젠트를 누적합니다:
 
 ```python
-  # Initialize cotangents of inputs and intermediate variables:
+  # 입력과 중간 변수의 코탄젠트를 초기화합니다:
   xct = yct = act = bct = cct = 0.
-  # Initialize cotangent of the output:
+  # 출력의 코탄젠트를 초기화합니다:
   fct = 1.
-  # Process `ft = c + yt`:
+  # `ft = c + yt`를 처리합니다:
   cct += fct
   yct += fct
-  # Process `c = a + b`:
+  # `c = a + b`를 처리합니다:
   act += cct
   bct += cct
-  # Process `b = 2. * yt`:
+  # `b = 2. * yt`를 처리합니다:
   yct += 2. * bct
-  # Process `a = xt * 4.`:
+  # `a = xt * 4.`를 처리합니다:
   xct += act * 4.
 ```
 
-One can verify that this computation produces `xct = 4.` and `yct = 3.`, which
-are the partial derivatives of the function `f`.
+이 계산의 결과가 `xct = 4.`와 `yct = 3.`이며, 이 값이 함수 `f`의 편도함수라는 것을 확인할 수 있습니다.
 
-JAX knows for each primitive that may appear in a JVP calculation how to transpose it. Conceptually, if the primitive `p(x, y, z)` is linear in the arguments `y` and `z` for a constant value of `x`, e.g., `p(x, y, z) = y*cy + z*cz`, then the transposition of the primitive is:
+JAX는 JVP 계산에 나타날 수 있는 각 프리미티브를 전치하는 방법을 알고 있습니다. 개념적으로, 프리미티브 `p(x, y, z)`가 상수 `x` 값에 대해 인자 `y`와 `z`에 선형이면, 예를 들어 `p(x, y, z) = y*cy + z*cz`이면, 이 프리미티브의 전치는 다음과 같습니다:
 
 ```python
 p_transpose(out_ct, x, _, _) = (None, out_ct*cy, out_ct*cz)
 ```
 
-Notice that `p_transpose` takes the cotangent of the output of the primitive and a value corresponding to each argument of the primitive. For the linear arguments, the transposition gets an undefined `_` value, and for the other arguments it gets the actual constants. The transposition returns a cotangent value for each argument of the primitive, with the value `None` returned for the constant arguments.
+`p_transpose`가 프리미티브 출력의 코탄젠트와 프리미티브의 각 인자에 대응하는 값을 받는다는 점에 주목하세요. 전치는 선형 인자에 대해서는 정의되지 않은 `_` 값을 받고, 다른 인자에 대해서는 실제 상수를 받습니다. 전치는 프리미티브의 각 인자에 대한 코탄젠트 값을 반환하며, 상수 인자에 대해서는 `None` 값을 반환합니다.
 
-In particular:
+구체적으로는 다음과 같습니다:
 
 ```python
  add_transpose(out_ct, _, _) = (out_ct, out_ct)
@@ -504,12 +502,12 @@ def multiply_add_transpose(ct, x, y, z):
       corresponding to the constant arguments.
   """
   if not ad.is_undefined_primal(x):
-    # This use of multiply_add is with a constant "x".
+    # 여기서는 multiply_add를 상수 "x"와 함께 사용합니다.
     assert ad.is_undefined_primal(y)
     ct_y = ad.Zero(y.aval) if type(ct) is ad.Zero else multiply_add_prim(x, ct, lax.full_like(x, 0))
     res = None, ct_y, ct
   else:
-    # This use of multiply_add is with a constant "y".
+    # 여기서는 multiply_add를 상수 "y"와 함께 사용합니다.
     assert ad.is_undefined_primal(x)
     ct_x = ad.Zero(x.aval) if type(ct) is ad.Zero else multiply_add_prim(ct, y, lax.full_like(y, 0))
     res = ct_x, None, ct
@@ -518,37 +516,37 @@ def multiply_add_transpose(ct, x, y, z):
 ad.primitive_transposes[multiply_add_p] = multiply_add_transpose
 ```
 
-Now you can complete the run of the `grad`:
+이제 `grad`를 끝까지 실행할 수 있습니다:
 
 ```{code-cell}
 assert jax.grad(square_add_prim)(2., 10.) == 4.
 ```
 
-Notice the two calls to `multiply_add_transpose`. They correspond to the two uses of `multiply_add_prim` in the computation of the `output_tangent` in `multiply_add_value_and_jvp`. The first call to transpose corresponds to the last use of `multiply_add_prim`: `multiply_add_prim(xt, y, ...)` where `y` is the constant `2.0`.
+`multiply_add_transpose`가 두 번 호출되는 것에 주목하세요. 이 두 호출은 `multiply_add_value_and_jvp`에서 `output_tangent`를 계산할 때 `multiply_add_prim`을 두 번 사용한 것에 대응합니다. 첫 번째 전치 호출은 `multiply_add_prim`을 마지막으로 사용한 `multiply_add_prim(xt, y, ...)`에 대응하며, 여기서 `y`는 상수 `2.0`입니다.
 
 
-#### JIT of reverse differentiation
+#### 역방향 미분의 JIT 컴파일
 
-Notice that the abstract evaluation of `multiply_add_value_and_jvp` now uses only abstract values, where without `jit` it saw concrete values for the primal arguments.
+`jit`이 없을 때는 `multiply_add_value_and_jvp`가 프라이멀 인자로 구체적인 값을 받았지만, 이제는 추상 평가에서 추상 값만 사용한다는 점에 주목하세요.
 
 ```{code-cell}
 assert jax.jit(jax.grad(square_add_prim))(2., 10.) == 4.
 ```
 
-### Batching
+### 배치 처리
 
-The batching transformation takes a point-wise computation and turns it into a computation on vectors. If you try it right now, you will get a `NotImplementedError`:
+배치 처리 변환은 원소별 계산을 벡터에 대한 계산으로 바꿉니다. 지금 바로 시도하면 `NotImplementedError`가 발생합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
 
-# The arguments are two vectors instead of two scalars.
+# 인자가 스칼라 두 개가 아니라 벡터 두 개입니다.
 with expectNotImplementedError():
   jax.vmap(square_add_prim, in_axes=0, out_axes=0)(np.array([2., 3.]),
                                                np.array([10., 20.]))
 ```
 
-You need to instruct JAX how to evaluate the batched version of the primitive. In this particular case, the `multiply_add_prim` already operates pointwise for any dimension of input vectors, so the batched version can use the same `multiply_add_prim` implementation.
+프리미티브의 배치 처리된 버전을 평가하는 방법을 JAX에 알려 주어야 합니다. 이 경우에는 `multiply_add_prim`이 이미 입력 벡터의 차원에 관계없이 원소별로 동작하므로, 배치 처리된 버전에서도 같은 `multiply_add_prim` 구현을 사용할 수 있습니다.
 
 ```{code-cell}
 from jax.interpreters import batching
@@ -588,9 +586,9 @@ assert np.allclose(jax.vmap(square_add_prim, in_axes=0, out_axes=0)(
   [14., 29.])
 ```
 
-#### JIT of batching
+#### 배치 처리의 JIT 컴파일
 
-Below is an example of applying JIT to batching:
+다음은 배치 처리에 JIT 컴파일을 적용하는 예제입니다:
 
 ```{code-cell}
 assert np.allclose(jax.jit(jax.vmap(square_add_prim, in_axes=0, out_axes=0))

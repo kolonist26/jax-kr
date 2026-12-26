@@ -13,17 +13,17 @@ kernelspec:
 ---
 
 (jax-internals-jaxpr)=
-# The jaxpr language
+# jaxpr 언어
 
 <!--* freshness: { reviewed: '2026-09-22' } *-->
 
-Jaxprs are JAX's internal intermediate representation (IR) of programs. They are explicitly typed, functional, first-order, and in algebraic normal form (ANF).
+jaxpr은 JAX가 내부에서 프로그램을 나타내는 데 쓰는 중간 표현(IR)입니다. 명시적 타입을 가진 1차(first-order) 함수형 언어이며, 대수적 정규형(ANF)을 따릅니다.
 
-Conceptually, one can think of JAX transformations, such as {func}`jax.jit` or {func}`jax.grad`, as first trace-specializing the Python function to be transformed into a small and well-behaved intermediate form that is then interpreted with transformation-specific interpretation rules.
+개념적으로 보면 {func}`jax.jit`이나 {func}`jax.grad` 같은 JAX 변환은 먼저 변환할 Python 함수를 트레이싱으로 특수화해 작고 다루기 쉬운 중간 형태로 만든 다음, 이를 변환별 해석 규칙에 따라 해석한다고 생각할 수 있습니다.
 
-One of the reasons JAX can pack so much power into such a small software package is that it starts with a familiar and flexible programming interface (Python with NumPy) and it uses the actual Python interpreter to do most of the heavy lifting to distill the essence of the computation into a simple statically typed expression language with limited higher-order features.
+JAX가 이렇게 작은 소프트웨어 패키지에 이토록 강력한 기능을 담을 수 있는 이유 중 하나는, 익숙하고 유연한 프로그래밍 인터페이스(NumPy를 쓰는 Python)에서 출발하고, 계산의 본질을 추려 내 고차 기능이 제한된 단순한 정적 타입 표현식 언어로 만드는 힘든 일의 대부분을 실제 Python 인터프리터에 맡기기 때문입니다.
 
-That language is the jaxpr language. The jaxpr term syntax looks as follows:
+그 언어가 바로 jaxpr 언어입니다. jaxpr 항(term)의 구문은 다음과 같습니다:
 
 ```
 jaxpr ::=
@@ -40,21 +40,21 @@ literal ::= <int32> | <int64> | <float32> | <float64>
 eqn ::= <binder> , ... = <primitive> [ <params> ] <atom> , ...
 ```
 
-Not all Python programs can be processed this way, but it turns out that many scientific computing and machine learning programs can.
+모든 Python 프로그램을 이런 방식으로 처리할 수 있는 것은 아니지만, 알고 보면 많은 과학 계산 및 머신러닝 프로그램은 이렇게 처리할 수 있습니다.
 
-Before you proceed, remember that not all JAX transformations literally materialize a jaxpr as described above. Some of them, such as differentiation or batching, will apply transformations incrementally during tracing. Nevertheless, if one wants to understand how JAX works internally, or to make use of the result of JAX tracing, it is useful to understand jaxprs.
+계속하기 전에, 모든 JAX 변환이 위에서 설명한 대로 jaxpr을 실제로 만들지는 않는다는 점을 기억하세요. 미분이나 배치 처리 같은 일부 변환은 트레이싱 중에 점진적으로 적용됩니다. 그렇더라도 JAX가 내부에서 어떻게 동작하는지 이해하거나 JAX 트레이싱의 결과를 활용하려면 jaxpr을 이해하는 것이 유용합니다.
 
-## The `Jaxpr` class
+## `Jaxpr` 클래스
 
-A jaxpr represents a function with typed parameters (input variables) and typed results. The results depend only on the input variables; there are no free variables captured from enclosing scopes. The inputs and outputs have types, which in JAX are represented as abstract values.
+jaxpr은 타입이 지정된 매개변수(입력 변수)와 타입이 지정된 결과를 가진 함수를 나타냅니다. 결과는 입력 변수에만 의존하며, 바깥 스코프에서 캡처한 자유 변수는 없습니다. 입력과 출력에는 타입이 있고, JAX에서는 이를 추상 값(abstract value)으로 나타냅니다.
 
-In the code, a jaxpr is an instance of {class}`jax.extend.core.Jaxpr`, which is what {func}`jax.make_jaxpr` returns. Along with the computation, it holds the values of any constants the computation uses, in its `consts` field (described below).
+코드에서 jaxpr은 {class}`jax.extend.core.Jaxpr`의 인스턴스이며, {func}`jax.make_jaxpr`이 반환하는 것이 바로 이 객체입니다. 이 객체는 계산과 함께, 계산에서 사용하는 상수의 값을 `consts` 필드에 담고 있습니다(아래에서 설명합니다).
 
 ```{note}
-Older versions of JAX had two classes here: `Jaxpr`, without constant values, and `ClosedJaxpr`, pairing a `Jaxpr` with its constants. They've been merged, so there's now just one class, called `Jaxpr`, that works like the old `ClosedJaxpr`. The name `ClosedJaxpr` remains as an alias.
+이전 버전의 JAX에는 여기에 해당하는 클래스가 두 개 있었습니다. 상수 값이 없는 `Jaxpr`과, `Jaxpr`을 상수와 짝지은 `ClosedJaxpr`입니다. 둘이 병합되어 이제는 예전의 `ClosedJaxpr`처럼 동작하는 `Jaxpr`이라는 클래스 하나만 있습니다. `ClosedJaxpr`이라는 이름은 별칭으로 남아 있습니다.
 ```
 
-A jaxpr is printed using the following grammar:
+jaxpr은 다음 문법에 따라 출력됩니다:
 
 ```
 jaxpr ::= { lambda Var* ; Var*.
@@ -62,35 +62,35 @@ jaxpr ::= { lambda Var* ; Var*.
             in  ( Expr* ) }
 ```
 
-where:
+여기서:
 
-- The parameters of the jaxpr are shown as two lists of variables separated by `;`:
-    - The first set of variables are the ones that have been introduced to stand for constants that have been hoisted out. These are called the `constvars`, and the jaxpr's `consts` field holds their values.
-    - The second list of variables, called `invars`, corresponds to the inputs of the traced Python function.
-- `Eqn*` is a list of equations, defining intermediate variables referring to intermediate expressions. Each equation defines one or more variables as the result of applying a primitive on some atomic expressions. Each equation uses only input variables and intermediate variables defined by previous equations.
-- `Expr*` is a list of output atomic expressions (literals or variables) for the jaxpr.
+- jaxpr의 매개변수는 `;`으로 구분된 두 개의 변수 목록으로 표시됩니다:
+    - 첫 번째 목록은 밖으로 끌어올려진 상수를 나타내기 위해 도입된 변수입니다. 이를 `constvars`라고 하며, 그 값은 jaxpr의 `consts` 필드에 있습니다.
+    - 두 번째 목록은 `invars`라고 하는 변수로, 트레이싱된 Python 함수의 입력에 대응합니다.
+- `Eqn*`은 방정식(equation)의 목록으로, 중간 표현식을 가리키는 중간 변수를 정의합니다. 각 방정식은 어떤 원자 표현식들에 프리미티브를 적용한 결과로 하나 이상의 변수를 정의합니다. 각 방정식은 입력 변수와 이전 방정식에서 정의한 중간 변수만 사용합니다.
+- `Expr*`은 jaxpr의 출력이 되는 원자 표현식(리터럴 또는 변수)의 목록입니다.
 
-Equations are printed as follows:
+방정식은 다음과 같이 출력됩니다:
 
 ```
 Eqn  ::= Var+ = Primitive [ Param* ] Expr*
 ```
 
-where:
+여기서:
 
-- `Var+` are one or more intermediate variables to be defined as the output of a primitive invocation (some primitives can return multiple values). An output that's never used is printed as `_`.
-- `Expr*` are zero or more atomic expressions, each either a variable or a literal constant. Literals are printed with their types, like `3.0:f32[]`.
-- `Param*` are zero or more named parameters to the primitive, printed in square brackets. Each parameter is shown as `Name=Value`.
+- `Var+`는 프리미티브 호출의 출력으로 정의되는 하나 이상의 중간 변수입니다(일부 프리미티브는 여러 값을 반환할 수 있습니다). 전혀 사용되지 않는 출력은 `_`로 출력됩니다.
+- `Expr*`은 0개 이상의 원자 표현식이며, 각각 변수이거나 리터럴 상수입니다. 리터럴은 `3.0:f32[]`처럼 타입과 함께 출력됩니다.
+- `Param*`은 프리미티브에 전달되는 0개 이상의 이름 있는 매개변수이며, 대괄호 안에 출력됩니다. 각 매개변수는 `Name=Value` 형식으로 표시됩니다.
 
-Most jaxpr primitives are first-order (they take just one or more Expr as arguments):
+대부분의 jaxpr 프리미티브는 1차입니다(하나 이상의 Expr만 인자로 받습니다):
 
 ```
 Primitive := add | sub | sin | mul | ...
 ```
 
-The most common jaxpr primitives are documented in the {mod}`jax.lax` module.
+가장 흔히 쓰이는 jaxpr 프리미티브는 {mod}`jax.lax` 모듈에 문서화되어 있습니다.
 
-For example, here is the jaxpr produced for the function `func1` below:
+예를 들어, 다음은 아래의 `func1` 함수에서 만들어지는 jaxpr입니다:
 
 ```{code-cell}
 from jax import make_jaxpr
@@ -103,11 +103,11 @@ def func1(first, second):
 print(make_jaxpr(func1)(jnp.zeros(8), jnp.ones(8)))
 ```
 
-Here there are no constvars, `a` and `b` are the input variables and they correspond respectively to `first` and `second` function parameters. The scalar literal `3.0` is kept inline. The `reduce_sum` primitive has named parameters `axes` and `out_sharding`, in addition to the operand `e`.
+여기에는 constvars가 없고, `a`와 `b`는 입력 변수로서 각각 함수 매개변수 `first`와 `second`에 대응합니다. 스칼라 리터럴 `3.0`은 인라인으로 유지됩니다. `reduce_sum` 프리미티브에는 피연산자 `e` 외에 이름 있는 매개변수 `axes`와 `out_sharding`이 있습니다.
 
-Note that even though execution of a program that calls into JAX builds a jaxpr, Python-level control-flow and Python-level functions execute normally. This means that just because a Python program contains functions and control-flow, the resulting jaxpr does not have to contain control-flow or higher-order features.
+JAX를 호출하는 프로그램을 실행하면 jaxpr이 만들어지지만, Python 수준의 제어 흐름과 Python 수준의 함수는 평소처럼 실행된다는 점에 유의하세요. 따라서 Python 프로그램에 함수와 제어 흐름이 있다고 해서 결과로 나온 jaxpr에 제어 흐름이나 고차 기능이 반드시 들어 있는 것은 아닙니다.
 
-For example, when tracing the function `func3` JAX will inline the call to `inner` and the conditional `if second.shape[0] > 4`, and will produce the same jaxpr as before:
+예를 들어 `func3` 함수를 트레이싱할 때 JAX는 `inner` 호출과 조건문 `if second.shape[0] > 4`를 인라인하므로, 앞에서와 똑같은 jaxpr이 만들어집니다:
 
 ```{code-cell}
 def func2(inner, first, second):
@@ -126,34 +126,33 @@ def func3(first, second):
 print(make_jaxpr(func3)(jnp.zeros(8), jnp.ones(8)))
 ```
 
-## Handling pytrees
+## pytree 처리하기
 
-In jaxpr there are no tuple types; instead primitives take multiple inputs and produce multiple outputs. When processing a function that has structured inputs or outputs, JAX will flatten those and in jaxpr they will appear as lists of inputs and outputs. For more details, see {ref}`jax-101-pytrees`.
+jaxpr에는 튜플 타입이 없고, 그 대신 프리미티브가 여러 입력을 받고 여러 출력을 만듭니다. 입력이나 출력이 구조화된 함수를 처리할 때 JAX는 이를 평탄화하며, jaxpr에는 입력의 목록과 출력의 목록으로 나타납니다. 자세한 내용은 {ref}`jax-101-pytrees` 문서를 참고하세요.
 
-For example, the following code produces an identical jaxpr to what you saw earlier (with two input vars, one for each element of the input tuple):
+예를 들어 다음 코드는 앞에서 본 것과 똑같은 jaxpr을 만듭니다(입력 튜플의 원소마다 하나씩, 입력 변수가 두 개 있습니다):
 
 ```{code-cell}
-def func4(arg):  # The `arg` is a pair.
+def func4(arg):  # `arg`는 쌍입니다.
   temp = arg[0] + jnp.sin(arg[1]) * 3.
   return jnp.sum(temp)
 
 print(make_jaxpr(func4)((jnp.zeros(8), jnp.ones(8))))
 ```
 
-## Constant variables (vars)
+## 상수 변수
 
-Some values in jaxprs are constants, in that their value does not depend on the jaxpr's arguments. When these values are scalars they are represented directly in the jaxpr equations. Non-scalar array constants are instead hoisted out to the top-level jaxpr, where they correspond to constant variables ("constvars"). These constvars differ from the other jaxpr parameters ("invars") only as a bookkeeping convention.
-
-
-## Higher-order JAX primitives
-
-Jaxpr includes several higher-order JAX primitives. They are more complicated because they include sub-jaxprs.
+jaxpr의 일부 값은 상수입니다. 즉, 그 값이 jaxpr의 인자에 의존하지 않습니다. 이런 값이 스칼라이면 jaxpr 방정식에 직접 표시됩니다. 스칼라가 아닌 배열 상수는 최상위 jaxpr로 끌어올려지며, 거기서 상수 변수("constvars")에 대응합니다. 이 constvars가 jaxpr의 다른 매개변수("invars")와 다른 점은 관리상의 규약뿐입니다.
 
 
-### `cond` primitive (conditionals)
+## 고차 JAX 프리미티브
 
-JAX traces through normal Python conditionals. To capture a conditional expression for dynamic execution, one must use the
-{func}`jax.lax.switch` and {func}`jax.lax.cond` constructors, which have the signatures:
+jaxpr에는 고차 JAX 프리미티브가 몇 가지 있습니다. 이런 프리미티브는 하위 jaxpr을 포함하기 때문에 더 복잡합니다.
+
+
+### `cond` 프리미티브(조건문)
+
+JAX는 일반적인 Python 조건문을 트레이싱하면서 통과합니다. 조건식을 캡처해 동적으로 실행하려면 {func}`jax.lax.switch`와 {func}`jax.lax.cond` 생성자를 사용해야 하며, 시그니처는 다음과 같습니다:
 
 ```
 lax.switch(index: int, branches: Sequence[A -> B], operand: A) -> B
@@ -161,9 +160,9 @@ lax.switch(index: int, branches: Sequence[A -> B], operand: A) -> B
 lax.cond(pred: bool, true_body: A -> B, false_body: A -> B, operand: A) -> B
 ```
 
-Both of these will bind a primitive called `cond` internally. The `cond` primitive in jaxprs reflects the more general signature of {func}`jax.lax.switch`: it takes an integer denoting the index of the branch to execute (clamped into the valid index range by a preceding `clamp`).
+둘 다 내부에서 `cond`라는 프리미티브를 바인딩합니다. jaxpr의 `cond` 프리미티브는 더 일반적인 {func}`jax.lax.switch`의 시그니처를 따릅니다. 실행할 분기의 인덱스를 나타내는 정수를 받으며, 이 정수는 앞서 나오는 `clamp`를 통해 유효한 인덱스 범위로 제한됩니다.
 
-For example:
+예를 들면 다음과 같습니다:
 
 ```{code-cell}
 from jax import lax
@@ -177,11 +176,11 @@ def one_of_three(index, arg):
 print(make_jaxpr(one_of_three)(1, 5.))
 ```
 
-The `cond` primitive has one parameter, `branches`: jaxprs that correspond to the branch functionals. In this example, those functionals each take one input variable, corresponding to `x`.
+`cond` 프리미티브에는 매개변수가 하나 있습니다. 분기 함수에 대응하는 jaxpr들인 `branches`입니다. 이 예제에서 각 분기 함수는 `x`에 대응하는 입력 변수를 하나씩 받습니다.
 
-The above instance of the cond primitive takes two operands. The first one (`d`) is the branch index, then `b` is the operand (`arg`) to be passed to whichever jaxpr in `branches` is selected by the branch index.
+위의 cond 프리미티브는 피연산자를 두 개 받습니다. 첫 번째(`d`)는 분기 인덱스이고, 다음의 `b`는 분기 인덱스로 선택된 `branches`의 jaxpr에 전달할 피연산자(`arg`)입니다.
 
-Another example, using {func}`jax.lax.cond`:
+다음은 {func}`jax.lax.cond`를 사용한 또 다른 예제입니다:
 
 ```{code-cell}
 from jax import lax
@@ -195,12 +194,12 @@ def func7(arg):
 print(make_jaxpr(func7)(5.))
 ```
 
-In this case, the boolean predicate is converted to an integer index (0 or 1), and `branches` are jaxprs that correspond to the false and true branch functionals, in that order. Again, each function takes one input variable, corresponding to `xfalse` and `xtrue` respectively.
+이 경우 불리언 조건은 정수 인덱스(0 또는 1)로 변환되고, `branches`는 거짓 분기 함수와 참 분기 함수에 이 순서대로 대응하는 jaxpr입니다. 여기서도 각 함수는 입력 변수를 하나씩 받으며, 각각 `xfalse`와 `xtrue`에 대응합니다.
 
-The following example shows a more complicated situation when the input to the branch functionals is a tuple, and the `false` branch functional contains a constant `jnp.array([1])` that is hoisted as a `constvar`.
+다음 예제는 더 복잡한 상황을 보여 줍니다. 분기 함수의 입력이 튜플이고, `false` 분기 함수에 `constvar`로 끌어올려지는 상수 `jnp.array([1])`이 들어 있습니다.
 
 ```{code-cell}
-def func8(arg1, arg2):  # Where `arg2` is a pair.
+def func8(arg1, arg2):  # `arg2`는 쌍입니다.
   return lax.cond(arg1 >= 0.,
                   lambda xtrue: xtrue[0],
                   lambda xfalse: jnp.array([1]) + xfalse[1],
@@ -209,22 +208,22 @@ def func8(arg1, arg2):  # Where `arg2` is a pair.
 print(make_jaxpr(func8)(5., (jnp.zeros(1), 2.)))
 ```
 
-### `while` primitive
+### `while` 프리미티브
 
-Just like for conditionals, Python loops are inlined during tracing. If you want to capture a loop for dynamic execution, you must use one of several special operations, {func}`jax.lax.while_loop` (a primitive) and {func}`jax.lax.fori_loop` (a helper that generates a `while` primitive, or a `scan` when its trip count is static):
+조건문과 마찬가지로 Python 반복문도 트레이싱 중에 인라인됩니다. 반복문을 캡처해 동적으로 실행하려면 여러 특수 연산 중 하나를 사용해야 합니다. {func}`jax.lax.while_loop`(프리미티브)와 {func}`jax.lax.fori_loop`(`while` 프리미티브를, 반복 횟수가 정적이면 `scan`을 생성하는 헬퍼)입니다:
 
 ```
 lax.while_loop(cond_fun: (C -> bool), body_fun: (C -> C), init: C) -> C
 lax.fori_loop(start: int, end: int, body: (int -> C -> C), init: C) -> C
 ```
 
-In the above signature, `C` stands for the type of the loop "carry" value. For example, here's a `fori_loop` whose trip count `n` is an argument, and so isn't static:
+위 시그니처에서 `C`는 루프의 "캐리" 값의 타입을 나타냅니다. 예를 들어 다음은 반복 횟수 `n`이 인자여서 정적이지 않은 `fori_loop`입니다:
 
 ```{code-cell}
 import numpy as np
 
 def func10(arg, n):
-  ones = jnp.ones(arg.shape)  # A constant.
+  ones = jnp.ones(arg.shape)  # 상수입니다.
   return lax.fori_loop(0, n,
                        lambda i, carry: carry + ones * 3. + arg,
                        arg + ones)
@@ -232,31 +231,31 @@ def func10(arg, n):
 print(make_jaxpr(func10)(np.ones(16), 5))
 ```
 
-The `while` primitive takes 5 arguments: `c a 0 b d`, as follows:
+`while` 프리미티브는 다음과 같이 5개의 인자 `c a 0 b d`를 받습니다:
 
-- 0 constants for `cond_jaxpr` (since `cond_nconsts` is 0)
-- 2 constants for `body_jaxpr` (`c`, and `a`)
-- 3 parameters for the initial value of carry
+- `cond_jaxpr`의 상수 0개(`cond_nconsts`가 0이므로)
+- `body_jaxpr`의 상수 2개(`c`와 `a`)
+- 캐리의 초깃값을 위한 매개변수 3개
 
 
-### `scan` primitive
+### `scan` 프리미티브
 
-JAX supports a special form of loop over the elements of an array (with statically known shape). The fact that there are a fixed number of iterations makes this form of looping easily reverse-differentiable. Such loops are constructed with the {func}`jax.lax.scan` function:
+JAX는 (형태가 정적으로 알려진) 배열의 원소에 대해 도는 특별한 형태의 루프를 지원합니다. 반복 횟수가 고정되어 있어서 이런 루프는 역방향으로 쉽게 미분할 수 있습니다. 이 루프는 {func}`jax.lax.scan` 함수로 만듭니다:
 
 ```
 lax.scan(body_fun: (C -> A -> (C, B)), init_carry: C, in_arr: Array[A]) -> (C, Array[B])
 ```
 
-This is written in terms of a [Haskell type signature](https://wiki.haskell.org/Type_signature): `C` is the type of the `scan` carry, `A` is the element type of the input array(s), and `B` is the element type of the output array(s).
+이는 [Haskell 타입 시그니처](https://wiki.haskell.org/Type_signature)로 표기한 것입니다. `C`는 `scan` 캐리의 타입, `A`는 입력 배열의 원소 타입, `B`는 출력 배열의 원소 타입입니다.
 
-For the example consider the function `func11` below:
+예를 들어 아래의 `func11` 함수를 생각해 봅시다:
 
 ```{code-cell}
 def func11(arr, extra):
-  ones = jnp.ones(arr.shape)  #  A constant
+  ones = jnp.ones(arr.shape)  #  상수
   def body(carry, aelems):
-    # carry: running dot-product of the two arrays
-    # aelems: a pair with corresponding elements from the two arrays
+    # carry: 두 배열의 누적 내적
+    # aelems: 두 배열에서 서로 대응하는 원소의 쌍
     ae1, ae2 = aelems
     return (carry + ae1 * ae2 + extra, carry)
   return lax.scan(body, 0., (arr, ones))
@@ -264,18 +263,18 @@ def func11(arr, extra):
 print(make_jaxpr(func11)(np.ones(16), 5.))
 ```
 
-The `jaxpr` parameter is the loop body, `length` is the number of iterations, `reverse` says whether to scan from the end, and `unroll` controls loop unrolling in the compiled code. The `ft_in` and `ft_out` parameters record how the operands and results are grouped: `ft_in` splits the operands into constants, initial carry values, and scanned-over arrays, and `ft_out` splits the results into final carry values and stacked outputs.
+`jaxpr` 매개변수는 루프 본문이고, `length`는 반복 횟수이며, `reverse`는 끝에서부터 스캔할지 여부를 나타내고, `unroll`은 컴파일된 코드의 루프 펼치기(unrolling)를 제어합니다. `ft_in`과 `ft_out` 매개변수는 피연산자와 결과가 어떻게 묶이는지 기록합니다. `ft_in`은 피연산자를 상수, 캐리의 초깃값, 스캔 대상 배열로 나누고, `ft_out`은 결과를 캐리의 최종값과 쌓인 출력으로 나눕니다.
 
-The `scan` primitive takes 4 arguments: `b 0.0 a c`, of which:
+`scan` 프리미티브는 4개의 인자 `b 0.0 a c`를 받으며, 그중:
 
-- One is the free variable for the body
-- One is the initial value of the carry
-- The next 2 are the arrays over which the scan operates
+- 하나는 본문의 자유 변수입니다.
+- 하나는 캐리의 초깃값입니다.
+- 나머지 2개는 scan이 처리하는 배열입니다.
 
 
-### `jit` primitive
+### `jit` 프리미티브
 
-The `jit` primitive arises from calling a {func}`jax.jit`-decorated function inside traced code. It encapsulates a sub-jaxpr, along with parameters like the function's `name` and its input and output shardings. (Parameters with default values, like the shardings here, aren't printed.) For example:
+`jit` 프리미티브는 트레이싱되는 코드 안에서 {func}`jax.jit`을 적용한 함수를 호출할 때 생깁니다. 이 프리미티브는 하위 jaxpr을, 함수의 `name`과 입력 및 출력 샤딩 같은 매개변수와 함께 캡슐화합니다. (여기의 샤딩처럼 기본값을 가진 매개변수는 출력되지 않습니다.) 예를 들면 다음과 같습니다:
 
 ```{code-cell}
 from jax import jit
@@ -283,7 +282,7 @@ from jax import jit
 def func12(arg):
   @jit
   def inner(x):
-    return x + arg * jnp.ones(1)  # Include a constant in the inner function.
+    return x + arg * jnp.ones(1)  # 안쪽 함수에 상수를 포함합니다.
   return arg + inner(arg - 2.)
 
 print(make_jaxpr(func12)(1.))
