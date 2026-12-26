@@ -13,24 +13,24 @@ kernelspec:
 ---
 
 (jax-301-custom-jvp-vjp)=
-# Custom JVPs or VJPs with `custom_jvp` and `custom_vjp`
+# `custom_jvp`와 `custom_vjp`로 커스텀 JVP 또는 VJP 정의하기
 
 <!--* freshness: { reviewed: '2026-09-22' } *-->
 
-There are two ways to define differentiation rules in JAX:
+JAX에서 미분 규칙을 정의하는 방법은 두 가지입니다:
 
-1. using {func}`jax.custom_jvp` and {func}`jax.custom_vjp` to define custom differentiation rules for Python functions that are already JAX-transformable; and
-2. defining new primitives along with all their transformation rules, for example to call into functions from other systems like solvers, simulators, or general numerical computing systems.
+1. {func}`jax.custom_jvp`와 {func}`jax.custom_vjp`를 사용해, 이미 JAX로 변환할 수 있는 Python 함수에 커스텀 미분 규칙을 정의합니다.
+2. 새로운 프리미티브를 모든 변환 규칙과 함께 정의합니다. 예를 들어 솔버, 시뮬레이터, 범용 수치 계산 시스템 같은 다른 시스템의 함수를 호출할 때 사용합니다.
 
-This page is about #1.
+이 페이지에서는 1번을 다룹니다.
 
-Hijax primitives (see {doc}`custom-derivatives`, and {doc}`hijax-types` for new types) unify these two approaches, and are now the recommended approach: a hijax primitive carries a JAX-traceable Python implementation, as in #1, along with custom rules for differentiation and other transformations, as in #2. The APIs here remain fully supported, and are often the most convenient for simple cases.
+hijax 프리미티브({doc}`custom-derivatives` 참고, 새로운 타입은 {doc}`hijax-types` 참고)는 이 두 방식을 통합한 것으로, 현재 권장되는 방식입니다. hijax 프리미티브는 1번처럼 JAX가 트레이싱할 수 있는 Python 구현을 담는 동시에, 2번처럼 미분을 비롯한 여러 변환에 대한 커스텀 규칙도 담습니다. 이 페이지의 API도 여전히 완전히 지원되며, 간단한 경우에는 가장 편리할 때가 많습니다.
 
-For an introduction to JAX's automatic differentiation API, see {doc}`cookbook`. This page assumes some familiarity with {func}`jax.jvp` and {func}`jax.grad`, and the mathematical meaning of JVPs and VJPs.
+JAX의 자동 미분 API에 대한 소개는 {doc}`cookbook`을 참고하세요. 이 페이지는 {func}`jax.jvp`와 {func}`jax.grad`, 그리고 JVP와 VJP의 수학적 의미에 어느 정도 익숙하다고 가정합니다.
 
 +++
 
-### TL;DR: Custom JVPs with `jax.custom_jvp`
+### 요약: `jax.custom_jvp`를 사용한 커스텀 JVP
 
 ```{code-cell}
 import jax.numpy as jnp
@@ -60,7 +60,7 @@ print(grad(f)(2., 3.))
 ```
 
 ```{code-cell}
-# Equivalent alternative using the defjvps convenience wrapper
+# 편의용 래퍼인 defjvps를 사용한 동등한 대안
 
 @custom_jvp
 def f(x, y):
@@ -78,7 +78,7 @@ print(y_dot)
 print(grad(f)(2., 3.))
 ```
 
-### TL;DR: Custom VJPs with `jax.custom_vjp`
+### 요약: `jax.custom_vjp`를 사용한 커스텀 VJP
 
 ```{code-cell}
 from jax import custom_vjp
@@ -88,11 +88,11 @@ def f(x, y):
   return jnp.sin(x) * y
 
 def f_fwd(x, y):
-  # Returns primal output and residuals to be used in backward pass by f_bwd.
+  # 프라이멀 출력과, 역방향 패스에서 f_bwd가 사용할 잔차를 반환합니다.
   return f(x, y), (jnp.cos(x), jnp.sin(x), y)
 
 def f_bwd(res, g):
-  cos_x, sin_x, y = res # Gets residuals computed in f_fwd
+  cos_x, sin_x, y = res # f_fwd에서 계산한 잔차를 가져옵니다
   return (cos_x * g * y, sin_x * g)
 
 f.defvjp(f_fwd, f_bwd)
@@ -102,19 +102,19 @@ f.defvjp(f_fwd, f_bwd)
 print(grad(f)(2., 3.))
 ```
 
-## Example problems
+## 예제 문제
 
-To get an idea of what problems `jax.custom_jvp` and `jax.custom_vjp` are meant to solve, let's go over one example for each: a `custom_jvp` for numerical stability, and a `custom_vjp` for gradient clipping. (More example problems, including enforcing a differentiation convention at a boundary and efficient implicit differentiation of fixed points, are worked through in {doc}`custom-derivatives`; each translates directly to these APIs.) A more thorough introduction to the `jax.custom_jvp` and `jax.custom_vjp` APIs is in the next section.
-
-+++
-
-### Example: Numerical stability
-
-One application of `jax.custom_jvp` is to improve the numerical stability of differentiation.
+`jax.custom_jvp`와 `jax.custom_vjp`가 어떤 문제를 해결하기 위한 것인지 감을 잡을 수 있도록 각각 예제를 하나씩 살펴보겠습니다. `custom_jvp`는 수치 안정성에, `custom_vjp`는 기울기 클리핑에 사용합니다. (경계에서 미분 규약을 강제하는 예제와 고정점을 효율적으로 음함수 미분하는 예제 등 더 많은 예제는 {doc}`custom-derivatives`에서 다루며, 모두 이 페이지의 API로 그대로 옮길 수 있습니다.) `jax.custom_jvp`와 `jax.custom_vjp` API는 다음 섹션에서 더 자세히 소개합니다.
 
 +++
 
-Say we want to write a function called `log1pexp`, which computes $x \mapsto \log ( 1 + e^x )$. We can write that using `jax.numpy`:
+### 예제: 수치 안정성
+
+`jax.custom_jvp`의 용도 중 하나는 미분의 수치 안정성을 개선하는 것입니다.
+
++++
+
+$x \mapsto \log ( 1 + e^x )$를 계산하는 `log1pexp`라는 함수를 작성한다고 해 봅시다. `jax.numpy`로 다음과 같이 작성할 수 있습니다:
 
 ```{code-cell}
 def log1pexp(x):
@@ -123,7 +123,7 @@ def log1pexp(x):
 log1pexp(3.)
 ```
 
-Since it's written in terms of `jax.numpy`, it's JAX-transformable:
+`jax.numpy`로 작성했으므로 JAX로 변환할 수 있습니다:
 
 ```{code-cell}
 from jax import jit, grad, vmap
@@ -133,29 +133,29 @@ print(jit(grad(log1pexp))(3.))
 print(vmap(jit(grad(log1pexp)))(jnp.arange(3.)))
 ```
 
-But there's a numerical stability problem lurking here:
+하지만 여기에는 수치 안정성 문제가 숨어 있습니다:
 
 ```{code-cell}
 print(grad(log1pexp)(100.))
 ```
 
-That doesn't seem right: after all, the derivative of $x \mapsto \log (1 + e^x)$ is $x \mapsto \frac{e^x}{1 + e^x}$, and so for large values of $x$ we'd expect the value to be about 1.
+뭔가 잘못된 것 같습니다. $x \mapsto \log (1 + e^x)$의 도함수는 $x \mapsto \frac{e^x}{1 + e^x}$이므로, $x$가 큰 값이면 결과는 약 1이어야 합니다.
 
-We can get a bit more insight into what's going on by looking at the jaxpr for the gradient computation:
+기울기 계산의 jaxpr을 보면 무슨 일이 일어나고 있는지 조금 더 이해할 수 있습니다:
 
 ```{code-cell}
 jit(grad(log1pexp)).trace(100.).jaxpr
 ```
 
-Stepping through how the jaxpr would be evaluated, we can see that the last line would involve multiplying values that floating point math will round to 0 and $\infty$, respectively, which is never a good idea. That is, for large `x` we're evaluating `lambda x: (1 / (1 + jnp.exp(x))) * jnp.exp(x)`, which effectively turns into `0. * jnp.inf`.
+jaxpr이 어떻게 계산될지 단계별로 따라가 보면, 마지막 줄에서 부동소수점 연산이 각각 0과 $\infty$로 반올림할 값끼리 곱하게 된다는 것을 알 수 있습니다. 결코 좋은 생각이 아닙니다. 즉 `x`가 크면 `lambda x: (1 / (1 + jnp.exp(x))) * jnp.exp(x)`를 계산하게 되고, 이는 사실상 `0. * jnp.inf`가 됩니다.
 
-Instead of generating such large and small values, hoping for a cancellation that floats can't always provide, we'd rather just express the derivative function as a more numerically stable program. In particular, we can write a program that more closely evaluates the equal mathematical expression $1 - \frac{1}{1 + e^x}$, with no cancellation in sight.
+이렇게 매우 크고 작은 값을 만들어 놓고 부동소수점이 항상 보장하지는 못하는 상쇄를 기대하는 대신, 도함수를 수치적으로 더 안정된 프로그램으로 표현하는 편이 낫습니다. 구체적으로는, 수학적으로 같은 식인 $1 - \frac{1}{1 + e^x}$에 더 가깝게 계산하는 프로그램을 작성할 수 있습니다. 여기에는 상쇄가 전혀 없습니다.
 
-This problem is interesting because even though our definition of `log1pexp` could already be JAX-differentiated (and transformed with {func}`~jax.jit`, {func}`~jax.vmap`, ...), we're not happy with the result of applying standard autodiff rules to the primitives comprising `log1pexp` and composing the result. Instead, we'd like to specify how the whole function `log1pexp` should be differentiated, as a unit, and thus arrange those exponentials better.
+이 문제가 흥미로운 이유는, `log1pexp`의 정의를 이미 JAX로 미분할 수 있고 ({func}`~jax.jit`, {func}`~jax.vmap` 등으로) 변환할 수도 있지만, `log1pexp`를 구성하는 프리미티브에 표준 자동 미분 규칙을 적용하고 그 결과를 합성한 것이 만족스럽지 않다는 데 있습니다. 대신 함수 `log1pexp` 전체를 하나의 단위로 어떻게 미분할지 지정하여 지수 함수를 더 잘 배치하고 싶습니다.
 
-This is one application of custom derivative rules for Python functions that are already JAX-transformable: specifying how a composite function should be differentiated, while still using its original Python definition for other transformations (like `jit`, `vmap`, ...).
+이것이 이미 JAX로 변환할 수 있는 Python 함수에 커스텀 미분 규칙을 적용하는 용도 중 하나입니다. 합성 함수를 어떻게 미분할지 지정하면서도, 다른 변환(`jit`, `vmap` 등)에는 원래의 Python 정의를 그대로 사용합니다.
 
-Here's a solution using `jax.custom_jvp`:
+`jax.custom_jvp`를 사용한 해법은 다음과 같습니다:
 
 ```{code-cell}
 from jax import custom_jvp
@@ -183,7 +183,7 @@ print(jit(grad(log1pexp))(3.))
 print(vmap(jit(grad(log1pexp)))(jnp.arange(3.)))
 ```
 
-Here's the {func}`~jax.custom_jvp.defjvps` convenience wrapper expressing the same thing:
+편의용 래퍼인 {func}`~jax.custom_jvp.defjvps`로 같은 내용을 표현하면 다음과 같습니다:
 
 ```{code-cell}
 @custom_jvp
@@ -200,11 +200,11 @@ print(jit(grad(log1pexp))(3.))
 print(vmap(jit(grad(log1pexp)))(jnp.arange(3.)))
 ```
 
-### Example: Gradient clipping
+### 예제: 기울기 클리핑
 
-While in some cases we want to express a mathematical differentiation computation, in other cases we may even want to take a step away from mathematics to adjust the computation autodiff performs. One canonical example is reverse-mode gradient clipping.
+수학적인 미분 계산을 표현하고 싶을 때도 있지만, 수학에서 한 걸음 벗어나 자동 미분이 수행하는 계산 자체를 조정하고 싶을 때도 있습니다. 대표적인 예가 역방향 모드 기울기 클리핑입니다.
 
-For gradient clipping, we can use {func}`jnp.clip <jax.numpy.clip>` together with a {func}`jax.custom_vjp` reverse-mode-only rule:
+기울기 클리핑에는 {func}`jnp.clip <jax.numpy.clip>`과 역방향 모드 전용 규칙인 {func}`jax.custom_vjp`를 함께 사용할 수 있습니다:
 
 ```{code-cell}
 from functools import partial
@@ -212,14 +212,14 @@ from jax import custom_vjp
 
 @custom_vjp
 def clip_gradient(lo, hi, x):
-  return x  # identity function
+  return x  # 항등 함수
 
 def clip_gradient_fwd(lo, hi, x):
-  return x, (lo, hi)  # save bounds as residuals
+  return x, (lo, hi)  # 경계를 잔차로 저장합니다
 
 def clip_gradient_bwd(res, g):
   lo, hi = res
-  return (None, None, jnp.clip(g, lo, hi))  # use None to indicate zero cotangents for lo and hi
+  return (None, None, jnp.clip(g, lo, hi))  # None은 lo와 hi의 코탄젠트가 0임을 나타냅니다
 
 clip_gradient.defvjp(clip_gradient_fwd, clip_gradient_bwd)
 ```
@@ -243,14 +243,13 @@ plt.plot(clip_sin(t))
 plt.plot(vmap(grad(clip_sin))(t))
 ```
 
-## Basic usage of `jax.custom_jvp` and `jax.custom_vjp` APIs
+## `jax.custom_jvp`와 `jax.custom_vjp` API의 기본 사용법
 
 +++
 
-### Use `jax.custom_jvp` to define forward-mode (and, indirectly, reverse-mode) rules
+### `jax.custom_jvp`로 순방향 모드(그리고 간접적으로 역방향 모드) 규칙 정의하기
 
-Here's a canonical basic example of using {func}`jax.custom_jvp`, where the comments use
-[Haskell-like type signatures](https://wiki.haskell.org/Type_signature):
+다음은 {func}`jax.custom_jvp`를 사용하는 대표적인 기본 예제입니다. 주석에는 [Haskell 스타일의 타입 시그니처](https://wiki.haskell.org/Type_signature)를 사용했습니다:
 
 ```{code-cell}
 from jax import custom_jvp
@@ -280,11 +279,11 @@ print(y)
 print(y_dot)
 ```
 
-In words, we start with a primal function `f` that takes inputs of type `a` and produces outputs of type `b`. We associate with it a JVP rule function `f_jvp` that takes a pair of inputs representing the primal inputs of type `a` and the corresponding tangent inputs of type `T a`, and produces a pair of outputs representing the primal outputs of type `b` and tangent outputs of type `T b`. The tangent outputs should be a linear function of the tangent inputs.
+말로 풀면, 먼저 `a` 타입의 입력을 받아 `b` 타입의 출력을 만드는 프라이멀 함수 `f`에서 시작합니다. 여기에 JVP 규칙 함수 `f_jvp`를 연결합니다. 이 함수는 `a` 타입의 프라이멀 입력과 그에 대응하는 `T a` 타입의 탄젠트 입력의 쌍을 받아, `b` 타입의 프라이멀 출력과 `T b` 타입의 탄젠트 출력의 쌍을 만듭니다. 탄젠트 출력은 탄젠트 입력에 대한 선형 함수여야 합니다.
 
 +++
 
-You can also use `f.defjvp` as a decorator, as in
+다음과 같이 `f.defjvp`를 데코레이터로 사용할 수도 있습니다.
 
 ```python
 @custom_jvp
@@ -298,7 +297,7 @@ def f_jvp(primals, tangents):
 
 +++
 
-Even though we defined only a JVP rule and no VJP rule, we can use both forward- and reverse-mode differentiation on `f`. JAX will automatically transpose the linear computation on tangent values from our custom JVP rule, computing the VJP as efficiently as if we had written the rule by hand:
+JVP 규칙만 정의하고 VJP 규칙은 정의하지 않았지만, `f`에는 순방향 모드 미분과 역방향 모드 미분을 모두 사용할 수 있습니다. JAX는 커스텀 JVP 규칙에서 탄젠트 값에 대한 선형 계산을 자동으로 전치하여, 규칙을 손으로 작성한 것만큼 효율적으로 VJP를 계산합니다:
 
 ```{code-cell}
 from jax import grad
@@ -307,11 +306,11 @@ print(grad(f)(3.))
 print(grad(grad(f))(3.))
 ```
 
-For automatic transposition to work, the JVP rule's output tangents must be linear as a function of the input tangents. Otherwise a transposition error is raised.
+자동 전치가 동작하려면 JVP 규칙의 출력 탄젠트가 입력 탄젠트에 대해 선형이어야 합니다. 그렇지 않으면 전치 오류가 발생합니다.
 
 +++
 
-Multiple arguments work like this:
+인자가 여러 개일 때는 다음과 같이 합니다:
 
 ```{code-cell}
 @custom_jvp
@@ -331,7 +330,7 @@ def f_jvp(primals, tangents):
 print(grad(f)(2., 3.))
 ```
 
-The {func}`~jax.custom_jvp.defjvps` convenience wrapper lets us define a JVP for each argument separately, and the results are computed separately then summed:
+편의용 래퍼인 {func}`~jax.custom_jvp.defjvps`를 사용하면 인자마다 JVP를 따로 정의할 수 있으며, 각 결과를 따로 계산한 뒤 합산합니다:
 
 ```{code-cell}
 @custom_jvp
@@ -345,7 +344,7 @@ f.defjvps(lambda t, ans, x: jnp.cos(x) * t)
 print(grad(f)(3.))
 ```
 
-Here's a `defjvps` example with multiple arguments:
+다음은 인자가 여러 개인 `defjvps` 예제입니다:
 
 ```{code-cell}
 @custom_jvp
@@ -358,11 +357,11 @@ f.defjvps(lambda x_dot, primal_out, x, y: 2 * x * y * x_dot,
 
 ```{code-cell}
 print(grad(f)(2., 3.))
-print(grad(f, 0)(2., 3.))  # same as above
+print(grad(f, 0)(2., 3.))  # 위와 같음
 print(grad(f, 1)(2., 3.))
 ```
 
-As a shorthand, with `defjvps` you can pass a `None` value to indicate that the JVP for a particular argument is zero:
+`defjvps`에서는 특정 인자에 대한 JVP가 0임을 나타내는 축약 표기로 `None` 값을 전달할 수 있습니다:
 
 ```{code-cell}
 @custom_jvp
@@ -375,25 +374,25 @@ f.defjvps(lambda x_dot, primal_out, x, y: 2 * x * y * x_dot,
 
 ```{code-cell}
 print(grad(f)(2., 3.))
-print(grad(f, 0)(2., 3.))  # same as above
+print(grad(f, 0)(2., 3.))  # 위와 같음
 print(grad(f, 1)(2., 3.))
 ```
 
-Calling a `jax.custom_jvp` function with keyword arguments, or writing a `jax.custom_jvp` function definition with default arguments, are both allowed so long as they can be unambiguously mapped to positional arguments based on the function signature retrieved by the standard library `inspect.signature` mechanism.
+표준 라이브러리의 `inspect.signature` 메커니즘으로 얻은 함수 시그니처를 기준으로 위치 인자에 모호함 없이 대응시킬 수 있다면, `jax.custom_jvp` 함수를 키워드 인자로 호출하는 것과 `jax.custom_jvp` 함수를 기본값이 있는 인자로 정의하는 것이 모두 허용됩니다.
 
 +++
 
-When you're not performing differentiation, the function `f` is called just as if it weren't decorated by `jax.custom_jvp`:
+미분을 수행하지 않을 때는 함수 `f`가 `jax.custom_jvp`로 데코레이트되지 않은 것처럼 호출됩니다:
 
 ```{code-cell}
 @custom_jvp
 def f(x):
-  print('called f!')  # a harmless side effect
+  print('called f!')  # 무해한 부수 효과
   return jnp.sin(x)
 
 @f.defjvp
 def f_jvp(primals, tangents):
-  print('called f_jvp!')  # a harmless side effect
+  print('called f_jvp!')  # 무해한 부수 효과
   x, = primals
   t, = tangents
   return f(x), jnp.cos(x) * t
@@ -410,7 +409,7 @@ print(vmap(f)(jnp.arange(3.)))
 print(jit(f)(3.))
 ```
 
-The custom JVP rule is invoked during differentiation, whether forward or reverse:
+커스텀 JVP 규칙은 순방향이든 역방향이든 미분할 때 호출됩니다:
 
 ```{code-cell}
 y, y_dot = jvp(f, (3.,), (1.,))
@@ -421,13 +420,13 @@ print(y_dot)
 print(grad(f)(3.))
 ```
 
-Notice that `f_jvp` calls `f` to compute the primal outputs. In the context of higher-order differentiation, each application of a differentiation transform will use the custom JVP rule if and only if the rule calls the original `f` to compute the primal outputs. (This represents a kind of fundamental tradeoff, where we can't make use of intermediate values from the evaluation of `f` in our rule _and also_ have the rule apply in all orders of higher-order differentiation.)
+`f_jvp`가 프라이멀 출력을 계산하기 위해 `f`를 호출한다는 점에 주목하세요. 고차 미분에서는 규칙이 원래의 `f`를 호출해 프라이멀 출력을 계산할 때, 그리고 그때에만, 각각의 미분 변환이 커스텀 JVP 규칙을 사용합니다. (이는 일종의 근본적인 트레이드오프를 나타냅니다. 규칙 안에서 `f`를 계산할 때 나온 중간값을 활용하면서 *그와 동시에* 고차 미분의 모든 차수에 규칙을 적용할 수는 없습니다.)
 
 ```{code-cell}
 grad(grad(f))(3.)
 ```
 
-You can use Python control flow with `jax.custom_jvp`:
+`jax.custom_jvp`에는 Python 제어 흐름을 사용할 수 있습니다:
 
 ```{code-cell}
 @custom_jvp
@@ -453,9 +452,9 @@ print(grad(f)(1.))
 print(grad(f)(-1.))
 ```
 
-### Use `jax.custom_vjp` to define custom reverse-mode-only rules
+### `jax.custom_vjp`로 역방향 모드 전용 커스텀 규칙 정의하기
 
-While `jax.custom_jvp` suffices for controlling both forward- and, via JAX's automatic transposition, reverse-mode differentiation behavior, in some cases we may want to directly control a VJP rule, as in the gradient clipping example above. We can do that with {func}`jax.custom_vjp`:
+순방향 모드 미분은 물론 JAX의 자동 전치를 통해 역방향 모드 미분의 동작까지 제어하는 데는 `jax.custom_jvp`로 충분하지만, 위의 기울기 클리핑 예제처럼 VJP 규칙을 직접 제어하고 싶을 때도 있습니다. 이때는 {func}`jax.custom_vjp`를 사용합니다:
 
 ```{code-cell}
 from jax import custom_vjp
@@ -484,15 +483,15 @@ print(f(3.))
 print(grad(f)(3.))
 ```
 
-In words, we again start with a primal function `f` that takes inputs of type `a` and produces outputs of type `b`. We associate with it two functions, `f_fwd` and `f_bwd`, which describe how to perform the forward and backward passes of reverse-mode autodiff, respectively.
+말로 풀면, 이번에도 `a` 타입의 입력을 받아 `b` 타입의 출력을 만드는 프라이멀 함수 `f`에서 시작합니다. 여기에 두 함수 `f_fwd`와 `f_bwd`를 연결하며, 이들은 각각 역방향 모드 자동 미분의 순방향 패스와 역방향 패스를 어떻게 수행할지 기술합니다.
 
-The function `f_fwd` describes the forward pass, not only the primal computation but also what values to save for use on the backward pass. Its input signature is just like that of the primal function `f`, in that it takes a primal input of type `a`. But as output it produces a pair, where the first element is the primal output `b` and the second element is any "residual" data of type `c` to be stored for use by the backward pass. (This second output is analogous to [PyTorch's save_for_backward mechanism](https://docs.pytorch.org/tutorials/beginner/examples_autograd/polynomial_custom_function.html).)
+함수 `f_fwd`는 순방향 패스를 기술합니다. 프라이멀 계산뿐 아니라 역방향 패스에서 사용하기 위해 어떤 값을 저장할지도 기술합니다. 입력 시그니처는 프라이멀 함수 `f`와 같아서 `a` 타입의 프라이멀 입력을 받습니다. 하지만 출력은 쌍이며, 첫 번째 요소는 프라이멀 출력 `b`이고 두 번째 요소는 역방향 패스에서 사용하기 위해 저장할 `c` 타입의 "잔차" 데이터입니다. (이 두 번째 출력은 [PyTorch의 save_for_backward 메커니즘](https://docs.pytorch.org/tutorials/beginner/examples_autograd/polynomial_custom_function.html)과 비슷합니다.)
 
-The function `f_bwd` describes the backward pass. It takes two inputs, where the first is the residual data of type `c` produced by `f_fwd` and the second is the output cotangents of type `CT b` corresponding to the output of the primal function. It produces an output of type `CT a` representing the cotangents corresponding to the input of the primal function. In particular, the output of `f_bwd` must be a sequence (e.g. a tuple) of length equal to the number of arguments to the primal function.
+함수 `f_bwd`는 역방향 패스를 기술합니다. 입력은 두 개로, 첫 번째는 `f_fwd`가 만든 `c` 타입의 잔차 데이터이고 두 번째는 프라이멀 함수의 출력에 대응하는 `CT b` 타입의 출력 코탄젠트입니다. 출력은 `CT a` 타입이며, 프라이멀 함수의 입력에 대응하는 코탄젠트를 나타냅니다. 특히 `f_bwd`의 출력은 프라이멀 함수의 인자 수와 길이가 같은 시퀀스(예: 튜플)여야 합니다.
 
 +++
 
-So multiple arguments work like this:
+따라서 인자가 여러 개일 때는 다음과 같이 합니다:
 
 ```{code-cell}
 from jax import custom_vjp
@@ -515,11 +514,11 @@ f.defvjp(f_fwd, f_bwd)
 print(grad(f)(2., 3.))
 ```
 
-Calling a `jax.custom_vjp` function with keyword arguments, or writing a `jax.custom_vjp` function definition with default arguments, are both allowed so long as they can be unambiguously mapped to positional arguments based on the function signature retrieved by the standard library `inspect.signature` mechanism.
+표준 라이브러리의 `inspect.signature` 메커니즘으로 얻은 함수 시그니처를 기준으로 위치 인자에 모호함 없이 대응시킬 수 있다면, `jax.custom_vjp` 함수를 키워드 인자로 호출하는 것과 `jax.custom_vjp` 함수를 기본값이 있는 인자로 정의하는 것이 모두 허용됩니다.
 
 +++
 
-As with `jax.custom_jvp`, the custom VJP rule made up of `f_fwd` and `f_bwd` is invoked only under differentiation. If the function is evaluated, or transformed with `jit`, `vmap`, or other non-differentiation transformations, then only `f` is called.
+`jax.custom_jvp`와 마찬가지로, `f_fwd`와 `f_bwd`로 이루어진 커스텀 VJP 규칙은 미분할 때만 호출됩니다. 함수를 그냥 계산하거나 `jit`, `vmap` 등 미분이 아닌 변환을 적용하면 `f`만 호출됩니다.
 
 ```{code-cell}
 @custom_vjp
@@ -557,14 +556,14 @@ print(y)
 print(f_vjp(1.))
 ```
 
-We can use `jax.custom_vjp` together with `pdb` to insert a debugger trace in the backward pass:
+`jax.custom_vjp`를 `pdb`와 함께 사용하면 역방향 패스에 디버거 중단점을 삽입할 수 있습니다:
 
 ```{code-cell}
 import pdb
 
 @custom_vjp
 def debug(x):
-  return x  # acts like identity
+  return x  # 항등 함수처럼 동작합니다
 
 def debug_fwd(x):
   return x, x
@@ -579,7 +578,7 @@ debug.defvjp(debug_fwd, debug_bwd)
 ```{code-cell}
 def foo(x):
   y = x ** 2
-  y = debug(y)  # insert pdb in corresponding backward pass step
+  y = debug(y)  # 역방향 패스의 해당 단계에 pdb를 삽입합니다
   return jnp.sin(y)
 ```
 
@@ -597,12 +596,9 @@ Array(-0.91113025, dtype=float32)
 
 +++
 
-### `custom_vjp` functions can't be forward-differentiated
+### `custom_vjp` 함수는 순방향 모드로 미분할 수 없습니다
 
-One important limitation: defining a `custom_vjp` rule makes the function
-reverse-mode only. JAX has no way to derive a JVP rule from your VJP rules,
-so applying forward-mode autodiff (`jax.jvp` or `jax.jacfwd`) to a
-function that contains a `custom_vjp` function raises an error:
+한 가지 중요한 제한이 있습니다. `custom_vjp` 규칙을 정의하면 함수는 역방향 모드 전용이 됩니다. JAX는 VJP 규칙에서 JVP 규칙을 유도할 방법이 없으므로, `custom_vjp` 함수가 포함된 함수에 순방향 모드 자동 미분(`jax.jvp` 또는 `jax.jacfwd`)을 적용하면 오류가 발생합니다:
 
 ```{code-cell}
 :tags: [raises-exception]
@@ -612,28 +608,19 @@ from jax import jvp
 jvp(lambda x: clip_gradient(-1., 1., x), (3.,), (1.,))
 ```
 
-Reverse mode *composes* fine: `jax.grad`-of-`grad`,
-`jax.hessian`, and forward-over-reverse Hessian-vector products all work on
-functions containing `custom_vjp`, because after one reverse-mode pass the
-remaining computation is built from your `fwd` and `bwd` rules, which are
-themselves differentiable. It's only forward mode applied to the
-`custom_vjp` function directly that fails, as in `jax.jacfwd` of your
-model or `jax.jvp`-based sensitivity analysis. If you need both modes,
-define a `custom_jvp` instead (JAX derives reverse mode from it
-automatically), or use a hijax primitive ({doc}`custom-derivatives`), which
-can carry rules for both modes at once.
+역방향 모드의 *합성*은 문제없습니다. `grad`에 다시 적용한 `jax.grad`, `jax.hessian`, 순방향-오버-역방향 헤시안-벡터 곱은 모두 `custom_vjp`가 포함된 함수에서 동작합니다. 역방향 모드 패스를 한 번 거치고 나면 남은 계산은 직접 작성한 `fwd`와 `bwd` 규칙으로 이루어지고, 이 규칙들 자체는 미분할 수 있기 때문입니다. 실패하는 것은 모델에 `jax.jacfwd`를 적용하거나 `jax.jvp` 기반 민감도 분석을 할 때처럼 `custom_vjp` 함수에 순방향 모드를 직접 적용하는 경우뿐입니다. 두 모드가 모두 필요하다면 대신 `custom_jvp`를 정의하거나(JAX가 이로부터 역방향 모드를 자동으로 유도합니다), 두 모드의 규칙을 한꺼번에 담을 수 있는 hijax 프리미티브({doc}`custom-derivatives`)를 사용하세요.
 
 +++
 
-## More features and details
+## 추가 기능과 세부 사항
 
 +++
 
-### Working with `list` / `tuple` / `dict` containers (and other pytrees)
+### `list` / `tuple` / `dict` 컨테이너(및 다른 pytree) 다루기
 
-You should expect standard Python containers like lists, tuples, namedtuples, and dicts to just work, along with nested versions of those. In general, any {ref}`pytrees <jax-101-pytrees>` are permissible, so long as their structures are consistent according to the type constraints.
+리스트, 튜플, 네임드튜플, 딕셔너리 같은 표준 Python 컨테이너와 이들을 중첩한 것은 별다른 조치 없이 그대로 동작합니다. 일반적으로 타입 제약에 따라 구조가 일관되기만 하면 어떤 {ref}`pytree <jax-101-pytrees>`든 사용할 수 있습니다.
 
-Here's a contrived example with `jax.custom_jvp`:
+다음은 `jax.custom_jvp`를 사용한 인위적인 예제입니다:
 
 ```{code-cell}
 from collections import namedtuple
@@ -669,7 +656,7 @@ print(f(pt))
 print(grad(fun)(pt))
 ```
 
-And an analogous contrived example with `jax.custom_vjp`:
+`jax.custom_vjp`를 사용한 비슷한 인위적인 예제입니다:
 
 ```{code-cell}
 @custom_vjp
@@ -704,17 +691,17 @@ print(f(pt))
 print(grad(fun)(pt))
 ```
 
-### Handling non-differentiable arguments
+### 미분할 수 없는 인자 다루기
 
 +++
 
-Some use cases, like the `fixed_point` example in {doc}`custom-derivatives`, call for non-differentiable arguments like function-valued arguments to be passed to functions with custom differentiation rules, and for those arguments to also be passed to the rules themselves. In the case of `fixed_point`, the function argument `f` is such a non-differentiable argument. A similar situation arises with `jax.experimental.ode.odeint`.
+{doc}`custom-derivatives`의 `fixed_point` 예제처럼, 함수 값 인자와 같이 미분할 수 없는 인자를 커스텀 미분 규칙이 있는 함수에 전달하고 규칙 자체에도 전달해야 하는 경우가 있습니다. `fixed_point`에서는 함수 인자 `f`가 그런 미분할 수 없는 인자입니다. `jax.experimental.ode.odeint`에서도 비슷한 상황이 생깁니다.
 
 +++
 
-#### `jax.custom_jvp` with `nondiff_argnums`
+#### `nondiff_argnums`를 사용한 `jax.custom_jvp`
 
-Use the optional `nondiff_argnums` parameter to `jax.custom_jvp` to indicate arguments like these. Here's an example with `jax.custom_jvp`:
+이런 인자를 나타내려면 `jax.custom_jvp`의 선택적 매개변수인 `nondiff_argnums`를 사용하세요. 다음은 `jax.custom_jvp`를 사용한 예제입니다:
 
 ```{code-cell}
 from functools import partial
@@ -738,7 +725,7 @@ print(app(lambda x: x ** 3, 3.))
 print(grad(app, 1)(lambda x: x ** 3, 3.))
 ```
 
-One gotcha: no matter where in the argument list these parameters appear, they're placed at the *start* of the signature of the corresponding JVP rule. Here's another example:
+한 가지 주의할 점이 있습니다. 이런 매개변수는 인자 목록의 어디에 나타나든, 대응하는 JVP 규칙의 시그니처에서는 *맨 앞에* 놓입니다. 다른 예를 보겠습니다:
 
 ```{code-cell}
 @partial(custom_jvp, nondiff_argnums=(0, 2))
@@ -760,11 +747,11 @@ print(app2(lambda x: x ** 3, 3., lambda y: 5 * y))
 print(grad(app2, 1)(lambda x: x ** 3, 3., lambda y: 5 * y))
 ```
 
-#### `jax.custom_vjp` with `nondiff_argnums`
+#### `nondiff_argnums`를 사용한 `jax.custom_vjp`
 
 +++
 
-A similar option exists for `jax.custom_vjp`, and, similarly, the convention is that the non-differentiable arguments are passed as the first arguments to the `_bwd` rule, no matter where they appear in the signature of the original function. The signature of the `_fwd` rule remains unchanged: it's the same as the signature of the primal function. Here's an example:
+`jax.custom_vjp`에도 비슷한 옵션이 있으며, 마찬가지로 미분할 수 없는 인자는 원래 함수 시그니처의 어디에 나타나든 `_bwd` 규칙의 첫 번째 인자들로 전달하는 것이 규약입니다. `_fwd` 규칙의 시그니처는 바뀌지 않으며 프라이멀 함수의 시그니처와 같습니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell}
 @partial(custom_vjp, nondiff_argnums=(0,))
@@ -788,6 +775,6 @@ print(app(lambda x: x ** 2, 4.))
 print(grad(app, 1)(lambda x: x ** 2, 4.))
 ```
 
-(With a hijax primitive, the analogous move is to put such arguments in `params`, as the `fixed_point` example in {doc}`custom-derivatives` does.)
+(hijax 프리미티브에서는 {doc}`custom-derivatives`의 `fixed_point` 예제처럼 이런 인자를 `params`에 넣으면 됩니다.)
 
-**You don't need to use** `nondiff_argnums` **with array-valued arguments**, for example ones with integer dtype. Instead, `nondiff_argnums` should only be used for argument values that don't correspond to JAX types (essentially don't correspond to array types), like Python callables or strings. If JAX detects that an argument indicated by a `custom_vjp` function's `nondiff_argnums` contains a tracer, it raises an error. The `clip_gradient` function above is a good example of not using `nondiff_argnums` for array arguments: its bounds `lo` and `hi` are ordinary inputs, with `None` cotangents.
+정수 dtype 인자 같은 배열 값 인자에는 `nondiff_argnums`를 **사용할 필요가 없습니다**. `nondiff_argnums`는 Python 호출 가능 객체나 문자열처럼 JAX 타입에 대응하지 않는(본질적으로 배열 타입에 대응하지 않는) 인자 값에만 사용해야 합니다. `custom_vjp` 함수의 `nondiff_argnums`가 가리키는 인자에 트레이서가 들어 있음을 JAX가 감지하면 오류를 발생시킵니다. 위의 `clip_gradient` 함수는 배열 인자에 `nondiff_argnums`를 사용하지 않는 좋은 예입니다. 경계인 `lo`와 `hi`는 일반 입력이고 코탄젠트는 `None`입니다.

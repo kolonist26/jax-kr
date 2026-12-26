@@ -13,40 +13,26 @@ kernelspec:
 ---
 
 (jax-301-vjp-objects)=
-# First-class VJPs
+# 일급 값으로서의 VJP
 
 <!--* freshness: { reviewed: '2026-07-16' } *-->
 
-The callable returned by `jax.vjp` is a *VJP object*, a first-class value.
-It's a pytree whose leaves are the residual values saved by the forward
-pass, so it can be passed into and out of compiled functions, serialized,
-or offloaded like any other data (or even saved as the residuals of a
-custom derivative rule, as in {ref}`jax-301-vjp-in-hiprim`), and its saved
-state can be inspected and edited. This page covers what that enables:
-splitting the forward and backward passes into separately compiled
-functions run on your own schedule, and excluding argument values (like
-weights) from the saved state with `saveable_args`, for example to re-gather
-sharded weights on the backward pass instead of saving them.
+`jax.vjp`가 반환하는 호출 가능 객체는 *VJP 객체*이며, 일급 값입니다. 순방향 패스가 저장한 잔차(residual) 값을 리프로 갖는 pytree이므로, 다른 데이터와 마찬가지로 컴파일된 함수에 전달하거나 함수에서 반환받을 수 있고, 직렬화하거나 오프로드할 수도 있습니다(심지어 {ref}`jax-301-vjp-in-hiprim`에서처럼 커스텀 미분 규칙의 잔차로 저장할 수도 있습니다). 저장된 상태를 들여다보고 수정하는 것도 가능합니다. 이 페이지에서는 이를 통해 할 수 있는 일을 다룹니다. 순방향 패스와 역방향 패스를 따로 컴파일된 함수로 나누어 원하는 일정에 맞춰 실행하는 방법, 그리고 `saveable_args`로 (가중치 같은) 인자 값을 저장되는 상태에서 제외하는 방법입니다. 후자는 예를 들어 샤딩된 가중치를 저장하는 대신 역방향 패스에서 다시 모을 때 사용합니다.
 
 ```{code-cell}
 import jax
 import jax.numpy as jnp
 from jax import grad, jit
 
-jax.config.update('jax_num_cpu_devices', 4)  # for the sharded example below
+jax.config.update('jax_num_cpu_devices', 4)  # 아래의 샤딩 예제에서 사용합니다
 ```
 
 (jax-301-fwd-bwd-split)=
-## Splitting the forward and backward passes
+## 순방향 패스와 역방향 패스 나누기
 
-`jax.grad` and `jax.vjp` package the forward and backward passes together:
-under a `jax.jit`, they compile into a single program. Usually that's what
-you want, but sometimes it's useful to run the forward and backward passes
-as *separate* compiled functions, say to interleave the forward and
-backward passes of different microbatches or pipeline stages on a schedule
-of your own, with each function compiled once and reused many times.
+`jax.grad`와 `jax.vjp`는 순방향 패스와 역방향 패스를 하나로 묶습니다. `jax.jit` 안에서는 두 패스가 하나의 프로그램으로 컴파일됩니다. 보통은 이것이 원하는 동작이지만, 순방향 패스와 역방향 패스를 *따로* 컴파일된 함수로 실행하는 편이 유용할 때도 있습니다. 예를 들어 서로 다른 마이크로배치나 파이프라인 단계의 순방향 패스와 역방향 패스를 직접 정한 일정에 따라 교차 실행하면서, 각 함수는 한 번만 컴파일해 여러 번 재사용하는 경우입니다.
 
-You can build this out of `jax.vjp` directly:
+이는 `jax.vjp`만으로 직접 만들 수 있습니다:
 
 ```{code-cell}
 def fwd_and_bwd(f):
@@ -57,15 +43,9 @@ def fwd_and_bwd(f):
   return jit(fwd), jit(bwd)
 ```
 
-This works because the callable returned by `jax.vjp` is itself a pytree:
-its leaves are the residual values saved by the forward pass, and its tree
-structure records the backward-pass computation. So it can be returned out
-of one jitted function and passed into another, like any other data.
-Notice that there's nothing specific to `f` in `bwd`: it only applies its
-argument.
+이것이 동작하는 이유는 `jax.vjp`가 반환하는 호출 가능 객체 자체가 pytree이기 때문입니다. 리프는 순방향 패스가 저장한 잔차 값이고, 트리 구조는 역방향 패스 계산을 기록합니다. 따라서 다른 데이터와 마찬가지로 JIT 컴파일된 한 함수에서 반환해 다른 함수에 전달할 수 있습니다. `bwd`에는 `f`에 특화된 내용이 전혀 없다는 점에 주목하세요. 그저 인자를 적용할 뿐입니다.
 
-Each of `fwd` and `bwd` compiles once, and we can call them however many
-times and in whatever order we like:
+`fwd`와 `bwd`는 각각 한 번씩만 컴파일되며, 원하는 횟수만큼 원하는 순서로 호출할 수 있습니다:
 
 ```{code-cell}
 def layer(W, x):
@@ -76,14 +56,14 @@ fwd, bwd = fwd_and_bwd(layer)
 W1, W2 = jnp.ones((3, 3)), 2. * jnp.ones((3, 3))
 x0 = jnp.ones((2, 3))
 
-# forward through two layers, then backward, on our own schedule:
+# 두 레이어를 순방향으로 거친 뒤, 역방향으로 돌아오는 과정을 직접 정한 일정대로 실행합니다:
 x1, res1 = fwd(W1, x0)
 x2, res2 = fwd(W2, x1)
 dW2, dx1 = bwd(res2, jnp.ones_like(x2))
 dW1, dx0 = bwd(res1, dx1)
 ```
 
-That computes the same gradients that an end-to-end `jax.grad` would:
+이 코드는 전체에 `jax.grad`를 적용했을 때와 같은 기울기를 계산합니다:
 
 ```{code-cell}
 def two_layers(W1, W2, x):
@@ -93,8 +73,7 @@ dW1_ref, dW2_ref = grad(two_layers, argnums=(0, 1))(W1, W2, x0)
 print(jnp.allclose(dW1, dW1_ref), jnp.allclose(dW2, dW2_ref))
 ```
 
-JAX also provides this pattern prepackaged as `jax.fwd_and_bwd`, with an
-`argnums` argument selecting which inputs to produce cotangents for:
+JAX는 이 패턴을 미리 만들어 둔 `jax.fwd_and_bwd`도 제공합니다. `argnums` 인자로 어떤 입력에 대한 코탄젠트를 만들지 선택합니다:
 
 ```{code-cell}
 fwd, bwd = jax.fwd_and_bwd(layer, argnums=(0, 1))
@@ -104,66 +83,40 @@ dW1, dx0 = bwd(residuals, jnp.ones_like(y))
 print(dW1.shape, dx0.shape)
 ```
 
-## What the VJP object saves
+## VJP 객체가 저장하는 것
 
-The VJP object exposes its saved state in three attributes: `args_res` holds
-argument values that the backward pass needs *verbatim*, arranged to mirror
-the arguments; `opaque_residuals` holds values computed during the forward
-pass; and `structured_residuals` is a third channel, described below. For
-`layer`, the backward pass of `x @ W` needs both `x` and `W` as they were:
+VJP 객체는 저장된 상태를 세 가지 속성으로 노출합니다. `args_res`는 역방향 패스에 *그대로* 필요한 인자 값을 인자의 구조에 맞춰 담고, `opaque_residuals`는 순방향 패스 중에 계산된 값을 담습니다. `structured_residuals`는 세 번째 채널로, 아래에서 설명합니다. `layer`의 경우 `x @ W`의 역방향 패스에는 `x`와 `W`가 모두 원래 값 그대로 필요합니다:
 
 ```{code-cell}
 y, f_vjp = jax.vjp(layer, W1, x0)
 print(f_vjp.args_res)
 ```
 
-(An argument the backward pass doesn't need would appear as a `NotNeeded()`
-sentinel instead.)
+(역방향 패스에 필요하지 않은 인자라면 그 자리에 `NotNeeded()` 센티널이 나타납니다.)
 
-So every VJP object in the pipeline example above carries a full copy of its
-layer's weights. If we're running many microbatches through the same layer
-before applying their backward passes, or serializing or offloading each
-VJP object, every one of them duplicates the weights, which are typically
-the biggest thing in the saved state and which we already have. Only the
-activations vary per microbatch.
+따라서 위의 파이프라인 예제에서 모든 VJP 객체는 해당 레이어 가중치의 전체 복사본을 갖고 있습니다. 역방향 패스를 적용하기 전에 같은 레이어에 많은 마이크로배치를 통과시키거나, 각 VJP 객체를 직렬화하거나 오프로드한다면, 객체마다 가중치가 중복됩니다. 가중치는 보통 저장된 상태에서 가장 큰 부분이고 이미 갖고 있는 값이기도 합니다. 마이크로배치마다 달라지는 것은 활성값뿐입니다.
 
-The third attribute, `structured_residuals`, holds residuals that keep a
-user-meaningful structure instead of being flattened into the opaque list.
-Custom derivative rules can save named pytrees of residuals there, and
-transformations carry them through with structure intact: `scan` stacks
-entries across iterations, `cond` records a tagged sum marking which branch
-ran, and `shard_map` stacks per-shard entries along a leading mesh axis. JAX
-can also deduplicate what's saved, storing a value that appears under several
-names just once (an optimization, not a guarantee). For typical programs
-`structured_residuals` is empty; populating it is up to hijax primitives'
-rules, covered in {ref}`jax-301-structured-residuals`.
+세 번째 속성인 `structured_residuals`는 불투명한 리스트로 평탄화되지 않고 사용자에게 의미 있는 구조를 유지하는 잔차를 담습니다. 커스텀 미분 규칙은 여기에 이름을 붙인 잔차 pytree를 저장할 수 있고, 변환은 그 구조를 유지한 채 전달합니다. `scan`은 반복마다의 항목을 쌓고, `cond`는 어느 분기가 실행되었는지 표시하는 태그된 합(tagged sum)을 기록하며, `shard_map`은 샤드별 항목을 앞쪽 메시 축을 따라 쌓습니다. JAX는 저장할 값의 중복을 제거하여, 여러 이름으로 나타나는 값을 한 번만 저장할 수도 있습니다(이는 최적화일 뿐 보장된 동작은 아닙니다). 일반적인 프로그램에서 `structured_residuals`는 비어 있습니다. 여기에 값을 채우는 것은 hijax 프리미티브 규칙의 몫이며, {ref}`jax-301-structured-residuals`에서 다룹니다.
 
 (jax-301-saveable-args)=
-## Marking arguments not saveable: `saveable_args`
+## 저장할 수 없는 인자로 표시하기: `saveable_args`
 
-The `saveable_args` argument to `jax.vjp` is a tuple-tree of bools (nested
-tuples with bool leaves), one entry per argument, defaulting to the single
-bool `True`, meaning everything is saveable. Where a `False` applies,
-argument values that would have been saved verbatim are instead replaced
-with `NotSaveable()` sentinels:
+`jax.vjp`의 `saveable_args` 인자는 bool로 이루어진 튜플 트리(bool을 리프로 갖는 중첩 튜플)이며, 인자마다 항목이 하나씩 있습니다. 기본값은 단일 bool인 `True`로, 모든 것을 저장할 수 있다는 뜻입니다. `False`가 적용되는 위치에서는 그대로 저장되었을 인자 값이 `NotSaveable()` 센티널로 대체됩니다:
 
 ```{code-cell}
 y, f_vjp = jax.vjp(layer, W1, x0, saveable_args=(False, True))
 print(f_vjp.args_res)
 ```
 
-`NotSaveable` is an empty pytree node, so flattening the VJP object (to
-serialize or offload it) includes no leaves for those arguments:
+`NotSaveable`은 빈 pytree 노드이므로, (직렬화하거나 오프로드하기 위해) VJP 객체를 평탄화하면 해당 인자에 대한 리프가 포함되지 않습니다:
 
 ```{code-cell}
-print(len(jax.tree.leaves(f_vjp)))  # 3, not 4: W1 isn't part of the saved state
+print(len(jax.tree.leaves(f_vjp)))  # 4가 아니라 3: W1은 저장된 상태에 포함되지 않습니다
 ```
 
-## Restoring before the backward pass
+## 역방향 패스 전에 복원하기
 
-Before the VJP function can be applied, the missing values must be restored.
-Calling without restoring them raises an error naming the arguments still
-needing restoration:
+VJP 함수를 적용하려면 먼저 빠진 값을 복원해야 합니다. 복원하지 않고 호출하면 아직 복원이 필요한 인자를 알려 주는 오류가 발생합니다:
 
 ```{code-cell}
 try:
@@ -172,17 +125,16 @@ except ValueError as e:
   print(e)
 ```
 
-Restore by assigning into `args_res`, or more functionally with `replace`:
+`args_res`에 대입하거나, 더 함수형에 가까운 방식으로 `replace`를 사용해 복원합니다:
 
 ```{code-cell}
 f_vjp.args_res[0] = W1
-# or: f_vjp = f_vjp.replace(args_res=[W1, f_vjp.args_res[1]])
+# 또는: f_vjp = f_vjp.replace(args_res=[W1, f_vjp.args_res[1]])
 dW1, dx0 = f_vjp(jnp.ones_like(y))
 print(dW1.shape, dx0.shape)
 ```
 
-Here's the pipeline example again, with the weights left out of the saved
-state and instead passed to the backward function directly:
+다음은 앞의 파이프라인 예제를 다시 작성한 것입니다. 이번에는 가중치를 저장된 상태에서 제외하고 역방향 함수에 직접 전달합니다:
 
 ```{code-cell}
 def fwd_light(W, x):
@@ -202,23 +154,11 @@ print(jnp.allclose(dW1, dW1_ref), jnp.allclose(dW2, dW2_ref))
 ```
 
 (jax-301-fsdp-vjp)=
-## Example: re-gathering sharded weights
+## 예제: 샤딩된 가중치 다시 모으기
 
-In fully sharded data parallelism (FSDP), each device stores only a shard of
-each weight matrix, and all-gathers the full matrix just before using it
-({ref}`jax-201-shard-map` builds this with `jax.remat`). Autodiff would
-ordinarily save the gathered weights for the backward pass, so every device
-would end up holding every full weight matrix after all. With
-`saveable_args`, a layer can instead save only its shard and re-gather on the
-backward pass.
+완전 샤딩 데이터 병렬화(fully sharded data parallelism, FSDP)에서는 각 장치가 가중치 행렬마다 샤드 하나만 저장하고, 사용하기 직전에 all-gather로 전체 행렬을 모읍니다({ref}`jax-201-shard-map`에서는 이를 `jax.remat`으로 구현합니다). 자동 미분은 보통 모은 가중치를 역방향 패스를 위해 저장하므로, 결국 모든 장치가 모든 가중치 행렬 전체를 보유하게 됩니다. `saveable_args`를 사용하면 레이어가 자신의 샤드만 저장하고 역방향 패스에서 다시 모으게 할 수 있습니다.
 
-Here's a decorator that does that for any layer function `layer(w, x)`,
-where `w` is an array or pytree of weights sharded along the leading axis
-over the mesh axis `'devices'`. It takes over the backward pass with
-`jax.custom_vjp` (see {doc}`custom-jvp-vjp`). The forward rule calls
-`jax.vjp` with the gathered weights marked not saveable. The backward rule
-re-gathers them, restores them into the VJP object, and reduce-scatters the
-weight gradient back into shards:
+다음은 임의의 레이어 함수 `layer(w, x)`에 대해 이 일을 하는 데코레이터입니다. 여기서 `w`는 메시 축 `'devices'`에 걸쳐 맨 앞 축을 따라 샤딩된 가중치 배열 또는 pytree입니다. 이 데코레이터는 `jax.custom_vjp`({doc}`custom-jvp-vjp` 참고)로 역방향 패스를 넘겨받습니다. 순방향 규칙은 모은 가중치를 저장할 수 없는 것으로 표시하고 `jax.vjp`를 호출합니다. 역방향 규칙은 가중치를 다시 모아 VJP 객체에 복원하고, 가중치 기울기를 reduce-scatter하여 다시 샤드로 나눕니다:
 
 ```{code-cell}
 jax.set_mesh(jax.make_mesh((4,), ('devices',)))
@@ -237,13 +177,13 @@ def fsdp(layer, prevent_cse=True):
 
   def f_fwd(w_frag, x):
     y, layer_vjp = jax.vjp(layer, gather(w_frag), x, saveable_args=(False, True))
-    return y, (layer_vjp, w_frag)  # save the shard, not the gathered weights
+    return y, (layer_vjp, w_frag)  # 모은 가중치가 아니라 샤드를 저장합니다
 
   def f_bwd(res, y_bar):
     layer_vjp, w_frag = res
     if prevent_cse:
       w_frag = jax.lax.optimization_barrier(w_frag)
-    layer_vjp.args_res[0] = gather(w_frag)  # re-gather
+    layer_vjp.args_res[0] = gather(w_frag)  # 다시 모읍니다
     w_bar, x_bar = layer_vjp(y_bar)
     return scatter(w_bar), x_bar
 
@@ -251,17 +191,9 @@ def fsdp(layer, prevent_cse=True):
   return f
 ```
 
-The {func}`~jax.lax.optimization_barrier` matters. The forward and backward
-passes here compile into one program, and without the barrier, XLA's
-common-subexpression elimination would notice that the backward pass's
-`gather(w_frag)` matches the forward pass's, and reuse the forward result
-instead. That keeps the gathered weights alive until the backward pass, the
-very thing we set out to avoid. (`jax.checkpoint` guards against the same
-problem with its `prevent_cse` option, hence the name here.)
+여기서 {func}`~jax.lax.optimization_barrier`는 중요한 역할을 합니다. 이 예제의 순방향 패스와 역방향 패스는 하나의 프로그램으로 컴파일됩니다. 배리어가 없으면 XLA의 공통 부분식 제거(common-subexpression elimination, CSE)가 역방향 패스의 `gather(w_frag)`가 순방향 패스의 것과 같다는 사실을 알아채고 순방향 결과를 재사용합니다. 그러면 모은 가중치가 역방향 패스까지 살아 있게 되는데, 이는 바로 피하려고 했던 일입니다. (`jax.checkpoint`는 `prevent_cse` 옵션으로 같은 문제를 막습니다. 여기서도 그 이름을 따왔습니다.)
 
-Let's try it on a small three-layer network, with the weights and the batch
-both sharded over four devices, and check the gradients against an unsharded
-reference:
+가중치와 배치를 모두 네 장치에 걸쳐 샤딩한 작은 3층 네트워크에 적용해 보고, 샤딩하지 않은 기준 구현과 기울기를 비교해 보겠습니다:
 
 ```{code-cell}
 def dense(W, x):
@@ -288,11 +220,10 @@ loss_fsdp = make_loss(fsdp(dense))
 grads = jax.jit(jax.grad(loss_fsdp))(Ws_sharded, xs_sharded)
 grads_ref = jax.jit(jax.grad(loss_ref))(Ws, xs)
 print(all(jnp.allclose(g, g_ref, atol=1e-5) for g, g_ref in zip(grads, grads_ref)))
-print(jax.typeof(grads[0]))  # sharded like the weights
+print(jax.typeof(grads[0]))  # 가중치와 똑같이 샤딩됨
 ```
 
-Counting all-gathers in the compiled gradient computation shows the barrier
-doing its job:
+컴파일된 기울기 계산에서 all-gather의 수를 세어 보면 배리어가 제 역할을 하고 있음을 알 수 있습니다:
 
 ```{code-cell}
 def count_all_gathers(loss, *args):
@@ -304,19 +235,11 @@ print(count_all_gathers(make_loss(fsdp(dense, prevent_cse=False)),
                         Ws_sharded, xs_sharded))
 ```
 
-With the barrier there are 5: one per layer on the forward pass, plus 2
-re-gathers on the backward pass. (The first layer's weights would be needed
-only for a gradient with respect to the input data, which isn't computed.)
-Without it, XLA merges the re-gathers into the forward all-gathers, leaving
-3, just as if the gathered weights had been saved.
+배리어가 있으면 5개입니다. 순방향 패스에서 레이어마다 하나씩, 그리고 역방향 패스에서 다시 모으는 것이 2개입니다. (첫 번째 레이어의 가중치는 입력 데이터에 대한 기울기를 구할 때만 필요한데, 여기서는 그 기울기를 계산하지 않습니다.) 배리어가 없으면 XLA가 다시 모으는 연산을 순방향의 all-gather에 병합하여 3개만 남으며, 이는 모은 가중치를 저장한 것과 다를 바 없습니다.
 
-## Details
+## 세부 사항
 
-`saveable_args` must form a tree prefix of the arguments, in a loose sense:
-containers are matched only by their number of children, so a tuple entry
-can line up with a dict argument, and a single bool broadcasts over a whole
-argument subtree (that's how the default `True` covers everything). When
-restoring, you can assign values with the original pytree structure:
+`saveable_args`는 느슨한 의미에서 인자의 트리 접두사(tree prefix)를 이루어야 합니다. 컨테이너는 자식의 수로만 대응시키므로 튜플 항목이 딕셔너리 인자와 대응할 수 있고, 단일 bool은 인자의 서브트리 전체에 브로드캐스트됩니다(기본값 `True`가 모든 것에 적용되는 원리입니다). 복원할 때는 원래 pytree 구조의 값을 대입하면 됩니다:
 
 ```{code-cell}
 def g(d):
@@ -324,23 +247,13 @@ def g(d):
 
 d = {'hi': jnp.ones((4, 5)), 'bye': jnp.ones((3, 4))}
 _, g_vjp = jax.vjp(g, d, saveable_args=((True, False),))
-g_vjp.args_res = [d]  # restore with the original dict
+g_vjp.args_res = [d]  # 원래 딕셔너리로 복원합니다
 d_grad, = g_vjp(jnp.ones((3, 5)))
 print(jax.tree.map(jnp.shape, d_grad))
 ```
 
-Three more details:
+세 가지 세부 사항이 더 있습니다:
 
-- Only argument values saved *verbatim* are affected. Residuals *computed*
-  from arguments are saved in `opaque_residuals` as usual, and
-  `saveable_args` never causes recomputation. For the save-versus-recompute
-  tradeoff, see {doc}`remat`.
-- Arguments the backward pass doesn't need stay `NotNeeded()` even when
-  marked `False`, so `args_res` shows exactly which values must be restored.
-- If you restore a value by *recomputing* it in the same compiled program as
-  the forward pass, as in the FSDP example above, apply
-  {func}`jax.lax.optimization_barrier` to the recomputation's inputs.
-  Otherwise XLA's common-subexpression elimination may reuse the forward
-  pass's copy instead, silently undoing the memory savings. Separately
-  compiled forward and backward functions, like `fwd_light` and `bwd_light`,
-  don't need this, since CSE doesn't act across programs.
+- *그대로* 저장되는 인자 값만 영향을 받습니다. 인자로부터 *계산된* 잔차는 평소처럼 `opaque_residuals`에 저장되며, `saveable_args`가 재계산을 일으키는 일은 없습니다. 저장과 재계산 사이의 트레이드오프는 {doc}`remat`을 참고하세요.
+- 역방향 패스에 필요하지 않은 인자는 `False`로 표시하더라도 `NotNeeded()`로 유지되므로, `args_res`를 보면 어떤 값을 복원해야 하는지 정확히 알 수 있습니다.
+- 위의 FSDP 예제처럼 순방향 패스와 같은 컴파일된 프로그램 안에서 값을 *재계산*하여 복원한다면, 재계산의 입력에 {func}`jax.lax.optimization_barrier`를 적용하세요. 그렇지 않으면 XLA의 공통 부분식 제거가 순방향 패스의 복사본을 재사용하여 메모리 절약 효과를 조용히 없앨 수 있습니다. `fwd_light`와 `bwd_light`처럼 순방향 함수와 역방향 함수를 따로 컴파일한 경우에는 CSE가 프로그램 경계를 넘어 작용하지 않으므로 이 조치가 필요 없습니다.
