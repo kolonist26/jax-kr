@@ -1,40 +1,35 @@
 (investigating-a-regression)=
-# Investigating a regression
+# 성능 저하 조사하기
 
 <!--* freshness: { reviewed: '2023-11-15' } *-->
 
-So you updated JAX and you hit a speed regression?
-You have a little bit of time and are ready to investigate this?
-Let's first make a JAX issue.
-But if you can pinpoint the commit that triggered the regression, it will really help us.
+JAX를 업데이트했더니 속도가 느려졌나요?
+시간이 조금 있어서 직접 조사해 볼 생각인가요?
+먼저 JAX 이슈를 만들어 주세요.
+성능 저하를 일으킨 커밋까지 정확히 찾아 준다면 큰 도움이 됩니다.
 
-This document explains how we identified the commit that caused a
-[15% performance regression](https://github.com/jax-ml/jax/issues/17686).
+이 문서에서는 [15%의 성능 저하](https://github.com/jax-ml/jax/issues/17686)를 일으킨 커밋을 어떻게 찾아냈는지 설명합니다.
 
-## Steps
+## 단계
 
-This can be done easily if the reproducer is quick enough. This is a brute
-force method and not a bisection, but if the reproducer is quick enough, it
-works well. This makes sure that you always test XLA and JAX commits
-that are compatible. It also limits XLA recompilation.
+재현 코드가 충분히 빠르게 실행된다면 어렵지 않게 할 수 있습니다. 이분 탐색이 아니라 무차별 대입 방식이지만, 재현 코드가 충분히 빠르다면 잘 동작합니다. 이 방식을 사용하면 항상 서로 호환되는 XLA와 JAX 커밋을 테스트하게 되고, XLA를 다시 컴파일하는 일도 줄어듭니다.
 
-Here is a suggested investigation strategy:
- 1. You can do a brute force test of nightly containers between the 2 releases.
- 2. Hourly recompilation while keeping XLA and JAX in sync.
- 3. Final verification: maybe a manual check of a few commits (or a git bisect).
+권장하는 조사 전략은 다음과 같습니다:
+ 1. 두 릴리스 사이의 나이틀리 컨테이너를 무차별 대입 방식으로 테스트합니다.
+ 2. XLA와 JAX의 동기화를 유지하면서 한 시간 단위로 다시 컴파일합니다.
+ 3. 최종 검증: 필요하면 커밋 몇 개를 수동으로 확인합니다(또는 git bisect를 사용합니다).
 
-## Nightly investigation
+## 나이틀리 단위 조사
 
-This can be done by using the [NVIDIA JAX-Toolbox nightly
-containers](https://github.com/NVIDIA/JAX-Toolbox).
+이 조사에는 [NVIDIA JAX-Toolbox 나이틀리 컨테이너](https://github.com/NVIDIA/JAX-Toolbox)를 사용할 수 있습니다.
 
-- Some days, bugs prevent the container from being built, or there are temporary regressions. Just discard those days.
-- So you should end up with a specific day or a few days where the regression happens.
-- To automate this, you need 2 python scripts:
-    - test_runner.sh: will start the containers and the test.
-    - test.sh: will install missing dependencies and run the test
+- 어떤 날은 버그 때문에 컨테이너가 빌드되지 않거나 일시적인 성능 저하가 있습니다. 그런 날은 그냥 제외하세요.
+- 그러면 성능 저하가 발생한 특정한 하루 또는 며칠로 범위가 좁혀집니다.
+- 이 과정을 자동화하려면 스크립트 2개가 필요합니다:
+    - test_runner.sh: 컨테이너와 테스트를 시작합니다.
+    - test.sh: 빠진 의존성을 설치하고 테스트를 실행합니다.
 
-Here are real example scripts used for the issue: https://github.com/jax-ml/jax/issues/17686
+다음은 이 이슈에 실제로 사용한 예제 스크립트입니다: https://github.com/jax-ml/jax/issues/17686
 - test_runner.sh:
 ```
   for m in 7 8 9; do
@@ -50,13 +45,12 @@ Here are real example scripts used for the issue: https://github.com/jax-ml/jax/
   git clone https://github.com/Autodesk/XLB
   cd XLB
   export PYTHONPATH=.
-  export CUDA_VISIBLE_DEVICES=0 # only 1 GPU is needed
+  export CUDA_VISIBLE_DEVICES=0 # GPU는 1개만 필요합니다
 
   python3 examples/performance/MLUPS3d.py 256 200
 ```
 
-Then you can grep each output to see when the regression happens:
-`grep MLUPS OUT*`. Here are the results we got:
+그런 다음 각 출력을 grep으로 검색해 성능 저하가 언제 발생했는지 확인합니다: `grep MLUPS OUT*`. 우리가 얻은 결과는 다음과 같습니다:
 
 ```
 OUT-07-06:MLUPS: 587.9240990200157
@@ -122,23 +116,15 @@ OUT-09-19:MLUPS: 536.6760131792959
 OUT-09-20:MLUPS: 536.7361260076634
 ```
 
-This found that 8-24 was good, but 8-26 was bad. On 8-25 there was
-another issue that prevented from getting results. So we need to
-investigate hourly between 8-24 and 8-26. There was a smaller slowdown
-earlier, lets ignore it for this example. It would be only another
-hourly investigation between those dates.
+이 결과에서 8월 24일은 정상이지만 8월 26일은 느려졌음을 알 수 있습니다. 8월 25일에는 다른 문제가 있어 결과를 얻지 못했습니다. 따라서 8월 24일과 8월 26일 사이를 한 시간 단위로 조사해야 합니다. 그보다 앞서 작은 속도 저하가 한 번 더 있었지만, 이 예제에서는 무시하겠습니다. 그 날짜 사이도 같은 방식으로 한 시간 단위로 조사하면 됩니다.
 
-## Hourly investigation
+## 한 시간 단위 조사
 
-This does a checkout of JAX and XLA at each hour between the 2 dates,
-rebuilds everything and runs the test.  The scripts are structured
-differently. We start the working container and keep it. Then inside
-it, we only trigger incremental XLA builds except for the first
-build. So it is much faster after the first iteration.
+이 단계에서는 두 날짜 사이의 매시간에 해당하는 JAX와 XLA를 체크아웃해 모두 다시 빌드하고 테스트를 실행합니다. 스크립트의 구조는 앞의 것과 다릅니다. 정상 동작하는 컨테이너를 시작한 뒤 계속 유지하고, 그 안에서 첫 빌드를 제외하고는 XLA 증분 빌드만 수행합니다. 그래서 첫 번째 반복 이후에는 훨씬 빠릅니다.
 
 - test_runner2.sh:
 ```
-  # Execute this script inside the container:
+  # 다음 컨테이너 안에서 이 스크립트를 실행하세요:
   # docker run -v $PWD:/dir --gpus=all ghcr.io/nvidia/jax:nightly-2023-08-24 /bin/bash
   cd /opt/xla-source
   git remote update
@@ -168,27 +154,23 @@ build. So it is much faster after the first iteration.
   git show -q
 
   rm /opt/jax-source/dist/jax*.whl
-  build-jax.sh # The script is in the nightly container
+  build-jax.sh # 이 스크립트는 나이틀리 컨테이너에 들어 있습니다
 
   export PYTHONPATH=.
-  export CUDA_VISIBLE_DEVICES=0 # only 1 GPU is needed
+  export CUDA_VISIBLE_DEVICES=0 # GPU는 1개만 필요합니다
 
   python3 examples/performance/MLUPS3d.py 256 200
 ```
 
-Now, you can execute the grep command on the new output files to see
-which hours the issue appeared between.
+이제 새 출력 파일에 grep 명령을 실행하면 문제가 몇 시와 몇 시 사이에 나타났는지 알 수 있습니다.
 
-## Final verification
+## 최종 검증
 
 
-With this, you need to check the JAX and XLA history between those hours. Maybe there are a few commits to test. You can use git bisect if you want to be fancy.
+이제 그 시간 사이의 JAX와 XLA 커밋 기록을 확인해야 합니다. 테스트할 커밋이 몇 개 있을 것입니다. 더 멋지게 하고 싶다면 git bisect를 사용해도 됩니다.
 
-## Can this be improved?
+## 더 개선할 수 있을까요?
 
-Yes! If it was a crash regression, being able to do a bisect would be
-useful. But it would be more complicated. If someone want to
-contribute such instructions, please submit a PR ;)
+네! 크래시가 발생하는 회귀라면 이분 탐색을 할 수 있는 편이 유용할 것입니다. 하지만 더 복잡해집니다. 그런 방법을 문서로 기여하고 싶다면 PR을 보내 주세요 ;)
 
-For speed regressions, a bisect can hide some information. We wouldn't
-see as easily that there were two regressions here.
+속도 저하의 경우에는 이분 탐색이 일부 정보를 가릴 수 있습니다. 이분 탐색을 했다면 여기서 성능 저하가 두 번 있었다는 사실을 이렇게 쉽게 알아채지 못했을 것입니다.

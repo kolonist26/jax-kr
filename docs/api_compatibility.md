@@ -1,36 +1,23 @@
 (api-compatibility)=
 
-# API compatibility
+# API 호환성
 
 <!--* freshness: { reviewed: '2023-07-18' } *-->
 
-JAX is constantly evolving, and we want to be able to make improvements to its
-APIs. That said, we want to minimize churn for the JAX user community, and we
-try to make breaking changes rarely.
+JAX는 끊임없이 발전하고 있으며, 앞으로도 API를 계속 개선하고자 합니다. 다만 JAX 사용자 커뮤니티가 겪는 혼란을 최소화하기 위해, 호환성을 깨는 변경은 드물게 하려고 노력합니다.
 
-## JAX Versioning
-JAX uses [Effort-based versioning](https://jacobtomlinson.dev/effver/) (see
-{ref}`jep-effver`), and is currently in the Zero version phase.
-This means that for version `0.X.Y`, incrementing `Y` will introduce minor
-breaking changes, and incrementing `X` will introduce major breaking changes.
+## JAX 버전 관리
+JAX는 [노력 기반 버전 관리(Effort-based versioning)](https://jacobtomlinson.dev/effver/)를 사용하며({ref}`jep-effver` 참고), 현재 Zero 버전 단계에 있습니다. 즉 버전 `0.X.Y`에서 `Y`가 올라가면 호환성을 깨는 작은 변경이, `X`가 올라가면 호환성을 깨는 큰 변경이 포함됩니다.
 
-For any breaking change, JAX currently follows a 3 month deprecation policy.
-When an incompatible change is made to an API, we will make our best effort
-to obey the following procedure:
-* the change will be announced in `CHANGELOG.md` and in the doc string for the
-  deprecated API, and the old API will issue a `DeprecationWarning`.
-* three months after the `jax` release that deprecated an API, we may remove the
-  deprecated API at any time. Note that three months is a *lower* bound, and is
-  intentionally chosen to be faster than that of many more mature projects. In
-  practice, deprecations may take considerably longer, particularly if there are
-  many users of a feature. If a three month deprecation period becomes
-  problematic, please raise this with us.
+호환성을 깨는 모든 변경에 대해 JAX는 현재 3개월 지원 중단 정책을 따릅니다. API에 호환되지 않는 변경이 생기면 다음 절차를 지키기 위해 최선을 다합니다:
+* 변경 사항을 `CHANGELOG.md`와 지원 중단 예정 API의 docstring에 공지하고, 이전 API는 `DeprecationWarning`을 발생시킵니다.
+* API를 지원 중단 예정으로 지정한 `jax` 릴리스로부터 3개월이 지나면 언제든지 해당 API를 제거할 수 있습니다. 3개월은 *하한*이며, 더 성숙한 많은 프로젝트보다 의도적으로 짧게 정한 기간입니다. 실제로는 훨씬 오래 걸릴 수 있으며, 특히 해당 기능의 사용자가 많다면 더욱 그렇습니다. 3개월의 지원 중단 기간이 문제가 된다면 알려 주세요.
 
-We reserve the right to change this policy at any time.
+이 정책은 언제든지 변경될 수 있습니다.
 
-## What is covered?
+## 적용 대상
 
-Only public JAX APIs are covered, which includes the following modules:
+이 정책은 공개 JAX API에만 적용되며, 다음 모듈이 포함됩니다:
 
 * `jax`
 * `jax.dlpack`
@@ -40,81 +27,49 @@ Only public JAX APIs are covered, which includes the following modules:
 * `jax.numpy`
 * `jax.ops`
 * `jax.profiler`
-* `jax.random` (see [details below](#numerics-and-randomness))
+* `jax.random` ([아래 세부 사항](#수치-특성과-무작위성) 참고)
 * `jax.scipy`
 * `jax.tree`
 * `jax.tree_util`
 * `jax.test_util`
 
-Not everything in these modules is intended to be public, and over time, we
-are working to separate public and private APIs. Public APIs are documented
-in the JAX documentation.
-Additionally, our goal is that all non-public APIs should have names
-prefixed with underscores, although we do not entirely comply with this yet.
+이 모듈에 있는 모든 것이 공개용은 아니며, 시간을 두고 공개 API와 비공개 API를 분리하는 작업을 진행하고 있습니다. 공개 API는 JAX 문서에 설명되어 있습니다. 또한 모든 비공개 API의 이름 앞에 밑줄을 붙이는 것이 목표이지만, 아직 완전히 지켜지지는 않습니다.
 
-## What is not covered?
+## 적용되지 않는 대상
 
-### Explicitly private APIs
-Any API or import path prefixed with an underscore is explicitly private,
-and may change without warning between JAX releases. We are working to move
-all private APIs into `jax._src` to make these expectations more clear.
+### 명시적으로 비공개인 API
+밑줄로 시작하는 API나 import 경로는 명시적으로 비공개이며, JAX 릴리스 사이에 예고 없이 바뀔 수 있습니다. 이를 더 명확히 하기 위해 모든 비공개 API를 `jax._src`로 옮기는 작업을 진행하고 있습니다.
 
 ### jaxlib
-Any import path in the `jaxlib` package is considered private, and may change
-without warning between releases. Some APIs defined in `jaxlib` have public
-aliases in the `jax` package.
+`jaxlib` 패키지의 모든 import 경로는 비공개로 간주하며, 릴리스 사이에 예고 없이 바뀔 수 있습니다. `jaxlib`에 정의된 일부 API는 `jax` 패키지에 공개 별칭이 있습니다.
 
-### Legacy internal APIs
-In addition, there are several legacy modules that currently expose some
-private APIs without an underscore, including:
+### 레거시 내부 API
+이 밖에도 현재 일부 비공개 API를 밑줄 없이 노출하는 레거시 모듈이 몇 가지 있습니다:
 
 - `jax.core`
 - `jax.interpreters`
 - `jax.lib`
 - `jax.util`
 
-We are actively working on deprecating these modules and the APIs they contain.
-In most cases, such deprecations will follow the 3 month deprecation period,
-but this may not always be possible. If you use any such APIs, please expect
-them to be deprecated soon, and seek alternatives.
+이 모듈과 여기에 포함된 API의 지원을 중단하는 작업이 활발히 진행 중입니다. 대부분은 3개월의 지원 중단 기간을 따르겠지만, 항상 그럴 수 있는 것은 아닙니다. 이러한 API를 사용하고 있다면 곧 지원이 중단될 것으로 예상하고 대안을 찾아보세요.
 
-### Experimental and example libraries
-The following modules include code for experimental or demonstration purposes,
-and API may change between releases without warning:
+### 실험적 라이브러리와 예제 라이브러리
+다음 모듈에는 실험이나 시연을 위한 코드가 포함되어 있으며, 릴리스 사이에 API가 예고 없이 바뀔 수 있습니다:
 
 * `jax.experimental`
 * `jax.example_libraries`
 
-We understand that some users depend on `jax.experimental`, and so in most cases
-we follow the 3 month deprecation period for changes, but this may not always be
-possible.
+`jax.experimental`에 의존하는 사용자가 있다는 점을 알고 있으므로 대부분의 경우 변경 시 3개월의 지원 중단 기간을 따르지만, 항상 그럴 수 있는 것은 아닙니다.
 
 ### JAX extend
-The {mod}`jax.extend` module includes semi-public JAX internal APIs that are
-meant for use by downstream projects, but do not have the same stability
-guarantees of the main JAX package. If you have code that uses `jax.extend`,
-we would strongly recommend CI tests against JAX's nightly releases, so as to
-catch potential changes before they are released.
+{mod}`jax.extend` 모듈에는 다운스트림 프로젝트에서 사용하도록 만든 준공개 JAX 내부 API가 들어 있으며, 주요 JAX 패키지와 같은 수준의 안정성은 보장하지 않습니다. `jax.extend`를 사용하는 코드가 있다면, 변경 사항이 릴리스되기 전에 미리 발견할 수 있도록 JAX 나이틀리 릴리스를 대상으로 CI 테스트를 실행하기를 강력히 권장합니다.
 
-For details on `jax.extend`, see the [`jax.extend` module documentation](https://docs.jax.dev/en/latest/jax.extend.html), or the design document, {ref}`jax-extend-jep`.
+`jax.extend`에 대한 자세한 내용은 [`jax.extend` 모듈 문서](https://docs.jax.dev/en/latest/jax.extend.html)나 설계 문서 {ref}`jax-extend-jep`을 참고하세요.
 
-## Numerics and randomness
+## 수치 특성과 무작위성
 
-The *exact* values of numerical operations are not guaranteed to be
-stable across JAX releases. In fact, exact numerics are not
-necessarily stable at a given JAX version, across accelerator
-platforms, within or without `jax.jit`, and more.
+수치 연산의 *정확한* 값이 JAX 릴리스 간에 안정적으로 유지된다고 보장하지는 않습니다. 실제로 JAX 버전이 같더라도 가속기 플랫폼이나 `jax.jit` 사용 여부 등에 따라 정확한 수치가 달라질 수 있습니다.
 
-For a fixed PRNG key input, the outputs of pseudorandom functions in
-`jax.random` may vary across JAX versions. The compatibility policy
-applies only to the output *distribution*. For example, the expression
-`jax.random.gumbel(jax.random.key(72))` may return a different value
-across JAX releases, but `jax.random.gumbel` will remain a
-pseudorandom generator for the Gumbel distribution.
+PRNG 키 입력이 고정되어 있더라도, `jax.random`에 있는 의사 난수 함수의 출력은 JAX 버전에 따라 달라질 수 있습니다. 호환성 정책은 출력의 *분포*에만 적용됩니다. 예를 들어 표현식 `jax.random.gumbel(jax.random.key(72))`는 JAX 릴리스마다 다른 값을 반환할 수 있지만, `jax.random.gumbel`이 검벨(Gumbel) 분포의 의사 난수 생성기라는 점은 변하지 않습니다.
 
-We try to make such changes to pseudorandom values infrequently. When
-they happen, the changes are announced in the changelog, but do not
-follow a deprecation cycle. In some situations, JAX might expose a
-transient configuration flag that reverts the new behavior, to help
-users diagnose and update affected code. Such flags will last a
-deprecation window's amount of time.
+의사 난수 값을 바꾸는 이러한 변경은 자주 하지 않으려고 노력합니다. 변경이 있으면 변경 로그에 공지하지만, 지원 중단 절차를 따르지는 않습니다. 경우에 따라 사용자가 영향을 받는 코드를 진단하고 업데이트할 수 있도록, 새로운 동작을 되돌리는 임시 설정 플래그를 제공할 수도 있습니다. 이러한 플래그는 지원 중단 기간만큼 유지됩니다.

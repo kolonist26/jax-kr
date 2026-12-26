@@ -1,39 +1,33 @@
 (version-support-policy)=
-# Python and NumPy version support policy
+# Python 및 NumPy 버전 지원 정책
 
 <!--* freshness: { reviewed: '2024-05-02' } *-->
 
-For NumPy and SciPy version support, JAX follows the Python scientific community's
-[SPEC 0](https://scientific-python.org/specs/spec-0000/).
+NumPy와 SciPy 버전 지원에 대해 JAX는 Python 과학 커뮤니티의 [SPEC 0](https://scientific-python.org/specs/spec-0000/)을 따릅니다.
 
-For Python version support, we have heard from users that a 36-month support window can
-be too short, for example due to the delays in propagation of new CPython releases
-to Linux vendor releases. For this reason JAX supports Python versions for at least
-nine months longer than SPEC-0 recommends.
+Python 버전 지원과 관련해서는, 새로운 CPython 릴리스가 Linux 배포판에 반영되기까지 걸리는 시간 등의 이유로 36개월의 지원 기간이 너무 짧을 수 있다는 의견을 사용자들로부터 들었습니다. 그래서 JAX는 SPEC 0의 권장 기간보다 최소 9개월 더 길게 Python 버전을 지원합니다.
 
-This means we support at least:
+즉 최소한 다음을 지원합니다:
 
-* All Python feature releases in the 45 months prior to each JAX release. For example:
+* 각 JAX 릴리스 이전 45개월 동안 나온 모든 Python 기능 릴리스. 예를 들면 다음과 같습니다:
 
-  * **Python 3.12** was released October 2023, and will be supported in new JAX releases at least until **July 2027**.
-  * **Python 3.13** was released October 2024, and will be supported in new JAX releases at least until **July 2028**.
-  * **Python 3.14** was released October 2025, and will be supported in new JAX releases at least until **July 2029**.
-  * **Python 3.15** will be released October 2026, and will be supported in new JAX releases at least until **July 2030**.
+  * **Python 3.12**는 2023년 10월에 릴리스되었으며, 최소 **2027년 7월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **Python 3.13**은 2024년 10월에 릴리스되었으며, 최소 **2028년 7월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **Python 3.14**는 2025년 10월에 릴리스되었으며, 최소 **2029년 7월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **Python 3.15**는 2026년 10월에 릴리스될 예정이며, 최소 **2030년 7월**까지 새로운 JAX 릴리스에서 지원됩니다.
 
-* All NumPy feature releases in the 24 months prior to each JAX release. For example:
+* 각 JAX 릴리스 이전 24개월 동안 나온 모든 NumPy 기능 릴리스. 예를 들면 다음과 같습니다:
 
-  * **NumPy 2.2** was released December 2024, and will be supported in new JAX releases at least until **December 2026**.
-  * **NumPy 2.3** was released June 2025, and will be supported in new JAX releases at least until **June 2027**.
-  * **NumPy 2.4** was released December 2025, and will be supported in new JAX releases at least until **December 2027**.
-  * **NumPy 2.5** was released June 2026, and will be supported in new JAX releases at least until **June 2028**.
+  * **NumPy 2.2**는 2024년 12월에 릴리스되었으며, 최소 **2026년 12월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **NumPy 2.3**은 2025년 6월에 릴리스되었으며, 최소 **2027년 6월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **NumPy 2.4**는 2025년 12월에 릴리스되었으며, 최소 **2027년 12월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **NumPy 2.5**는 2026년 6월에 릴리스되었으며, 최소 **2028년 6월**까지 새로운 JAX 릴리스에서 지원됩니다.
 
-* All SciPy feature releases in the 24 months prior to each JAX release. For example:
+* 각 JAX 릴리스 이전 24개월 동안 나온 모든 SciPy 기능 릴리스. 예를 들면 다음과 같습니다:
 
-  * **SciPy 1.15** was released January 2025, and will be supported in new JAX releases at least until **January 2027**.
-  * **SciPy 1.16** was released June 2025, and will be supported in new JAX releases at least until **June 2027**.
-  * **SciPy 1.17** was released January 2026, and will be supported in new JAX releases at least until **January 2028**.
-  * **SciPy 1.18** was released June 2026, and will be supported in new JAX releases at least until **June 2028**.
+  * **SciPy 1.15**는 2025년 1월에 릴리스되었으며, 최소 **2027년 1월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **SciPy 1.16**은 2025년 6월에 릴리스되었으며, 최소 **2027년 6월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **SciPy 1.17**은 2026년 1월에 릴리스되었으며, 최소 **2028년 1월**까지 새로운 JAX 릴리스에서 지원됩니다.
+  * **SciPy 1.18**은 2026년 6월에 릴리스되었으며, 최소 **2028년 6월**까지 새로운 JAX 릴리스에서 지원됩니다.
 
-JAX releases may support older versions of Python, NumPy, and SciPy than strictly required
-by this policy, but support for older versions may be dropped at any time beyond the listed
-dates.
+JAX 릴리스는 이 정책이 엄격히 요구하는 것보다 오래된 버전의 Python, NumPy, SciPy를 지원할 수도 있지만, 위에 나열된 날짜가 지나면 이전 버전에 대한 지원은 언제든지 중단될 수 있습니다.
