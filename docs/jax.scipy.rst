@@ -1,6 +1,16 @@
 ``jax.scipy`` module
 ====================
 
+jax.scipy.cluster
+-----------------
+
+.. automodule:: jax.scipy.cluster.vq
+
+.. autosummary::
+   :toctree: _autosummary
+
+   vq
+
 jax.scipy.fft
 -------------
 
@@ -24,6 +34,17 @@ jax.scipy.integrate
 
    trapezoid
 
+jax.scipy.interpolate
+---------------------
+
+.. automodule:: jax.scipy.interpolate
+
+.. autosummary::
+  :toctree: _autosummary
+
+   RegularGridInterpolator
+
+
 jax.scipy.linalg
 ----------------
 
@@ -36,22 +57,38 @@ jax.scipy.linalg
    cho_factor
    cho_solve
    cholesky
+   circulant
+   companion
+   convolution_matrix
    det
+   dft
    eigh
    eigh_tridiagonal
    expm
    expm_frechet
+   fiedler
+   fiedler_companion
    funm
+   hadamard
+   helmert
    hessenberg
+   hankel
+   hilbert
    inv
+   invhilbert
+   invpascal
+   leslie
    lu
    lu_factor
    lu_solve
+   pascal
    polar
    qr
+   qr_multiply
    rsf2csf
    schur
    solve
+   solve_sylvester
    solve_triangular
    sqrtm
    svd
@@ -92,6 +129,7 @@ jax.scipy.signal
    correlate
    correlate2d
    csd
+   detrend
    istft
    stft
    welch
@@ -130,43 +168,74 @@ jax.scipy.special
    bernoulli
    beta
    betainc
+   betaincinv
    betaln
+   boxcox
+   boxcox1p
+   comb
+   cosm1
+   dawsn
    digamma
    entr
    erf
    erfc
+   erfcinv
+   erfcx
    erfinv
    exp1
    expi
    expit
    expn
    factorial
+   fresnel
    gamma
    gammainc
    gammaincc
+   gammainccinv
+   gammaincinv
    gammaln
+   gammasgn
    hyp1f1
-   i0
-   i0e
-   i1
-   i1e
+   hyp2f1
+   kl_div
    log_ndtr
+   log_softmax
    logit
+   loggamma
    logsumexp
    lpmn
    lpmn_values
    multigammaln
    ndtr
    ndtri
+   ndtri_exp
+   owens_t
    poch
    polygamma
+   rel_entr
+   sici
+   softmax
    spence
-   sph_harm
+   sph_harm_y
+   wofz
    xlog1py
    xlogy
    zeta
-   kl_div
-   rel_entr
+
+Bessel functions
+~~~~~~~~~~~~~~~~
+
+.. autosummary::
+  :toctree: _autosummary
+
+   i0
+   i0e
+   i1
+   i1e
+   iv
+   jn
+   kn
+   yn
 
 
 jax.scipy.stats
@@ -276,6 +345,11 @@ jax.scipy.stats.expon
 
    logpdf
    pdf
+   logcdf
+   cdf
+   logsf
+   sf
+   ppf
 
 jax.scipy.stats.gamma
 ~~~~~~~~~~~~~~~~~~~~~
@@ -289,6 +363,34 @@ jax.scipy.stats.gamma
    logcdf
    sf
    logsf
+
+jax.scipy.stats.gumbel_l
+~~~~~~~~~~~~~~~~~~~~~~~~
+.. automodule:: jax.scipy.stats.gumbel_l
+.. autosummary::
+  :toctree: _autosummary
+
+   logpdf
+   pdf
+   cdf
+   logcdf
+   sf
+   logsf
+   ppf
+
+jax.scipy.stats.gumbel_r
+~~~~~~~~~~~~~~~~~~~~~~~~
+.. automodule:: jax.scipy.stats.gumbel_r
+.. autosummary::
+  :toctree: _autosummary
+
+   logpdf
+   pdf
+   cdf
+   logcdf
+   sf
+   logsf
+   ppf
 
 jax.scipy.stats.gennorm
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -382,8 +484,13 @@ jax.scipy.stats.pareto
 .. autosummary::
   :toctree: _autosummary
 
+   logcdf
    logpdf
+   logsf
+   cdf
    pdf
+   ppf
+   sf
 
 jax.scipy.stats.poisson
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -393,6 +500,8 @@ jax.scipy.stats.poisson
 
    logpmf
    pmf
+   cdf
+   entropy
 
 jax.scipy.stats.t
 ~~~~~~~~~~~~~~~~~
@@ -410,10 +519,12 @@ jax.scipy.stats.truncnorm
   :toctree: _autosummary
 
    cdf
+   isf
    logcdf
    logpdf
    logsf
    pdf
+   ppf
    sf
 
 jax.scipy.stats.uniform
