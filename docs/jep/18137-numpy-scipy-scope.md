@@ -1,345 +1,159 @@
-# JEP 18137: Scope of JAX NumPy & SciPy Wrappers
+# JEP 18137: JAX NumPy 및 SciPy 래퍼의 범위
 
 *Jake VanderPlas*
 
-*October 2023*
+*2023년 10월*
 
-Until now, the intended scope of {mod}`jax.numpy` and {mod}`jax.scipy` has been relatively
-ill-defined. This document proposes a well-defined scope for these packages to better guide
-and evaluate future contributions, and to motivate the removal of some out-of-scope code.
+지금까지 {mod}`jax.numpy`와 {mod}`jax.scipy`가 의도하는 범위는 비교적 불분명했습니다. 이 문서에서는 향후 기여를 더 잘 안내하고 평가하기 위해, 그리고 범위를 벗어난 일부 코드를 제거하는 근거를 마련하기 위해 이 패키지들의 범위를 명확히 정의할 것을 제안합니다.
 
-## Background
-From the beginning, JAX has aimed to provide a NumPy-like API for executing code in XLA,
-and a big part of the project’s development has been building out the {mod}`jax.numpy` and
-{mod}`jax.scipy` namespaces as JAX-based implementations of NumPy and SciPy APIs. There has always
-been an implicit understanding that some parts of {mod}`numpy` and {mod}`scipy` are out-of-scope
-for JAX, but this scope has not been well defined. This can lead to confusion and frustration
-for contributors, because there’s no clear answer to whether potential {mod}`jax.numpy` and
-{mod}`jax.scipy` contributions will be accepted into JAX.
+## 배경
+JAX는 처음부터 XLA에서 코드를 실행하기 위한 NumPy와 유사한 API를 제공하는 것을 목표로 했으며, 프로젝트 개발의 큰 부분은 {mod}`jax.numpy`와 {mod}`jax.scipy` 네임스페이스를 NumPy와 SciPy API의 JAX 기반 구현으로 채워 나가는 일이었습니다. {mod}`numpy`와 {mod}`scipy`의 일부가 JAX의 범위를 벗어난다는 암묵적인 이해는 늘 있었지만, 그 범위가 명확히 정의된 적은 없습니다. {mod}`jax.numpy`와 {mod}`jax.scipy`에 대한 기여가 JAX에 받아들여질지에 대한 분명한 답이 없으므로, 기여자들은 혼란과 답답함을 느낄 수 있습니다.
 
-## Why Limit the Scope?
-To avoid leaving this unsaid, we should be explicit: it is a fact that any code included
-in a project like JAX incurs a small but nonzero ongoing maintenance burden for the developers.
-The success of a project over time directly relates to the ability of maintainers to continue
-this maintenance for the sum of all the project’s parts: documenting functionality, responding
-to questions, fixing bugs, etc. For long-term success and sustainability of any software tool,
-it’s vital that maintainers carefully weigh whether any particular contribution will be a net
-positive for the project given its goals and resources.
+## 왜 범위를 제한할까요?
+말하지 않고 넘어가는 일이 없도록 분명히 밝혀 두겠습니다. JAX 같은 프로젝트에 포함되는 모든 코드는 작지만 0은 아닌 지속적인 유지보수 부담을 개발자에게 지웁니다. 장기적으로 프로젝트의 성공은 유지보수 담당자가 프로젝트의 모든 부분에 대해 이러한 유지보수(기능 문서화, 질문에 대한 응답, 버그 수정 등)를 계속할 수 있는지와 직결됩니다. 어떤 소프트웨어 도구든 장기적으로 성공하고 지속되려면, 프로젝트의 목표와 자원을 고려할 때 특정 기여가 프로젝트에 순이익이 될지를 유지보수 담당자가 신중하게 따져 보는 것이 필수적입니다.
 
-## Evaluation Rubric
-This document proposes a rubric of six axes along which the scope of any particular {mod}`numpy`
-or {mod}`scipy` API can be judged for inclusion into JAX. An API which is strong along all axes
-is an excellent candidate for inclusion in the JAX package; a strong weakness along *any* of
-the six axes is a good argument against inclusion in JAX.
+## 평가 기준
+이 문서에서는 특정 {mod}`numpy` 또는 {mod}`scipy` API를 JAX에 포함할지 판단하는 데 쓸 수 있는 여섯 개의 축으로 이루어진 평가 기준을 제안합니다. 모든 축에서 강점을 보이는 API는 JAX 패키지에 포함하기에 아주 좋은 후보입니다. 여섯 축 중 *어느* 하나에서라도 큰 약점이 있다면 JAX에 포함하지 말아야 할 타당한 이유가 됩니다.
 
-### Axis 1: XLA alignment
-The first axis we consider is the degree to which the proposed API aligns with native XLA
-operations. For example, {func}`jax.numpy.exp` is a function that more-or-less directly mirrors
-`jax.lax.exp`. A large number of functions in  {mod}`numpy`, {mod}`scipy.special`,  {mod}`numpy.linalg`,
-`scipy.linalg`, and others meet this criteria: such functions pass the XLA-alignment check
-when considering their inclusion into JAX.
+### 축 1: XLA와의 부합성
+첫 번째로 고려하는 축은 제안된 API가 네이티브 XLA 연산과 얼마나 부합하는지입니다. 예를 들어 {func}`jax.numpy.exp`는 `jax.lax.exp`를 거의 그대로 반영하는 함수입니다. {mod}`numpy`, {mod}`scipy.special`, {mod}`numpy.linalg`, `scipy.linalg` 등에 있는 많은 함수가 이 기준을 충족합니다. 이런 함수는 JAX에 포함할지 검토할 때 XLA 부합성 검사를 통과합니다.
 
-On the other end, there are functions like  {func}`numpy.unique`, which do not directly correspond
-to any XLA operation, and in some cases are fundamentally incompatible with JAX’s current
-computational model, which requires statically-shaped arrays (e.g. `unique` returns a
-value-dependent dynamic array shape). Such functions do not pass the XLA alignment check
-when considering their inclusion into JAX.
+반대쪽 끝에는 {func}`numpy.unique` 같은 함수가 있습니다. 이런 함수는 어떤 XLA 연산과도 직접 대응하지 않으며, 정적 형태(shape)의 배열을 요구하는 JAX의 현재 계산 모델과 근본적으로 호환되지 않는 경우도 있습니다(예를 들어 `unique`는 값에 따라 달라지는 동적 형태의 배열을 반환합니다). 이런 함수는 JAX에 포함할지 검토할 때 XLA 부합성 검사를 통과하지 못합니다.
 
-We also consider as part of this axis the need for pure function semantics. For example,
- {mod}`numpy.random` is built on an implicitly-updated state-based RNG, which is fundamentally
-incompatible with JAX’s computational model built on XLA.
+순수 함수 의미론이 필요한지도 이 축의 일부로 고려합니다. 예를 들어 {mod}`numpy.random`은 암묵적으로 갱신되는 상태 기반 RNG를 바탕으로 만들어졌으며, 이는 XLA 위에 구축된 JAX의 계산 모델과 근본적으로 호환되지 않습니다.
 
-### Axis 2: Array API Alignment
-The second axis we consider focuses on the
-[Python Array API Standard](https://data-apis.org/array-api/2022.12/): this is in some
-senses a community-driven outline of which array operations are central to array-oriented
-programming across a wide range of user communities. If an API in  {mod}`numpy` or {mod}`scipy` is
-listed within the Array API standard, it is a strong signal that JAX should include it.
-Using the example from above, the Array API standard includes several variants of
- {func}`numpy.unique` (`unique_all`, `unique_counts`, `unique_inverse`, `unique_values`) which
-suggests that, despite the function not being precisely aligned with XLA, it is important
-enough to the Python user community that JAX should perhaps implement it.
+### 축 2: Array API와의 부합성
+두 번째로 고려하는 축은 [Python Array API 표준](https://data-apis.org/array-api/2022.12/)에 초점을 맞춥니다. 이 표준은 어떤 의미에서는 다양한 사용자 커뮤니티에 걸쳐 배열 지향 프로그래밍의 중심이 되는 배열 연산이 무엇인지를 커뮤니티 주도로 정리한 것입니다. {mod}`numpy`나 {mod}`scipy`의 API가 Array API 표준에 들어 있다면, 이는 JAX가 그 API를 포함해야 한다는 강력한 신호입니다. 위의 예를 다시 들면, Array API 표준에는 {func}`numpy.unique`의 여러 변형(`unique_all`, `unique_counts`, `unique_inverse`, `unique_values`)이 들어 있습니다. 이는 해당 함수가 XLA와 정확히 부합하지는 않더라도, JAX가 구현해야 할 수도 있을 만큼 Python 사용자 커뮤니티에 중요하다는 것을 시사합니다.
 
-### Axis 3: Existence of Downstream Implementations
-For functionality that does not align with Axis 1 or 2, an important consideration for
-inclusion into JAX is whether there exist well-supported downstream packages that supply
-the functionality in question. A good example of this is {mod}`scipy.optimize`: while JAX does
-include a minimal set of wrappers of {mod}`scipy.optimize` functionality, a much more complete
-treatment exists in the [JAXopt](https://jaxopt.github.io/) package, which is actively
-maintained by JAX collaborators. In cases like this, we should lean toward pointing users
-and contributors to these specialized packages rather than re-implementing such APIs in
-JAX itself.
+### 축 3: 다운스트림 구현의 존재 여부
+축 1이나 축 2에 부합하지 않는 기능의 경우, 해당 기능을 제공하면서 잘 지원되는 다운스트림 패키지가 있는지가 JAX에 포함할지를 정하는 중요한 고려 사항입니다. 좋은 예가 {mod}`scipy.optimize`입니다. JAX에도 {mod}`scipy.optimize` 기능에 대한 최소한의 래퍼가 있지만, JAX 협력자들이 활발하게 유지보수하는 [JAXopt](https://jaxopt.github.io/) 패키지가 이를 훨씬 더 완전하게 다룹니다. 이런 경우에는 JAX 자체에 API를 다시 구현하기보다, 사용자와 기여자에게 이러한 전문 패키지를 안내하는 쪽을 택해야 합니다.
 
-### Axis 4: Complexity & Robustness of Implementation
-For functionality that does not align with XLA, one consideration is the degree of
-complexity of the proposed implementation. This aligns to some degree with Axis 1,
-but nevertheless is important to call out. A number of functions have been contributed
-to JAX which have relatively complex implementations which are difficult to validate
-and introduce outsized maintenance burdens; an example is {func}`jax.scipy.special.bessel_jn`:
-as of the writing of this JEP, its current implementation is a non-straightforward
-iterative approximation that has
-[convergence issues in some domains](https://github.com/jax-ml/jax/issues/12402#issuecomment-1384828637),
-and [proposed fixes](https://github.com/jax-ml/jax/pull/17038/files) introduce further
-complexity. Had we more carefully weighed the complexity and robustness of the
-implementation when accepting the contribution, we may have chosen not to accept this
-contribution to the package.
+### 축 4: 구현의 복잡성과 견고성
+XLA와 부합하지 않는 기능의 경우, 제안된 구현이 얼마나 복잡한지도 고려 사항입니다. 이는 어느 정도 축 1과 겹치지만, 그래도 따로 짚고 넘어갈 만큼 중요합니다. 지금까지 JAX에 기여된 함수 가운데는 구현이 비교적 복잡해서 검증하기 어렵고 유지보수 부담이 지나치게 큰 것이 여럿 있습니다. 한 예가 {func}`jax.scipy.special.bessel_jn`입니다. 이 JEP를 작성하는 시점에 이 함수의 구현은 단순하지 않은 반복 근사로, [일부 영역에서 수렴 문제](https://github.com/jax-ml/jax/issues/12402#issuecomment-1384828637)가 있으며, [제안된 수정 사항](https://github.com/jax-ml/jax/pull/17038/files)은 복잡성을 더욱 키웁니다. 기여를 받아들일 때 구현의 복잡성과 견고성을 더 신중하게 따졌더라면, 이 기여를 패키지에 받아들이지 않았을지도 모릅니다.
 
-### Axis 5: Functional vs. Object-Oriented APIs
-JAX works best with functional APIs rather than object-oriented APIs. Object-oriented
-APIs can often hide impure semantics, making them often difficult to implement well.
-NumPy and SciPy generally stick to functional APIs, but sometimes provide object-oriented
-convenience wrappers.
+### 축 5: 함수형 API와 객체 지향 API
+JAX는 객체 지향 API보다 함수형 API와 가장 잘 맞습니다. 객체 지향 API는 순수하지 않은 의미론을 숨기고 있는 경우가 많아 제대로 구현하기 어려울 때가 많습니다. NumPy와 SciPy는 대체로 함수형 API를 고수하지만, 때로는 편의를 위한 객체 지향 래퍼를 제공합니다.
 
-Examples of this are  {class}`numpy.polynomial.Polynomial`, which wraps lower-level operations
-like  {func}`numpy.polyadd`,  {func}`numpy.polydiv`, etc. In general, when there are both functional
-and object-oriented APIs available, JAX should avoid providing wrappers for the
-object-oriented APIs and instead provide wrappers for the functional APIs.
+{func}`numpy.polyadd`, {func}`numpy.polydiv` 등의 저수준 연산을 감싸는 {class}`numpy.polynomial.Polynomial`이 그 예입니다. 일반적으로 함수형 API와 객체 지향 API가 모두 있을 때, JAX는 객체 지향 API에 대한 래퍼를 제공하지 말고 함수형 API에 대한 래퍼를 제공해야 합니다.
 
-In cases where only the object-oriented APIs exist, JAX should avoid providing wrappers
-unless the case is strong along other axes.
+객체 지향 API만 있는 경우에는 다른 축에서 강점을 보이지 않는 한 래퍼를 제공하지 말아야 합니다.
 
-### Axis 6: General “Importance” to JAX Users & Stakeholders
-The decision to include a NumPy/SciPy API in JAX should also take into account the
-importance of the algorithm to the general user community. It is admittedly difficult
-to quantify who is a “stakeholder” and how this importance should be measured; but we
-include this to make clear that any decision about what to include in JAX’s NumPy and
-SciPy wrappers will involve some amount of discretion that cannot be easily quantified.
+### 축 6: JAX 사용자와 이해관계자에 대한 일반적인 "중요성"
+NumPy/SciPy API를 JAX에 포함할지 결정할 때는 해당 알고리즘이 일반 사용자 커뮤니티에 얼마나 중요한지도 고려해야 합니다. 누가 "이해관계자"이고 이 중요성을 어떻게 측정해야 하는지를 정량화하기 어렵다는 점은 인정합니다. 그럼에도 이를 포함한 것은, JAX의 NumPy 및 SciPy 래퍼에 무엇을 포함할지에 대한 모든 결정에는 쉽게 정량화할 수 없는 재량이 어느 정도 개입한다는 점을 분명히 하기 위해서입니다.
 
-For existing APIs, searches for usage in github may be useful in establishing importance
-or lack thereof; as an example, we might return to {func}`jax.scipy.special.bessel_jn`
-discussed above: a search shows that this function has only a 
-[handful of uses](https://github.com/search?q=jax+AND+%22bessel_jn%28%22+NOT+MathJax&type=code)
-on github, probably partly to do with the previously mentioned accuracy issues.
+기존 API의 경우, github에서 사용 사례를 검색해 보면 중요한지 아닌지를 판단하는 데 도움이 될 수 있습니다. 위에서 논의한 {func}`jax.scipy.special.bessel_jn`을 다시 예로 들면, 검색 결과 github에서 이 함수의 사용 사례는 [몇 건](https://github.com/search?q=jax+AND+%22bessel_jn%28%22+NOT+MathJax&type=code)뿐이며, 이는 아마 앞서 언급한 정확도 문제와도 관련이 있을 것입니다.
 
-## Evaluation: what’s in scope?
-In this section, we’ll attempt to evaluate the NumPy and SciPy APIs, including some
-examples from the current JAX API, in light of the above rubric. This will not be a
-comprehensive listing of all existing functions and classes, but rather a more general
-discussion by submodule and topic, with relevant examples.
+## 평가: 무엇이 범위에 들어갈까요?
+이 섹션에서는 위의 기준에 비추어 NumPy와 SciPy API를 평가하며, 현재 JAX API에 있는 몇 가지 예도 함께 살펴봅니다. 기존의 모든 함수와 클래스를 빠짐없이 나열하지는 않고, 관련 예와 함께 하위 모듈과 주제별로 더 일반적인 논의를 진행합니다.
 
-### NumPy APIs
+### NumPy API
 
-#### ✅ `numpy` namespace 
-We consider the functions in the main  {mod}`numpy` namespace to be essentially all in-scope
-for JAX, due to its general alignment with XLA (Axis 1) and the Python Array API
-(Axis 2), as well as its general importance to the JAX user community (Axis 6).
-Some functions are perhaps borderline (functions like {func}`numpy.intersect1d`,
-{func}`np.setdiff1d`, {func}`np.union1d` arguably fail parts of the rubric) but for
-simplicity we declare that all array functions in the main numpy namespace are in-scope
-for JAX.
+#### ✅ `numpy` 네임스페이스
+기본 {mod}`numpy` 네임스페이스에 있는 함수는 본질적으로 모두 JAX의 범위에 들어간다고 봅니다. 전반적으로 XLA(축 1) 및 Python Array API(축 2)와 부합하고, JAX 사용자 커뮤니티에도 두루 중요하기 때문입니다(축 6). 일부 함수는 경계선에 있을 수도 있지만({func}`numpy.intersect1d`, {func}`np.setdiff1d`, {func}`np.union1d` 같은 함수는 기준의 일부를 충족하지 못한다고 볼 수도 있습니다), 단순하게 기본 numpy 네임스페이스에 있는 모든 배열 함수가 JAX의 범위에 들어간다고 선언합니다.
 
-#### ✅ `numpy.linalg` & `numpy.fft`
-The {mod}`numpy.linalg` and {mod}`numpy.fft` submodules contain many functions that
-broadly align with functionality provided by XLA.  Others have complicated device-specific
-lowerings, but represent a case where importance to stakeholders (Axis 6) outweighs complexity.
-For this reason, we deem both of these submodules in-scope for JAX.
+#### ✅ `numpy.linalg` 및 `numpy.fft`
+{mod}`numpy.linalg`와 {mod}`numpy.fft` 하위 모듈에는 XLA가 제공하는 기능과 대체로 부합하는 함수가 많습니다. 나머지는 장치별로 복잡한 로우어링(lowering)이 필요하지만, 이해관계자에 대한 중요성(축 6)이 복잡성보다 더 큰 경우에 해당합니다. 이런 이유로 두 하위 모듈 모두 JAX의 범위에 들어간다고 봅니다.
 
 #### ❌ `numpy.random`
-{mod}`numpy.random` is out-of-scope for JAX, because state-based RNGs are fundamentally
-incompatible with JAX’s computation model. We instead focus on {mod}`jax.random`,
-which offers similar functionality using a counter-based PRNG.
+상태 기반 RNG는 JAX의 계산 모델과 근본적으로 호환되지 않으므로 {mod}`numpy.random`은 JAX의 범위를 벗어납니다. 대신 카운터 기반 PRNG를 사용해 비슷한 기능을 제공하는 {mod}`jax.random`에 집중합니다.
 
-#### ❌ `numpy.ma` & `numpy.polynomial`
-The {mod}`numpy.ma` and {mod}`numpy.polynomial` submodules are mostly concerned with
-providing object-oriented interfaces to computations that can be expressed via other
-functional means (Axis 5); for this reason, we deem them out-of-scope for JAX.
+#### ❌ `numpy.ma` 및 `numpy.polynomial`
+{mod}`numpy.ma`와 {mod}`numpy.polynomial` 하위 모듈은 다른 함수형 수단으로 표현할 수 있는 계산에 객체 지향 인터페이스를 제공하는 데 주로 초점을 둡니다(축 5). 이런 이유로 JAX의 범위를 벗어난다고 봅니다.
 
 #### ❌ `numpy.testing`
-NumPy’s testing functionality only really makes sense for host-side computation,
-and so we don’t include any wrappers for it in JAX. That said, JAX arrays are
-compatible with {mod}`numpy.testing`, and JAX makes frequent use of it throughout
-the JAX test suite.
+NumPy의 테스트 기능은 사실상 호스트 측 계산에서만 의미가 있으므로 JAX에는 이에 대한 래퍼를 포함하지 않습니다. 다만 JAX 배열은 {mod}`numpy.testing`과 호환되며, JAX도 자체 테스트 모음 전반에서 이를 자주 사용합니다.
 
-### SciPy APIs
-SciPy has no functions in the top-level namespace, but includes a number of
-submodules. We consider each below, leaving out modules which have been deprecated.
+### SciPy API
+SciPy에는 최상위 네임스페이스에 함수가 없지만 여러 하위 모듈이 있습니다. 지원이 중단된 모듈은 제외하고 아래에서 하나씩 살펴봅니다.
 
 #### ❌ `scipy.cluster`
-The {mod}`scipy.cluster` module includes tools for hierarchical clustering, k-means,
-and related algorithms. These are weak along several axes, and would be better
-served by a downstream package. One function already exists within JAX
-({func}`jax.scipy.cluster.vq.vq`) but has
-[no obvious usage](https://github.com/search?q=%22jax.scipy.cluster%22+AND+vq&type=code&p=5)
-on github: this suggests that clustering is not broadly important to JAX users.
+{mod}`scipy.cluster` 모듈에는 계층적 군집화, k-평균 및 관련 알고리즘을 위한 도구가 있습니다. 이들은 여러 축에서 약하며, 다운스트림 패키지에서 제공하는 편이 더 나을 것입니다. JAX에 이미 함수 하나({func}`jax.scipy.cluster.vq.vq`)가 있지만, github에서 [뚜렷한 사용 사례가 없습니다](https://github.com/search?q=%22jax.scipy.cluster%22+AND+vq&type=code&p=5). 이는 군집화가 JAX 사용자에게 폭넓게 중요하지는 않다는 것을 시사합니다.
 
-*Recommendation: deprecate and remove {func}`jax.scipy.cluster.vq`.*
+*권장 사항: {func}`jax.scipy.cluster.vq`를 지원 중단하고 제거합니다.*
 
 #### ❌ `scipy.constants`
-The {mod}`scipy.constants` module includes mathematical and physical constants.
-These constants can be used directly with JAX, and so there is no reason to
-re-implement this in JAX.
+{mod}`scipy.constants` 모듈에는 수학 상수와 물리 상수가 있습니다. 이 상수들은 JAX에서 바로 사용할 수 있으므로 JAX에 다시 구현할 이유가 없습니다.
 
 #### ❌ `scipy.datasets`
-The {mod}`scipy.datasets` module includes tools to fetch and load datasets.
-These fetched datasets can be used directly with JAX, and so there is no
-reason to re-implement this in JAX.
+{mod}`scipy.datasets` 모듈에는 데이터셋을 가져오고 불러오는 도구가 있습니다. 이렇게 가져온 데이터셋은 JAX에서 바로 사용할 수 있으므로 JAX에 다시 구현할 이유가 없습니다.
 
 #### ✅ `scipy.fft`
-The {mod}`scipy.fft` module contains functions that broadly align with functionality
-provided by XLA, and fare well along other axes as well. For this reason,
-we deem them in-scope for JAX.
+{mod}`scipy.fft` 모듈에는 XLA가 제공하는 기능과 대체로 부합하는 함수가 있으며, 다른 축에서도 좋은 평가를 받습니다. 이런 이유로 JAX의 범위에 들어간다고 봅니다.
 
 #### ❌ `scipy.integrate`
-The {mod}`scipy.integrate` module contains functions for numerical integration. The
-more sophisticated of these (`quad`, `dblquad`, `ode`) are out-of-scope for JAX by
-axes 1 & 4, since they tend to be loopy algorithms based on dynamic numbers of
-evaluations. {func}`jax.experimental.ode.odeint` is related, but rather limited and not
-under any active development.
+{mod}`scipy.integrate` 모듈에는 수치 적분을 위한 함수가 있습니다. 이 가운데 더 정교한 함수들(`quad`, `dblquad`, `ode`)은 동적인 횟수의 평가에 기반한 반복문 중심의 알고리즘인 경우가 많으므로 축 1과 축 4에 따라 JAX의 범위를 벗어납니다. {func}`jax.experimental.ode.odeint`가 이와 관련이 있지만, 상당히 제한적이며 활발하게 개발되고 있지도 않습니다.
 
-JAX does currently include {func}`jax.scipy.integrate.trapezoid`, but this is only because
-{func}`numpy.trapz` was recently deprecated in favor of this. For any particular input,
-its implementation could be replaced with one line of {mod}`jax.numpy` expressions, so
-it’s not a particularly useful API to provide.
+현재 JAX에는 {func}`jax.scipy.integrate.trapezoid`가 있지만, 이는 단지 최근 {func}`numpy.trapz`가 지원 중단 예정이 되면서 이 함수로 대체되었기 때문입니다. 어떤 입력이든 이 함수의 구현은 {mod}`jax.numpy` 표현식 한 줄로 대체할 수 있으므로, 제공할 가치가 특별히 큰 API는 아닙니다.
 
-Based on Axes 1, 2, 4, and 6, {mod}`scipy.integrate` should be considered out-of-scope for JAX.
+축 1, 2, 4, 6에 따라 {mod}`scipy.integrate`는 JAX의 범위를 벗어난다고 보아야 합니다.
 
-*Recommendation: remove {func}`jax.scipy.integrate.trapezoid`, which was added in JAX 0.4.14.*
+*권장 사항: JAX 0.4.14에서 추가된 {func}`jax.scipy.integrate.trapezoid`를 제거합니다.*
 
 #### ❌ `scipy.interpolate`
-The {mod}`scipy.interpolate` module provides both low-level and object-oriented routines
-for interpolating in one or more dimensions. These APIs rate poorly along a number
-of the axes above: they are class-based rather than low-level, and none but the
-simplest methods can be expressed efficiently in terms of XLA operations.
+{mod}`scipy.interpolate` 모듈은 1차원 이상에서 보간하기 위한 저수준 루틴과 객체 지향 루틴을 모두 제공합니다. 이 API들은 위의 여러 축에서 낮은 평가를 받습니다. 저수준이 아니라 클래스 기반이며, 가장 단순한 방법을 제외하면 XLA 연산으로 효율적으로 표현할 수 없습니다.
 
-JAX does currently have wrappers for {class}`scipy.interpolate.RegularGridInterpolator`.
-Were we considering this contribution today, we would probably reject it by the
-above criteria. But this code has been fairly stable so there is not much downside
-to continuing to maintain it.
+현재 JAX에는 {class}`scipy.interpolate.RegularGridInterpolator`에 대한 래퍼가 있습니다. 만약 오늘 이 기여를 검토한다면 위의 기준에 따라 아마 거절할 것입니다. 하지만 이 코드는 상당히 안정적이었으므로 계속 유지한다고 해서 단점이 크지는 않습니다.
 
-Going forward, we should consider other members of {mod}`scipy.interpolate` to be
-out-of-scope for JAX.
+앞으로 {mod}`scipy.interpolate`의 다른 구성 요소는 JAX의 범위를 벗어난다고 보아야 합니다.
 
 #### ❌ `scipy.io`
-The {mod}`scipy.io` submodule has to do with file input/output. There is no reason
-to re-implement this in JAX.
+{mod}`scipy.io` 하위 모듈은 파일 입출력과 관련이 있습니다. 이를 JAX에 다시 구현할 이유는 없습니다.
 
 #### ✅ `scipy.linalg`
-The {mod}`scipy.linalg` submodule contains functions that broadly align with functionality
-provided by XLA, and fast linear algebra is broadly important to the JAX user community.
-For this reason, we deem it in-scope for JAX.
+{mod}`scipy.linalg` 하위 모듈에는 XLA가 제공하는 기능과 대체로 부합하는 함수가 있으며, 빠른 선형대수는 JAX 사용자 커뮤니티에 폭넓게 중요합니다. 이런 이유로 JAX의 범위에 들어간다고 봅니다.
 
 #### ❌ `scipy.ndimage`
-The {mod}`scipy.ndimage` submodule contains a set of tools for working on image data. Many
-of these overlap with tools in {mod}`scipy.signal` (e.g. convolutions and filtering). JAX
-currently provides one {mod}`scipy.ndimage` API, in {func}`jax.scipy.ndimage.map_coordinates`.
-Additionally, JAX provides some image-related tools in the `jax.image` module. The
-deepmind ecosystem includes [dm-pix](https://github.com/google-deepmind/dm_pix), a
-more full-featured set of tools for image manipulation in JAX. Given all these factors,
-I’d suggest that {mod}`scipy.ndimage` should be considered out-of-scope for JAX core; we can
-point interested users and contributors to dm-pix. We can consider moving `map_coordinates`
-to `dm-pix` or to another appropriate package.
+{mod}`scipy.ndimage` 하위 모듈에는 이미지 데이터를 다루는 도구 모음이 있습니다. 이 가운데 상당수는 {mod}`scipy.signal`의 도구(예: 합성곱과 필터링)와 겹칩니다. JAX는 현재 {mod}`scipy.ndimage` API 중 하나를 {func}`jax.scipy.ndimage.map_coordinates`로 제공합니다. 또한 `jax.image` 모듈에서 이미지 관련 도구를 몇 가지 제공합니다. deepmind 생태계에는 JAX에서 이미지를 조작하기 위한, 기능이 더 완전한 도구 모음인 [dm-pix](https://github.com/google-deepmind/dm_pix)가 있습니다. 이 모든 요소를 고려하면 {mod}`scipy.ndimage`는 JAX 코어의 범위를 벗어난다고 보는 것이 좋겠습니다. 관심 있는 사용자와 기여자에게는 dm-pix를 안내하면 됩니다. `map_coordinates`를 `dm-pix`나 다른 적절한 패키지로 옮기는 것도 고려할 수 있습니다.
 
 #### ❌ `scipy.odr`
-The {mod}`scipy.odr` module provides an object-oriented wrapper around `ODRPACK` for
-performing orthogonal distance regressions. It is not clear that this could be cleanly
-expressed using existing JAX primitives, and so we deem it out of scope for JAX itself.
+{mod}`scipy.odr` 모듈은 직교 거리 회귀를 수행하는 `ODRPACK`의 객체 지향 래퍼를 제공합니다. 기존 JAX 프리미티브로 이를 깔끔하게 표현할 수 있을지 분명하지 않으므로, JAX 자체의 범위를 벗어난다고 봅니다.
 
 #### ❌ `scipy.optimize`
-The {mod}`scipy.optimize` module provides high-level and low-level interfaces for optimization.
-Such functionality is important to a lot of JAX users, and very early on JAX created
-{mod}`jax.scipy.optimize` wrappers. However, developers of these routines soon realized that
-the {mod}`scipy.optimize` API was too constraining, and different teams began working on the
-[JAXopt](https://jaxopt.github.io/) package and the
-[Optimistix](https://github.com/patrick-kidger/optimistix) package, each of which contain
-a much more comprehensive and better-tested set of optimization routines in JAX.
+{mod}`scipy.optimize` 모듈은 최적화를 위한 고수준 및 저수준 인터페이스를 제공합니다. 이런 기능은 많은 JAX 사용자에게 중요하며, JAX는 아주 초기에 {mod}`jax.scipy.optimize` 래퍼를 만들었습니다. 하지만 이 루틴의 개발자들은 {mod}`scipy.optimize` API의 제약이 너무 크다는 사실을 곧 깨달았고, 여러 팀이 [JAXopt](https://jaxopt.github.io/) 패키지와 [Optimistix](https://github.com/patrick-kidger/optimistix) 패키지를 개발하기 시작했습니다. 두 패키지 모두 JAX로 작성된 훨씬 더 포괄적이고 더 잘 테스트된 최적화 루틴 모음을 담고 있습니다.
 
-Because of these well-supported external packages, we now consider {mod}`scipy.optimize`
-to be out-of-scope for JAX.
+이렇게 잘 지원되는 외부 패키지가 있으므로, 이제 {mod}`scipy.optimize`는 JAX의 범위를 벗어난다고 봅니다.
 
-*Recommendation: deprecate {mod}`jax.scipy.optimize` and/or make it a lightweight wrapper
-around an optional JAXopt or Optimistix dependency.*
+*권장 사항: {mod}`jax.scipy.optimize`를 지원 중단하거나, 선택적 의존성인 JAXopt 또는 Optimistix를 감싸는 가벼운 래퍼로 만듭니다(둘 다 할 수도 있습니다).*
 
 #### 🟡 `scipy.signal`
-The {mod}`scipy.signal` module is mixed: some functions are squarely in-scope for JAX
-(e.g. `correlate` and `convolve`, which are more user-friendly wrappers of
-`lax.conv_general_dilated`), while many others are squarely out-of-scope (domain-specific
-tools with no viable lowering path to XLA). Potential contributions to {mod}`jax.scipy.signal`
-will have to be weighed on a case-by-case basis.
+{mod}`scipy.signal` 모듈에는 여러 성격의 함수가 섞여 있습니다. 일부 함수는 확실히 JAX의 범위에 들어가지만(예: `lax.conv_general_dilated`를 사용자에게 더 친숙하게 감싼 `correlate`와 `convolve`), 확실히 범위를 벗어나는 함수도 많습니다(XLA로 로우어링할 현실적인 방법이 없는 특정 도메인용 도구). {mod}`jax.scipy.signal`에 대한 기여는 사례별로 검토해야 합니다.
 
 #### 🟡 `scipy.sparse`
-The {mod}`scipy.sparse` submodule mainly contains data structures for storing and operating
-on sparse matrices and arrays in a variety of formats. Additionally, {mod}`scipy.sparse.linalg`
-contains a number of matrix-free solvers, suitable for use with sparse matrices,
-dense matrices, and linear operators.
+{mod}`scipy.sparse` 하위 모듈에는 주로 희소 행렬과 희소 배열을 다양한 형식으로 저장하고 연산하기 위한 자료 구조가 있습니다. 또한 {mod}`scipy.sparse.linalg`에는 희소 행렬, 밀집 행렬, 선형 연산자와 함께 사용하기에 적합한 행렬 없는(matrix-free) 솔버가 여럿 있습니다.
 
-The {mod}`scipy.sparse` array and matrix data structures are out-of-scope for JAX, because
-they do not align with JAX’s computational model (e.g. many operations depend on
-dynamically-sized buffers). JAX has developed the `jax.experimental.sparse` module
-as an alternative set of data structures that are more in-line with JAX’s computational
-constraints. For these reasons, we consider the data structures in {mod}`scipy.sparse` to
-be out-of-scope for JAX.
+{mod}`scipy.sparse`의 배열 및 행렬 자료 구조는 JAX의 계산 모델과 부합하지 않으므로(예를 들어 많은 연산이 동적 크기의 버퍼에 의존합니다) JAX의 범위를 벗어납니다. JAX는 그 대안으로, JAX의 계산 제약에 더 잘 맞는 자료 구조 모음인 `jax.experimental.sparse` 모듈을 개발했습니다. 이런 이유로 {mod}`scipy.sparse`의 자료 구조는 JAX의 범위를 벗어난다고 봅니다.
 
-On the other hand, {mod}`scipy.sparse.linalg` has proven to be an interesting area, and
-{mod}`jax.scipy.sparse.linalg` includes the `bicgstab`, `cg`, and `gmres` solvers. These
-are useful to the JAX user community (Axis 6) but aside from this do not fare well
-along other axes. They would be very suitable for moving into a downstream library;
-one potential option may be [Lineax](https://github.com/google/lineax), which features
-a number of linear solvers built on JAX.
+반면 {mod}`scipy.sparse.linalg`는 흥미로운 영역으로 드러났으며, {mod}`jax.scipy.sparse.linalg`에는 `bicgstab`, `cg`, `gmres` 솔버가 있습니다. 이들은 JAX 사용자 커뮤니티에 유용하지만(축 6), 이를 제외한 다른 축에서는 좋은 평가를 받지 못합니다. 다운스트림 라이브러리로 옮기기에 매우 적합하며, 한 가지 후보는 JAX로 만든 여러 선형 솔버를 제공하는 [Lineax](https://github.com/google/lineax)입니다.
 
-*Recommendation: explore moving sparse solvers into Lineax, and otherwise treat
-`scipy.sparse`` as out-of-scope for JAX.*
+*권장 사항: 희소 솔버를 Lineax로 옮기는 방안을 살펴보고, 그 외에는 `scipy.sparse`를 JAX의 범위를 벗어난 것으로 취급합니다.*
 
 #### ❌ `scipy.spatial`
-The {mod}`scipy.spatial` module contains mainly object-oriented interfaces to spatial/distance
-computations and nearest neighbor searches. It is mostly out-of-scope for JAX
+{mod}`scipy.spatial` 모듈에는 주로 공간/거리 계산과 최근접 이웃 검색을 위한 객체 지향 인터페이스가 있습니다. 대부분 JAX의 범위를 벗어납니다.
 
-The {mod}`scipy.spatial.transform` submodule provides tools for manipulating three-dimensional
-spatial rotations. It is a relatively complicated object-oriented interface, and could
-perhaps be better served by a downstream project. JAX currently contains partial
-implementations of {class}`~jax.scipy.spatial.transform.Rotation` and
-{class}`~jax.scipy.spatial.transform.Slerp` within {mod}`jax.scipy.spatial.transform`;
-these are object-oriented wrappers of otherwise basic
-functions, which introduce a very large API surface and have very few users. It is our
-judgment that they are out-of-scope for JAX itself, with users better-served by a
-hypothetical downstream project.
+{mod}`scipy.spatial.transform` 하위 모듈은 3차원 공간 회전을 조작하는 도구를 제공합니다. 비교적 복잡한 객체 지향 인터페이스이며, 다운스트림 프로젝트에서 제공하는 편이 더 나을 수 있습니다. 현재 JAX의 {mod}`jax.scipy.spatial.transform`에는 {class}`~jax.scipy.spatial.transform.Rotation`과 {class}`~jax.scipy.spatial.transform.Slerp`가 부분적으로 구현되어 있습니다. 이들은 원래 기본적인 함수들을 객체 지향으로 감싼 래퍼로, API 표면을 매우 크게 넓히지만 사용자는 아주 적습니다. 이들은 JAX 자체의 범위를 벗어나며, 가상의 다운스트림 프로젝트에서 제공하는 편이 사용자에게 더 낫다고 판단합니다.
 
-The {mod}`scipy.spatial.distance` submodule contains a useful collection of distance metrics,
-and it might be tempting to provide JAX wrappers for these. That said, with jit and vmap
-it would be straightforward for a user to define efficient versions of most of these from
-scratch if needed, so adding them to JAX is not particularly beneficial.
+{mod}`scipy.spatial.distance` 하위 모듈에는 유용한 거리 척도 모음이 있어, 이에 대한 JAX 래퍼를 제공하고 싶은 마음이 들 수 있습니다. 하지만 jit과 vmap을 사용하면 필요할 때 사용자가 이들 대부분의 효율적인 버전을 처음부터 손쉽게 정의할 수 있으므로, JAX에 추가한다고 해서 특별히 이득이 되지는 않습니다.
 
-*Recommendation: consider deprecating and removing the {class}`Rotation` and `Slerp` APIs, and
-consider {mod}`scipy.spatial` as a whole out-of-scope for future contributions.*
+*권장 사항: {class}`Rotation`과 `Slerp` API의 지원 중단과 제거를 고려하고, 향후 기여에 대해서는 {mod}`scipy.spatial` 전체를 범위 밖으로 볼 것을 고려합니다.*
 
 #### ✅ `scipy.special`
-The {mod}`scipy.special` module includes implementations of a number of more specialized
-functions. In many cases, these functions are squarely in scope: for example, functions
-like `gammaln`, `betainc`, `digamma`, and many others correspond directly to available
-XLA primitives, and are clearly in-scope by Axis 1 and others.
+{mod}`scipy.special` 모듈에는 더 특수한 여러 함수의 구현이 있습니다. 많은 경우 이런 함수는 확실히 범위에 들어갑니다. 예를 들어 `gammaln`, `betainc`, `digamma`를 비롯한 많은 함수는 사용 가능한 XLA 프리미티브에 직접 대응하며, 축 1과 다른 축에 따라 분명히 범위에 들어갑니다.
 
-Other functions require more complicated implementations; one example mentioned above
-is `bessel_jn`. Despite not aligning on Axes 1 and 2, these functions tend to be very
-strong along Axis 6: {mod}`scipy.special` provides fundamental functions necessary for
-computation in a variety of domains, so even functions with complicated implementations
-should lean toward in-scope, so long as the implementations are well-designed and robust.
+더 복잡한 구현이 필요한 함수도 있습니다. 위에서 언급한 `bessel_jn`이 한 예입니다. 이런 함수는 축 1과 2에는 부합하지 않지만 축 6에서는 매우 강한 경향이 있습니다. {mod}`scipy.special`은 다양한 분야의 계산에 필요한 기본 함수를 제공하므로, 구현이 복잡한 함수라도 잘 설계되고 견고하게 구현되어 있다면 범위에 들어가는 쪽으로 보아야 합니다.
 
-There are a few existing function wrappers that we should take a closer look at; for example:
-- {func}`jax.scipy.special.lpmn`: this generates legendre polynomials via a complicated fori_loop,
-  in a way that does not match the scipy API (e.g. for `scipy`, `z` must be a scalar, while for
-  JAX, `z` must be a 1D array). The function has few discoverable uses making it a weak
-  candidate along Axes 1, 2, 4, and 6.
-- {func}`jax.scipy.special.lpmn_values`: this has similar weaknesses to `lmpn` above.
-- {func}`jax.scipy.special.sph_harm`: this is built on lpmn, and similarly has an API that diverges
-  from the corresponding `scipy` function.
-- {func}`jax.scipy.special.bessel_jn`: as discussed under Axis 4 above, this has weaknesses in
-  terms of robustness of implementation and little usage. We might consider replacing it
-  with a new, more robust implementation (e.g. {jax-issue}`#17038`). 
+기존 함수 래퍼 가운데 더 자세히 살펴봐야 할 것이 몇 가지 있습니다. 예를 들면 다음과 같습니다:
+- {func}`jax.scipy.special.lpmn`: 복잡한 fori_loop를 통해 르장드르 다항식을 생성하며, 그 방식이 scipy API와 일치하지 않습니다(예를 들어 `scipy`에서는 `z`가 스칼라여야 하지만 JAX에서는 `z`가 1차원 배열이어야 합니다). 찾아볼 수 있는 사용 사례가 거의 없어 축 1, 2, 4, 6에서 약한 후보입니다.
+- {func}`jax.scipy.special.lpmn_values`: 위의 `lmpn`과 비슷한 약점이 있습니다.
+- {func}`jax.scipy.special.sph_harm`: lpmn을 바탕으로 만들어졌으며, 마찬가지로 API가 대응하는 `scipy` 함수와 다릅니다.
+- {func}`jax.scipy.special.bessel_jn`: 위의 축 4에서 논의했듯이 구현의 견고성 면에서 약점이 있고 거의 사용되지 않습니다. 더 견고한 새 구현(예: {jax-issue}`#17038`)으로 교체하는 것을 고려할 수 있습니다.
 
-*Recommendation: refactor and improve robustness & test coverage for `bessel_jn`. Consider deprecating  `lpmn`, `lpmn_values`, and `sph_harm` if they cannot be modified to more closely match the `scipy` APIs.*
+*권장 사항: `bessel_jn`을 리팩터링하고 견고성과 테스트 커버리지를 개선합니다. `lpmn`, `lpmn_values`, `sph_harm`을 `scipy` API와 더 가깝게 수정할 수 없다면 지원 중단을 고려합니다.*
 
 #### ✅ `scipy.stats`
-The {mod}`scipy.stats` module contains a wide range of statistical functions, including discrete
-and continuous distributions, summary statistics, and hypothesis testing. JAX currently wraps
-a number of these in {mod}`jax.scipy.stats`, primarily including 20 or so statistical distributions,
-along with a few other functions (`mode`, `rankdata`, `gaussian_kde`). In general these are
-well-aligned with JAX: distributions usually are expressible in terms of efficient XLA operations,
-and the APIs are clean and functional.
+{mod}`scipy.stats` 모듈에는 이산 분포와 연속 분포, 요약 통계, 가설 검정을 비롯한 광범위한 통계 함수가 있습니다. JAX는 현재 {mod}`jax.scipy.stats`에서 이 가운데 여럿을 감싸고 있으며, 주로 20개 남짓한 통계 분포와 몇 가지 다른 함수(`mode`, `rankdata`, `gaussian_kde`)입니다. 이들은 일반적으로 JAX와 잘 부합합니다. 분포는 대개 효율적인 XLA 연산으로 표현할 수 있고, API도 깔끔하고 함수형입니다.
 
-We don’t currently have any wrappers for hypothesis testing functions, probably because
-these are less useful to the primary user-base of JAX.
+현재 가설 검정 함수에 대한 래퍼는 없는데, 아마도 JAX의 주된 사용자층에게는 덜 유용하기 때문일 것입니다.
 
-Regarding distributions, in some cases, `tensorflow_probability` provides similar functionality,
-and in the future we might consider whether to deprecate the scipy.stats distributions in favor
-of that implementation.
+분포의 경우 `tensorflow_probability`가 비슷한 기능을 제공하기도 하므로, 앞으로 scipy.stats 분포를 지원 중단하고 그 구현으로 대체할지 고려할 수 있습니다.
 
-*Recommendation: going forward, we should treat statistical distributions and summary statistics as in-scope, and consider hypothesis tests and related functionality generally out-of-scope.*
+*권장 사항: 앞으로 통계 분포와 요약 통계는 범위에 들어가는 것으로 취급하고, 가설 검정과 관련 기능은 일반적으로 범위를 벗어난 것으로 봅니다.*

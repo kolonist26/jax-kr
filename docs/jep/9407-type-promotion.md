@@ -14,22 +14,21 @@ kernelspec:
 
 +++ {"id": "e2h9qOh2KgZy"}
 
-# Design of Type Promotion Semantics for JAX
+# JAX의 타입 승격 의미론 설계
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jax-ml/jax/blob/main/docs/jep/9407-type-promotion.ipynb) [![Open in Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://kaggle.com/kernels/welcome?src=https://github.com/jax-ml/jax/blob/main/docs/jep/9407-type-promotion.ipynb)
 
-*Jake VanderPlas, December 2021*
+*Jake VanderPlas, 2021년 12월*
 
-One of the challenges faced in the design of any numerical computing library is the choice of how to handle operations between values of different types. This document outlines the thought process behind the promotion semantics used by JAX, summarized in [JAX Type Promotion Semantics](https://docs.jax.dev/en/latest/type_promotion.html).
+수치 계산 라이브러리를 설계할 때 마주치는 어려움 중 하나는 타입이 서로 다른 값 사이의 연산을 어떻게 처리할지 정하는 일입니다. 이 문서에서는 [JAX 타입 승격 의미론](https://docs.jax.dev/en/latest/type_promotion.html)에 요약된, JAX가 사용하는 승격 의미론에 담긴 사고 과정을 설명합니다.
 
 +++ {"id": "Rod6OOyUVbQ8"}
 
-## Goals of JAX Type Promotion
+## JAX 타입 승격의 목표
 
-JAX's numerical computing API is modeled after that of NumPy, with a few enhancements including the ability to target accelerators like GPU and TPU.
-This makes adoption of NumPy's type promotion system disadvantageous for JAX users: NumPy’s type promotion rules heavily favor 64-bit outputs, which is problematic for computation on accelerators. Devices such as GPUs and TPUs often pay a significant performance penalty to use 64-bit floating point types, and in some cases do not support native 64-bit floating point types at all.
+JAX의 수치 계산 API는 NumPy의 API를 본떠 만들었으며, GPU와 TPU 같은 가속기를 대상으로 실행하는 기능을 비롯해 몇 가지를 개선했습니다. 이 때문에 NumPy의 타입 승격 체계를 그대로 채택하면 JAX 사용자에게 불리합니다. NumPy의 타입 승격 규칙은 64비트 출력을 강하게 선호하는데, 이는 가속기에서 계산할 때 문제가 됩니다. GPU나 TPU 같은 장치는 64비트 부동소수점 타입을 사용할 때 상당한 성능 손실을 겪는 경우가 많고, 네이티브 64비트 부동소수점 타입을 아예 지원하지 않는 경우도 있습니다.
 
-A simple example of this problematic type promotion semantics can be seen in binary operations between 32-bit integers and floats:
+이렇게 문제가 되는 타입 승격 의미론의 간단한 예는 32비트 정수와 부동소수점 사이의 이항 연산에서 볼 수 있습니다:
 
 ```{code-cell}
 :id: PTu3TMUxX8Xq
@@ -40,14 +39,13 @@ np.dtype(np.int32(1) + np.float32(1))
 
 +++ {"id": "0RkJcO-OY_pN"}
 
-NumPy's tendency to produce 64-bit values is a [long-standing issue](https://github.com/numpy/numpy/issues/6860) with using NumPy's API for accelerator computations, for which there isn't yet a good solution.
-For this reason, JAX has sought to re-think NumPy-style type promotion with accelerators in mind.
+64비트 값을 만들어 내는 NumPy의 경향은 NumPy API를 가속기 계산에 사용할 때 [오래전부터 있던 문제](https://github.com/numpy/numpy/issues/6860)이며, 아직 좋은 해결책이 없습니다. 그래서 JAX는 가속기를 염두에 두고 NumPy 방식의 타입 승격을 다시 생각해 보고자 했습니다.
 
 +++ {"id": "rh_dYVHALFQO"}
 
-## Stepping Back: Tables and Lattices
+## 한 걸음 물러서서: 표와 격자
 
-Before we dive into the details, let's take a moment to step back and think about *how* to think about the problem of type promotion. Consider arithmetic operations between built-in numerical types in Python, namely those of type `int`, `float`, and `complex`. With a few lines of code we can generate the type promotion table used by Python for addition between values of these types:
+자세한 내용으로 들어가기 전에, 잠시 한 걸음 물러서서 타입 승격 문제를 *어떻게* 생각할지 생각해 보겠습니다. Python에 내장된 수치 타입, 즉 `int`, `float`, `complex` 사이의 산술 연산을 살펴봅시다. 코드 몇 줄이면 이런 타입의 값을 더할 때 Python이 사용하는 타입 승격 표를 만들 수 있습니다:
 
 ```{code-cell}
 :id: J-bym22gLpfe
@@ -61,7 +59,7 @@ pd.DataFrame([[name(type(t1(1) + t2(1))) for t1 in types] for t2 in types],
 
 +++ {"id": "Z9-VjJKHQ45U"}
 
-This table enumerates Python's numerical type promotion behavior, but it turns out there is a complementary representation that is much more compact: a [Lattice](https://en.wikipedia.org/wiki/Lattice_(order)) representation, where the [supremum](https://en.wikipedia.org/wiki/Infimum_and_supremum) between any two nodes is the type that they promote to. The lattice representation of Python's promotion table is much simpler:
+이 표는 Python의 수치 타입 승격 동작을 모두 나열합니다. 그런데 이를 보완하면서도 훨씬 간결한 표현이 있습니다. 바로 [격자(lattice)](https://en.wikipedia.org/wiki/Lattice_(order)) 표현으로, 두 노드의 [상한(supremum)](https://en.wikipedia.org/wiki/Infimum_and_supremum)이 두 타입이 승격되는 타입입니다. Python의 승격 표를 격자로 표현하면 훨씬 단순해집니다:
 
 ```{code-cell}
 :cellView: form
@@ -80,11 +78,11 @@ nx.draw(graph, with_labels=True, node_size=4000, node_color='lightgray', pos=pos
 
 +++ {"id": "80qo0-xqSbYH"}
 
-This lattice is a compact encoding of the information in the promotion table above. You can find the result of a type promotion for two inputs by tracing the graph to the first common child of the two nodes (including the nodes themselves); mathematically, this common child is known as the *supremum*, or *least upper bound*, or *join* of the pair on the lattice; here we will refer to this operation as the **join**.
+이 격자는 위 승격 표에 담긴 정보를 간결하게 인코딩한 것입니다. 두 입력의 타입 승격 결과를 찾으려면 그래프를 따라가 두 노드의 첫 번째 공통 자식(노드 자신도 포함)을 찾으면 됩니다. 수학적으로 이 공통 자식은 격자에서 두 원소의 *상한(supremum)*, *최소 상계(least upper bound)*, *결합(join)* 등으로 불립니다. 여기서는 이 연산을 **결합**이라고 부르겠습니다.
 
-Conceptually, an arrow means that *implicit type promotion is allowed* between the source and the destination: for example, implicit promotion from integer to float is allowed, but implicit promotion from float to integer is not.
+개념적으로 화살표는 출발지와 도착지 사이에 *암묵적 타입 승격이 허용됨*을 뜻합니다. 예를 들어 정수에서 부동소수점으로의 암묵적 승격은 허용되지만, 부동소수점에서 정수로의 암묵적 승격은 허용되지 않습니다.
 
-Keep in mind that in general not every directed acyclic graph (DAG) will satisfy the properties of a lattice. A lattice requires the existence of a unique least upper bound for every pair of nodes; so, for example the following two DAGs are not lattices:
+일반적으로 모든 방향성 비순환 그래프(DAG)가 격자의 성질을 만족하지는 않는다는 점을 기억하세요. 격자이려면 모든 노드 쌍에 대해 유일한 최소 상계가 존재해야 합니다. 따라서 예를 들어 다음 두 DAG는 격자가 아닙니다:
 
 ```{code-cell}
 :cellView: form
@@ -112,21 +110,21 @@ ax[1].set(xlim=[-0.5, 1.5], ylim=[-1, 1]);
 
 +++ {"id": "aDBWlvmezJju"}
 
-The left DAG is not a lattice because there exists no upper bound for nodes `B` and `C`; the right DAG fails on two counts: first, there exists no upper bound for nodes `C` and `D`, and for nodes `A` and `B` the least upper bound cannot be *uniquely* determined: both `C` and `D` are candidates, but they are unorderable.
+왼쪽 DAG는 노드 `B`와 `C`의 상계가 존재하지 않으므로 격자가 아닙니다. 오른쪽 DAG는 두 가지 점에서 조건을 충족하지 못합니다. 첫째, 노드 `C`와 `D`의 상계가 존재하지 않습니다. 둘째, 노드 `A`와 `B`의 최소 상계를 *유일하게* 정할 수 없습니다. `C`와 `D`가 모두 후보이지만 둘 사이에는 순서를 매길 수 없기 때문입니다.
 
 +++ {"id": "o50FMh8_VGHx"}
 
-### Properties of a Type Promotion Lattice
+### 타입 승격 격자의 성질
 
-Specifying type promotions in terms of a lattice ensures a number of useful properties. Denoting the join on the lattice with the $\vee$ operator, we have:
+타입 승격을 격자로 지정하면 여러 유용한 성질이 보장됩니다. 격자에서의 결합을 $\vee$ 연산자로 나타내면 다음과 같습니다:
 
-**Existence:** A lattice by definition requires that a unique lattice join exists for every pair of elements: $\forall (a, b): \exists !(a \vee b)$
+**존재성:** 격자의 정의에 따라 모든 원소 쌍에 대해 유일한 격자 결합이 존재해야 합니다: $\forall (a, b): \exists !(a \vee b)$
 
-**Commutativity:** The lattice join is commutative: $\forall (a, b): a\vee b = b \vee a$.
+**교환 법칙:** 격자 결합은 교환 법칙을 만족합니다: $\forall (a, b): a\vee b = b \vee a$.
 
-**Associativity:** The lattice join is associative: $\forall (a, b, c): a \vee (b \vee c) = (a \vee b) \vee c$.
+**결합 법칙:** 격자 결합은 결합 법칙을 만족합니다: $\forall (a, b, c): a \vee (b \vee c) = (a \vee b) \vee c$.
 
-On the other hand, these properties imply restrictions on the type promotion systems they can represent; in particular **not every type promotion table can be represented by a lattice**. A ready example of this is NumPy's full type promotion table; this can be shown quickly by counterexample: here are three scalar types whose promotion behavior in NumPy is non-associative:
+반면 이런 성질은 표현할 수 있는 타입 승격 체계에 제약을 줍니다. 특히 **모든 타입 승격 표를 격자로 표현할 수 있는 것은 아닙니다**. 대표적인 예가 NumPy의 전체 타입 승격 표이며, 이는 반례로 간단히 보일 수 있습니다. 다음은 NumPy에서 승격 동작이 결합 법칙을 만족하지 않는 세 가지 스칼라 타입입니다:
 
 ```{code-cell}
 :id: AbApKMiPXls8
@@ -139,24 +137,24 @@ print(np.dtype(a + (b + c)))
 
 +++ {"id": "_VGHxo50FMh8"}
 
-Such a result may come as a surprise to users: we generally expect mathematical expressions to map to mathematical concepts, so, for example, `a + b + c` should be equivalent to `c + b + a`; `x * (y + z)` should be equivalent to `x * y + x * z`. If type promotion is non-associative or non-commutative, these properties no longer apply.
+이런 결과는 사용자에게 뜻밖일 수 있습니다. 우리는 보통 수식 표현이 수학 개념에 대응하리라 기대합니다. 예를 들어 `a + b + c`는 `c + b + a`와 동등해야 하고, `x * (y + z)`는 `x * y + x * z`와 동등해야 합니다. 타입 승격이 결합 법칙이나 교환 법칙을 만족하지 않으면 이런 성질은 더 이상 성립하지 않습니다.
 
-Further, a lattice-based type promotion system is simpler to conceptualize and understand when compared to a table-based system. For example, JAX recognizes 18 distinct types: a promotion lattice consisting of 18 nodes and sparse, well-motivated connections between them is far easier to hold in one's mind than a table of 324 entries.
+게다가 격자 기반 타입 승격 체계는 표 기반 체계보다 개념을 잡고 이해하기가 더 쉽습니다. 예를 들어 JAX는 18개의 서로 다른 타입을 인식합니다. 18개의 노드와 그 사이의 드문드문하고 타당한 이유가 있는 연결로 이루어진 승격 격자는, 항목이 324개인 표보다 머릿속에 담아 두기가 훨씬 쉽습니다.
 
-For this reason, we opt to use a lattice-based type promotion system for JAX.
+이런 이유로 JAX에는 격자 기반 타입 승격 체계를 사용하기로 했습니다.
 
 +++ {"id": "cdkJV3qqUrO_"}
 
-## Type Promotion within Categories
+## 범주 내 타입 승격
 
-Numerical computing libraries generally provide more than just `int`, `float`, and `complex`; within each of these categories there are a variety of possible precisions, denoted by the number of bits used in the numerical representation. The categories we will consider here are:
+수치 계산 라이브러리는 보통 `int`, `float`, `complex`만 제공하는 데 그치지 않습니다. 각 범주 안에는 수치 표현에 사용되는 비트 수로 나타내는 다양한 정밀도가 있습니다. 여기서 살펴볼 범주는 다음과 같습니다:
 
-- *unsigned integers* which include `uint8`, `uint16`, `uint32` & `uint64` (we'll use `u8`, `u16`, `u32`, `u64` for short)
-- *signed integers* which include `int8`, `int16`, `int32` & `int64` (we'll use `i8`, `i16`, `i32`, `i64` for short)
-- *floating point*, which include `float16`, `float32` & `float64` (we'll use `f16`, `f32`, `f64` for short)
-- *complex floating point*, which include `complex64` & `complex128` (we'll use `c64`, `c128` for short)
+- *부호 없는 정수*: `uint8`, `uint16`, `uint32`, `uint64`가 포함됩니다(줄여서 `u8`, `u16`, `u32`, `u64`로 표기합니다).
+- *부호 있는 정수*: `int8`, `int16`, `int32`, `int64`가 포함됩니다(줄여서 `i8`, `i16`, `i32`, `i64`로 표기합니다).
+- *부동소수점*: `float16`, `float32`, `float64`가 포함됩니다(줄여서 `f16`, `f32`, `f64`로 표기합니다).
+- *복소수 부동소수점*: `complex64`, `complex128`이 포함됩니다(줄여서 `c64`, `c128`로 표기합니다).
 
-Numpy's type promotion semantics **within** each of these four categories is relatively straightforward: the ordered hierarchy of types translates directly to four separate lattices representing in-category type promotion rules:
+이 네 범주 각각의 **내부에서** NumPy의 타입 승격 의미론은 비교적 간단합니다. 순서가 있는 타입 계층이 그대로 범주 내 타입 승격 규칙을 나타내는 네 개의 개별 격자로 옮겨집니다:
 
 ```{code-cell}
 :cellView: form
@@ -185,59 +183,59 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "3m8_BFDqdxvQ"}
 
-In terms of promotion of values to 64-bit that JAX seeks to avoid, these same-kind promotion semantics within each type category are unproblematic: the only way to produce a 64-bit output is to have a 64-bit input.
+JAX가 피하고자 하는 64비트로의 승격이라는 측면에서 보면, 각 타입 범주 안에서 이루어지는 이런 같은 종류 간의 승격 의미론은 문제가 되지 않습니다. 64비트 출력이 나오려면 64비트 입력이 있어야만 하기 때문입니다.
 
 +++ {"id": "pspgwrv2gNJw"}
 
-## Enter Python Scalars
+## Python 스칼라의 등장
 
-Let's now think about where Python scalars fit into the mix.
+이제 Python 스칼라가 여기에 어떻게 들어맞는지 생각해 봅시다.
 
-In NumPy, promotion behavior differs depending on whether the inputs are arrays or scalars. For example, when operating on two scalars, normal promotion rules apply:
+NumPy의 승격 동작은 입력이 배열인지 스칼라인지에 따라 다릅니다. 예를 들어 두 스칼라를 연산할 때는 일반적인 승격 규칙이 적용됩니다:
 
 ```{code-cell}
 :id: -5boZVhbhG-k
 
-x = np.int8(0)  # int8 scalar
-y = 1  # Python int = int64 scalar
+x = np.int8(0)  # int8 스칼라
+y = 1  # Python int = int64 스칼라
 (x + y).dtype
 ```
 
 +++ {"id": "9TXL8PYfPptN"}
 
-Here the Python value `1` is treated as an `int64`, and straightforward within-category rules lead to an `int64` result.
+여기서 Python 값 `1`은 `int64`로 취급되며, 간단한 범주 내 규칙에 따라 결과는 `int64`가 됩니다.
 
-In operations between Python scalars and NumPy arrays, however, scalars defer to the dtype of the array. For example:
+그러나 Python 스칼라와 NumPy 배열 사이의 연산에서는 스칼라가 배열의 dtype을 따릅니다. 예를 들면 다음과 같습니다:
 
 ```{code-cell}
 :id: U2P8nbEskxC_
 
-x = np.zeros(1, dtype='int8')  # int8 array
-y = 1  # Python int = int64 scalar
+x = np.zeros(1, dtype='int8')  # int8 배열
+y = 1  # Python int = int64 스칼라
 (x + y).dtype
 ```
 
 +++ {"id": "sRiTUEOWP_7O"}
 
-Here the bit width of the `int64` scalar is ignored, deferring to the bit width of the array.
+여기서는 `int64` 스칼라의 비트 폭이 무시되고 배열의 비트 폭을 따릅니다.
 
-There is another detail here: when NumPy type promotion involves a scalar, the output dtype is value-dependent: if the Python scalar is too large for the given dtype, it is promoted to a compatible type:
+여기에는 또 다른 세부 사항이 있습니다. NumPy 타입 승격에 스칼라가 관여하면 출력 dtype이 값에 따라 달라집니다. Python 스칼라가 주어진 dtype에 비해 너무 크면 호환되는 타입으로 승격됩니다:
 
 ```{code-cell}
 :id: JNpNwSwjihCb
 
-x = np.zeros(1, dtype='int8')  # int8 array
-y = 1000  # int64 scalar
+x = np.zeros(1, dtype='int8')  # int8 배열
+y = 1000  # int64 스칼라
 (x + y).dtype
 ```
 
 +++ {"id": "LajRXAuvRLbW"}
 
-For the purposes of JAX, **value-dependent promotion is a non-starter** because of the nature of JIT compilation and other transformations, which act on abstract representations of data without reference to their value.
+JAX에서 **값에 의존하는 승격은 애초에 고려 대상이 될 수 없습니다**. JIT 컴파일을 비롯한 변환은 본질적으로 데이터의 값을 참조하지 않고 추상적인 표현에 대해 동작하기 때문입니다.
 
 +++ {"id": "Ep3RJciFk_aX"}
 
-Ignoring value-dependent effects, the signed integer branch of NumPy's type promotion can be represented in the following lattice, where we'll use `*` to mark scalar dtypes:
+값에 의존하는 효과를 무시하면, NumPy 타입 승격에서 부호 있는 정수 갈래는 다음 격자로 나타낼 수 있습니다. 여기서 `*`는 스칼라 dtype을 표시합니다:
 
 ```{code-cell}
 :cellView: form
@@ -265,9 +263,9 @@ ax.set_ylim(-1, 3);
 
 +++ {"id": "SyVphPnfSwbt"}
 
-A similar pattern holds within the `uint`, `float`, and `complex` lattices.
+`uint`, `float`, `complex` 격자 안에서도 비슷한 패턴이 성립합니다.
 
-For the sake of simplicity, let's collapse each category of scalar types into a single node, denoted by `u*`, `i*`, `f*`, and `c*` respectively. Our set of in-category lattices can now be represented like this:
+단순하게 나타내기 위해 스칼라 타입의 각 범주를 노드 하나로 합치고 각각 `u*`, `i*`, `f*`, `c*`로 표기하겠습니다. 이제 범주 내 격자들을 다음과 같이 나타낼 수 있습니다:
 
 ```{code-cell}
 :cellView: form
@@ -296,8 +294,7 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "yft3cGgtUyYx"}
 
-In some senses, putting scalars at the left is a strange choice: the scalar types may contain values of any width, but when interacting with an array of a given type, the promotion result defers to the array type.
-The benefit of this is that when you perform an operation like `x + 2` for an array `x`, the type of `x` will carry to the result no matter its width:
+어떤 의미에서 스칼라를 왼쪽에 두는 것은 이상한 선택입니다. 스칼라 타입에는 어떤 폭의 값이든 들어갈 수 있지만, 주어진 타입의 배열과 상호작용할 때 승격 결과는 배열 타입을 따르기 때문입니다. 이 방식의 장점은 배열 `x`에 대해 `x + 2` 같은 연산을 수행할 때, 폭에 상관없이 `x`의 타입이 결과로 이어진다는 것입니다:
 
 ```{code-cell}
 :id: _MzOX_HCVfOT
@@ -309,25 +306,25 @@ for dtype in [np.int8, np.int16, np.int32, np.int64]:
 
 +++ {"id": "wmbZEheuVuDH"}
 
-This behavior gives motivation to our `*` notation for scalar values: the `*` is reminiscent of a wildcard that can take on any desired value.
+이 동작이 스칼라 값에 `*` 표기를 쓰는 이유입니다. `*`는 원하는 값은 무엇이든 될 수 있는 와일드카드를 연상시킵니다.
 
-The benefit of these semantics is that you can readily express sequences of operations with clean Python code, without having to explicitly cast scalars to the appropriate type. Imagine if rather than writing this:
+이런 의미론의 장점은 스칼라를 적절한 타입으로 명시적으로 캐스팅하지 않고도 일련의 연산을 깔끔한 Python 코드로 쉽게 표현할 수 있다는 것입니다. 다음과 같이 쓰는 대신:
 ```python
 3 * (x + 1) ** 2
 ```
-you had to write this:
+이렇게 써야 한다고 상상해 보세요:
 ```python
 np.int32(3) * (x + np.int32(1)) ** np.int32(2)
 ```
-Although it is explicit, numerical code would become tedious to read or write. With the scalar promotion semantics described above, given an array `x` of type `int32`, the types in the second statement are implicit within the first.
+명시적이기는 하지만, 수치 코드를 읽고 쓰는 일이 번거로워질 것입니다. 위에서 설명한 스칼라 승격 의미론이 있으면, `int32` 타입의 배열 `x`가 주어졌을 때 두 번째 코드의 타입이 첫 번째 코드에 암묵적으로 들어 있습니다.
 
 +++ {"id": "HX7yeIf6jbjz"}
 
-## Combining Lattices
+## 격자 결합하기
 
-Recall that we began our discussion by introducing the lattice representing type promotion within Python: `int -> float -> complex`. Let's rewrite this as `i* -> f* -> c*`, and let's further allow `i*` to subsume `u*` (after all, there is no unsigned integer scalar type in Python).
+이 논의는 Python 내부의 타입 승격을 나타내는 격자 `int -> float -> complex`를 소개하면서 시작했습니다. 이를 `i* -> f* -> c*`로 고쳐 쓰고, `i*`가 `u*`를 포괄하도록 하겠습니다(어차피 Python에는 부호 없는 정수 스칼라 타입이 없습니다).
 
-Putting these all together, we get the following partial lattice representing type promotion between Python scalars and numpy arrays:
+이를 모두 합치면 Python 스칼라와 NumPy 배열 사이의 타입 승격을 나타내는 다음과 같은 부분 격자를 얻습니다:
 
 ```{code-cell}
 :cellView: form
@@ -358,30 +355,29 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "WVjEMlmm9RS5"}
 
-Notice that this is not (yet) a true lattice: there are many pairs of nodes for which a join does not exist. However, we can think of this as a *partial* lattice, in which some pairs of nodes do not have a defined promotion behavior, and the defined portion of this partial lattice does correctly describe NumPy's array promotion behavior (leaving aside value-dependent semantics mentioned above).
+이것이 (아직은) 진정한 격자가 아니라는 점에 주목하세요. 결합이 존재하지 않는 노드 쌍이 많습니다. 하지만 이를 일부 노드 쌍의 승격 동작이 정의되지 않은 *부분* 격자로 생각할 수 있으며, 이 부분 격자에서 정의된 부분은 (앞에서 언급한 값에 의존하는 의미론을 제외하면) NumPy의 배열 승격 동작을 정확하게 나타냅니다.
 
-This sets up a nice framework by which we can think about filling-out these undefined promotion rules, by adding connections on this graph. But which connections to add?
-Broadly speaking, we want any additional connections to satisfy a few properties:
+이렇게 하면 이 그래프에 연결을 추가해 정의되지 않은 승격 규칙을 채워 나가는 방식으로 생각할 수 있는 좋은 틀이 마련됩니다. 그렇다면 어떤 연결을 추가해야 할까요? 대체로 추가하는 연결은 다음과 같은 성질을 만족하는 편이 좋습니다:
 
-1. Promotion should satisfy the commutative and associative properties: in other words, the graph should remain a (partial) lattice.
+1. 승격은 교환 법칙과 결합 법칙을 만족해야 합니다. 다시 말해 그래프는 계속 (부분) 격자여야 합니다.
 
-2. Promotion should never allow for dropping entire components of data: for example, we should never promote `complex` to `float`, as it would discard any imaginary parts.
+2. 승격으로 데이터의 구성 요소 전체가 버려져서는 절대 안 됩니다. 예를 들어 `complex`를 `float`으로 승격하면 허수부가 사라지므로 절대 그렇게 해서는 안 됩니다.
 
-3. Promotion should never lead to an unhandled overflow. For example, the maximum possible `uint32` is twice as large as the maximum possible `int32`, so we should not implicitly promote `uint32` to `int32`. 
+3. 승격이 처리되지 않는 오버플로로 이어져서는 절대 안 됩니다. 예를 들어 `uint32`의 최댓값은 `int32`의 최댓값보다 두 배 크므로, `uint32`를 `int32`로 암묵적으로 승격해서는 안 됩니다.
 
-4. Wherever possible, promotion should avoid loss of precision. For example, an `int64` value may have 64 bits of mantissa, so promoting `int64` to `float64` represents a possible loss of precision. However, the maximum representable float64 is larger than the maximum representable int64, so in this case criterion #3 is still satisfied.
+4. 가능한 한 승격에서 정밀도 손실을 피해야 합니다. 예를 들어 `int64` 값의 가수(mantissa)는 64비트일 수 있으므로, `int64`를 `float64`로 승격하면 정밀도가 손실될 수 있습니다. 하지만 float64로 표현할 수 있는 최댓값은 int64로 표현할 수 있는 최댓값보다 크므로, 이 경우에도 기준 #3은 만족합니다.
 
-5. Wherever possible, binary promotion should avoid resulting in types that are wider than the inputs. This is to ensure that JAX's implicit promotions remain friendly to accelerator-based workflows, in which users often want to restrict types to 32-bit (or in some cases 16-bit) values.
+5. 가능한 한 이항 승격에서 입력보다 폭이 넓은 타입이 나오지 않아야 합니다. 이는 JAX의 암묵적 승격이 가속기 기반 워크플로에 적합하도록 유지하기 위한 것입니다. 이런 워크플로에서는 타입을 32비트(경우에 따라 16비트) 값으로 제한하려는 사용자가 많습니다.
 
-Each new connection on the lattice introduces some level of convenience to the user (a new set of types that can interact without explicit casting), but the convenience may become too costly if any of the above criteria are violated. Developing a full promotion lattice involves striking a balance between this convenience and this cost.
+격자에 새로운 연결을 추가할 때마다 사용자는 어느 정도 편리해지지만(명시적 캐스팅 없이 상호작용할 수 있는 타입 조합이 새로 생깁니다), 위 기준 중 하나라도 어긴다면 그 편리함의 대가가 너무 클 수 있습니다. 완전한 승격 격자를 개발하려면 이 편리함과 비용 사이에서 균형을 잡아야 합니다.
 
 +++ {"id": "GSqwTTS8nYdn"}
 
-## Mixed Promotion: Float and Complex
+## 혼합 승격: 부동소수점과 복소수
 
-Let's begin with what is perhaps the easiest case, that of promotion between float and complex values.
+아마도 가장 쉬운 경우인 부동소수점 값과 복소수 값 사이의 승격부터 시작하겠습니다.
 
-Complex numbers are made up of pairs of floating point numbers, and so we have a natural path of promotion between them: cast float to complex while maintaining the width of the real part. In terms of our partial lattice representation, it would look like this:
+복소수는 부동소수점 수의 쌍으로 이루어지므로 둘 사이에는 자연스러운 승격 경로가 있습니다. 실수부의 폭을 유지하면서 부동소수점을 복소수로 캐스팅하는 것입니다. 부분 격자로 나타내면 다음과 같습니다:
 
 ```{code-cell}
 :cellView: form
@@ -412,15 +408,15 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "nfIoOEXizLPQ"}
 
-This turns out to represent exactly the semantics used by Numpy in mixed float/complex type promotion.
+이는 NumPy가 부동소수점/복소수 혼합 타입 승격에 사용하는 의미론과 정확히 일치합니다.
 
 +++ {"id": "obx6SlFAhTFA"}
 
-## Mixed Promotion: Signed & Unsigned Integers
+## 혼합 승격: 부호 있는 정수와 부호 없는 정수
 
-For the next case, let's consider something a bit more difficult: promotion between signed and unsigned integers. For example, when promoting `uint8` to a signed integer, how many bits do we need?
+다음으로 조금 더 어려운 경우인 부호 있는 정수와 부호 없는 정수 사이의 승격을 살펴보겠습니다. 예를 들어 `uint8`을 부호 있는 정수로 승격할 때는 몇 비트가 필요할까요?
 
-At first glance, you might think it natural to promote `uint8` to `int8`; but the largest `uint8` numbers are not representable in `int8`. For this reason, it makes more sense to promote unsigned integers to integers with twice the number of bits; this promotion behavior can be represented by adding the following connections to the promotion lattice:
+언뜻 보기에는 `uint8`을 `int8`로 승격하는 것이 자연스러워 보일 수 있지만, 가장 큰 `uint8` 수들은 `int8`로 표현할 수 없습니다. 그래서 부호 없는 정수는 비트 수가 두 배인 정수로 승격하는 편이 더 합리적입니다. 이 승격 동작은 승격 격자에 다음 연결을 추가해 나타낼 수 있습니다:
 
 ```{code-cell}
 :cellView: form
@@ -451,15 +447,15 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "Ng3SCvpnA2-p"}
 
-Again, the connections added here are precisely the promotion semantics implemented by Numpy for mixed-integer promotion.
+이번에도 여기서 추가한 연결은 NumPy가 혼합 정수 승격에 구현한 승격 의미론과 정확히 일치합니다.
 
 +++ {"id": "EuzHht0CjbWf"}
 
-### How to handle `uint64`?
+### `uint64`는 어떻게 처리할까요?
 
-The approach to mixed signed/unsigned integer promotion leaves out one type: `uint64`. Following the pattern above, the output of a mixed-integer operation involving `uint64` should result in `int128`, but this is not a standard available dtype.
+부호 있는 정수와 부호 없는 정수를 섞어 승격하는 이 방식에는 빠진 타입이 하나 있습니다. 바로 `uint64`입니다. 위의 패턴을 따르면 `uint64`가 관여하는 혼합 정수 연산의 출력은 `int128`이 되어야 하지만, 이는 표준으로 제공되는 dtype이 아닙니다.
 
-Numpy's choice here is to promote to `float64`:
+NumPy는 이 경우 `float64`로 승격하기로 했습니다:
 
 ```{code-cell}
 :id: ZKUCX9ryjzhN
@@ -469,14 +465,13 @@ Numpy's choice here is to promote to `float64`:
 
 +++ {"id": "yV-9Uka-j98S"}
 
-However, this may be a surprising convention: it's the only case in which promotion of integer types does not result in an integer.
-For now, we will leave `uint64` promotion undefined, and return to it later.
+하지만 이는 뜻밖의 규약일 수 있습니다. 정수 타입의 승격 결과가 정수가 아닌 유일한 경우이기 때문입니다. 지금은 `uint64` 승격을 정의하지 않은 채로 두고 나중에 다시 다루겠습니다.
 
 +++ {"id": "BBNC59v_pTSY"}
 
-## Mixed Promotion: Integer and Floating
+## 혼합 승격: 정수와 부동소수점
 
-When promoting integers to floating point, we might start with the same thought process as mixed promotion between signed and unsigned integers. A 16-bit signed or unsigned integer cannot be represented at full precision by a 16-bit float, which has only 10 bits of mantissa. Therefore, it might make sense to promote integers to floats represented by twice the number of bits:
+정수를 부동소수점으로 승격할 때도 부호 있는 정수와 부호 없는 정수 사이의 혼합 승격과 같은 사고 과정으로 시작할 수 있습니다. 부호가 있든 없든 16비트 정수는 가수가 10비트뿐인 16비트 부동소수점으로 완전한 정밀도로 표현할 수 없습니다. 따라서 정수를 비트 수가 두 배인 부동소수점으로 승격하는 것이 합리적일 수 있습니다:
 
 ```{code-cell}
 :cellView: form
@@ -507,21 +502,21 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "gYIJaqkCuh35"}
 
-This is effectively what Numpy type promotion does, but in doing so it breaks the lattice property of the graph: for example, the pair *{i8, u8}* no longer has a unique least upper bound: the possibilities are *i16* and *f16*, which are unorderable on the graph. This turns out to be the source of NumPy's non-associative type promotion highlighted above.
+이는 사실상 NumPy의 타입 승격이 하는 일이지만, 그 과정에서 그래프의 격자 성질이 깨집니다. 예를 들어 *{i8, u8}* 쌍에는 더 이상 유일한 최소 상계가 없습니다. 후보는 *i16*과 *f16*인데, 그래프에서 이 둘 사이에는 순서를 매길 수 없습니다. 이것이 바로 앞에서 살펴본, 결합 법칙을 만족하지 않는 NumPy 타입 승격의 원인입니다.
 
-Can we come up with a modification of NumPy's promotion rules, such that it will satisfy the lattice property, while also giving sensible results for mixed type promotion? There are a few approaches we could take here.
+격자 성질을 만족하면서 혼합 타입 승격에서도 합리적인 결과를 내도록 NumPy의 승격 규칙을 수정할 수 있을까요? 몇 가지 방법을 생각해 볼 수 있습니다.
 
 +++ {"id": "nLXKOk48lfY2"}
 
-### Option 0: Leave integer/floating mixed precision undefined
+### 옵션 0: 정수/부동소수점 혼합 정밀도를 정의하지 않은 채로 두기
 
-To make behavior utterly predictable (at some cost to user convenience), a defensible choice would be to leave as undefined any mixed integer/float promotion beyond Python scalars, stopping with the partial lattice from the previous section. The downside would be the requirement for users to explicitly type-cast when operating between integer and floating-point quantities.
+(사용자의 편의를 어느 정도 희생하더라도) 동작을 완전히 예측 가능하게 만들려면, Python 스칼라를 넘어서는 정수/부동소수점 혼합 승격은 모두 정의하지 않은 채로 두고 앞 절의 부분 격자에서 멈추는 것도 타당한 선택입니다. 단점은 정수와 부동소수점 값 사이에서 연산할 때 사용자가 타입을 명시적으로 캐스팅해야 한다는 점입니다.
 
 +++ {"id": "TETvnofnEiG0"}
 
-### Option 1: Avoiding All Precision Loss
+### 옵션 1: 모든 정밀도 손실 피하기
 
-If our focus is on avoiding precision loss at all costs, we can restore the lattice property by promoting unsigned integers to float via their existing signed integer paths:
+어떤 대가를 치르더라도 정밀도 손실을 피하는 데 초점을 둔다면, 기존의 부호 있는 정수 경로를 거쳐 부호 없는 정수를 부동소수점으로 승격해 격자 성질을 복원할 수 있습니다:
 
 ```{code-cell}
 :cellView: form
@@ -552,17 +547,17 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "zRfInAL21i_m"}
 
-A disadvantage of this approach is that it still leaves `int64` and `uint64` promotion undefined, because there is no standard floating point type with enough bits of mantissa to represent their full range of values. We could relax the precision constraint and complete the lattice by drawing connections from `i64->f64` and `u64->f64`, but those links would run counter to the motivation for this promotion scheme.
+이 방식의 단점은 `int64`와 `uint64`의 승격이 여전히 정의되지 않는다는 것입니다. 이들의 전체 값 범위를 표현할 만큼 가수 비트가 충분한 표준 부동소수점 타입이 없기 때문입니다. 정밀도 제약을 완화하고 `i64->f64`와 `u64->f64` 연결을 그려 격자를 완성할 수도 있지만, 이런 연결은 이 승격 방식의 취지에 어긋납니다.
 
-A second disadvantage is that this lattice makes it difficult to find a sensible place to insert `bfloat16` (see below) while maintaining the lattice property.
+두 번째 단점은 이 격자에서는 격자 성질을 유지하면서 `bfloat16`(아래 참고)을 넣을 합리적인 위치를 찾기 어렵다는 것입니다.
 
-A third disadvantage of this approach, more important for JAX's accelerator backends, is that some operations result in types that are much wider than necessary; for example mixed operations between `uint16` and `float16` would promote all the way to `float64`, which is not ideal.
+세 번째 단점은 JAX의 가속기 백엔드에 더 중요한 문제로, 일부 연산의 결과가 필요 이상으로 훨씬 폭이 넓은 타입이 된다는 것입니다. 예를 들어 `uint16`과 `float16` 사이의 혼합 연산은 `float64`까지 승격되는데, 이는 이상적이지 않습니다.
 
 +++ {"id": "Ksu9PCrTFyJo"}
 
-### Option 2: Avoid most wider-than-necessary promotions
+### 옵션 2: 필요 이상으로 넓은 승격을 대부분 피하기
 
-To address the unnecessary promotions to wider types, we could accept the possibility of some precision loss in integer/float promotion, promoting signed integers to floats of the same width:
+더 넓은 타입으로의 불필요한 승격을 해결하려면, 정수/부동소수점 승격에서 약간의 정밀도 손실 가능성을 받아들이고 부호 있는 정수를 같은 폭의 부동소수점으로 승격하면 됩니다:
 
 ```{code-cell}
 :cellView: form
@@ -593,18 +588,17 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "BfHlmmF_GOo_"}
 
-While this does allow for precision-losing promotions between integers and floats, these promotions will not mis-represent the *magnitude* of the result: though the floating point mantissa is not wide enough to represent all values, the exponent is wide enough to approximate them.
+이 방식에서는 정수와 부동소수점 사이에서 정밀도가 손실되는 승격이 허용되지만, 이런 승격이 결과의 *크기*를 잘못 나타내지는 않습니다. 부동소수점의 가수는 모든 값을 표현할 만큼 넓지 않지만, 지수는 이를 근사할 만큼 충분히 넓기 때문입니다.
 
-This approach also allows a natural promotion path from `int64` to `float64`, though `uint64` remains unpromotable in this scheme. That said, a connection from `u64` to `f64` could be justified more readily here than before.
+이 방식에서는 `int64`에서 `float64`로의 자연스러운 승격 경로도 생기지만, `uint64`는 여전히 승격할 수 없습니다. 그렇기는 해도 `u64`에서 `f64`로의 연결은 앞의 방식보다 여기서 더 쉽게 정당화할 수 있습니다.
 
-This promotion scheme still results in some wider than necessary promotion paths; for example operations between `float32` and `uint32` result in `float64`. Additionally, this lattice makes it difficult to find a sensible place to insert `bfloat16` (see below) while maintaining the lattice property.
+이 승격 방식에도 필요 이상으로 넓어지는 승격 경로가 여전히 있습니다. 예를 들어 `float32`와 `uint32` 사이의 연산 결과는 `float64`입니다. 또한 이 격자에서도 격자 성질을 유지하면서 `bfloat16`(아래 참고)을 넣을 합리적인 위치를 찾기 어렵습니다.
 
 +++ {"id": "7M6EiBDqHNm-"}
 
-### Option 3: Avoid all wider-than-necessary promotions
+### 옵션 3: 필요 이상으로 넓은 승격을 모두 피하기
 
-We can avoid *all* non-ideal 64-bit promotions if we're willing to fundamentally change our thinking around integer and float promotions.
-Just as scalars always defer to the widths of array types, we can make integers always defer to the width of float types:
+정수와 부동소수점 승격에 대한 생각을 근본적으로 바꿀 의향이 있다면, 이상적이지 않은 64비트 승격을 *모두* 피할 수 있습니다. 스칼라가 항상 배열 타입의 폭을 따르는 것처럼, 정수가 항상 부동소수점 타입의 폭을 따르게 하면 됩니다:
 
 ```{code-cell}
 :cellView: form
@@ -635,14 +629,13 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "xBDCy0AnGsbJ"}
 
-This involves a small sleight of hand: previously we had used `f*` to refer to a scalar type. In this lattice, `f*` might be applied to the array output of a mixed computation. Instead of thinking of `f*` as a scalar, we could think of it as a special kind of `float` value with distinct promotion rules: in JAX we refer to this as a *weak float*; see below.
+여기에는 작은 속임수가 있습니다. 앞에서는 `f*`를 스칼라 타입을 가리키는 데 사용했습니다. 이 격자에서는 `f*`가 혼합 계산의 배열 출력에도 적용될 수 있습니다. `f*`를 스칼라로 생각하는 대신, 별도의 승격 규칙을 가진 특별한 종류의 `float` 값으로 생각할 수 있습니다. JAX에서는 이를 *약한 float*(weak float)이라고 부릅니다. 아래를 참고하세요.
 
-The advantage of this approach is that, outside unsigned ints, it avoids *all* wider-than-necessary promotions: you can never get an f64 output without a 64-bit input, and you can never get an f32 output without a 32-bit input: this results in convenient semantics for working on accelerators while avoiding inadvertent 64-bit values.
+이 방식의 장점은 부호 없는 정수를 제외하면 필요 이상으로 넓은 승격을 *모두* 피한다는 것입니다. 64비트 입력 없이는 절대 f64 출력이 나올 수 없고, 32비트 입력 없이는 절대 f32 출력이 나올 수 없습니다. 그 결과 의도치 않은 64비트 값을 피하면서 가속기에서 작업하기에 편리한 의미론이 됩니다.
 
-This feature of giving primacy to floating point types resembles the type promotion behavior of PyTorch.
-This lattice also happens to generate a promotion table that very closely resembles JAX's original *ad hoc* type promotion scheme, which was not based on a lattice but had the property of giving primacy to floating point types.
+부동소수점 타입을 우선하는 이런 특징은 PyTorch의 타입 승격 동작과 비슷합니다. 또한 이 격자에서 만들어지는 승격 표는 JAX가 원래 사용하던 *임시방편적인(ad hoc)* 타입 승격 방식과 매우 비슷합니다. 원래 방식은 격자에 기반하지 않았지만 부동소수점 타입을 우선하는 성질이 있었습니다.
 
-This lattice additionally offers a natural location to insert `bfloat16`, without the need to impose an ordering between `bf16` and `f16`:
+이 격자에는 `bf16`과 `f16` 사이에 순서를 강제하지 않고도 `bfloat16`을 넣을 수 있는 자연스러운 위치까지 있습니다:
 
 ```{code-cell}
 :cellView: form
@@ -673,31 +666,30 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "6oNhanFa2UoQ"}
 
-This is important because `f16` and `bf16` are not comparable because they utilize their bits differently: `bf16` represents a larger range at lower precision, while `f16` represents a smaller range at higher precision.
+이 점이 중요한 이유는 `f16`과 `bf16`이 비트를 다르게 활용하므로 서로 비교할 수 없기 때문입니다. `bf16`은 더 넓은 범위를 더 낮은 정밀도로 표현하고, `f16`은 더 좁은 범위를 더 높은 정밀도로 표현합니다.
 
 +++ {"id": "FZ6ana2UooNh"}
 
-However, these advantages comes with a few tradeoffs:
+그러나 이런 장점에는 몇 가지 절충점이 따릅니다:
 
-- mixed float/integer promotion is very prone to precision loss: for example, `int64` (with a maximum value of $9.2 \times 10^{18}$) can be promoted to `float16` (with a maximum value of $6.5 \times 10^4$), meaning most representable values will become `inf`.
-- as mentioned above, `f*` can no longer be thought of as a "scalar type", but as a different flavor of float64. In JAX's parlance, this is referred to as a [*weak type*](https://docs.jax.dev/en/latest/type_promotion.html#weakly-typed-values-in-jax), in that it is represented as 64-bit, but only weakly holds to this bit width in promotion with other values.
+- 부동소수점/정수 혼합 승격에서는 정밀도 손실이 매우 일어나기 쉽습니다. 예를 들어 `int64`(최댓값 $9.2 \times 10^{18}$)는 `float16`(최댓값 $6.5 \times 10^4$)으로 승격될 수 있으며, 이 경우 표현할 수 있는 대부분의 값이 `inf`가 됩니다.
+- 앞에서 언급했듯이 `f*`는 더 이상 "스칼라 타입"이 아니라 float64의 또 다른 변종으로 생각해야 합니다. JAX 용어로는 이를 [*약한 타입*](https://docs.jax.dev/en/latest/type_promotion.html#weakly-typed-values-in-jax)이라고 합니다. 64비트로 표현되지만, 다른 값과 함께 승격될 때는 이 비트 폭을 약하게만 유지하기 때문입니다.
 
-Note that also, this approach still leaves the `uint64` promotion question unanswered, although it is perhaps reasonable to close the lattice by connecting `u64` to `f*`.
+또한 이 방식에서도 `uint64` 승격 문제가 여전히 해결되지 않는다는 점에 유의하세요. 다만 `u64`를 `f*`에 연결해 격자를 완성하는 것은 합리적일 수 있습니다.
 
 +++ {"id": "hLAcEHg7Vm-B"}
 
-## Type Promotion in JAX
+## JAX의 타입 승격
 
-In designing the type promotion semantics of JAX, we kept in mind many of these ideas, and leaned heavily on a few things:
+JAX의 타입 승격 의미론을 설계할 때 이런 아이디어를 두루 염두에 두었으며, 특히 다음 몇 가지에 크게 의존했습니다:
 
-1. We chose to constrain JAX's type promotion semantics to graphs that satisfy the lattice property: this is to ensure associativity and commutativity, but also to allow the semantics to be compactly described in a DAG, rather than requiring a large table.
+1. JAX의 타입 승격 의미론을 격자 성질을 만족하는 그래프로 제한하기로 했습니다. 이는 결합 법칙과 교환 법칙을 보장하기 위한 것이기도 하지만, 큰 표 없이 의미론을 DAG로 간결하게 나타낼 수 있게 하기 위한 것이기도 합니다.
 
-2. We leaned toward semantics that avoid inadvertent promotion to wider types, particularly when it comes to float values, in order to benefit computation on accelerators.
+2. 가속기에서의 계산에 도움이 되도록, 특히 부동소수점 값에서 더 넓은 타입으로의 의도치 않은 승격을 피하는 의미론을 선호했습니다.
 
-3. We were fine accepting potential loss of precision (but not loss of magnitude) in mixed type promotion if it were required to maintain (1) and (2)
+3. (1)과 (2)를 유지하는 데 필요하다면 혼합 타입 승격에서 정밀도가 손실될 가능성(크기의 손실은 제외)은 받아들여도 괜찮다고 보았습니다.
 
-With this in mind, JAX has adopted Option 3. Or rather, a slightly modified version of Option 3 that draws the connection between `u64` and `f*`, in order to create a true lattice.
-Rearranging the nodes for clarity, JAX's type promotion lattice then looks like this:
+이를 염두에 두고 JAX는 옵션 3을 채택했습니다. 더 정확히 말하면, 진정한 격자를 만들기 위해 `u64`와 `f*` 사이에 연결을 그은, 옵션 3을 약간 수정한 버전입니다. 보기 쉽게 노드를 다시 배치하면 JAX의 타입 승격 격자는 다음과 같습니다:
 
 ```{code-cell}
 :cellView: form
@@ -730,21 +722,21 @@ nx.draw(graph, with_labels=True, node_size=1500, node_color='lightgray', pos=pos
 
 +++ {"id": "o0-E2KWjYEXO"}
 
-The behavior resulting from this choice is summarized in [JAX Type Promotion Semantics](https://docs.jax.dev/en/latest/type_promotion.html). Notably, aside from the inclusion of larger unsigned types (`u16`, `u32`, `u64`) and some details about the behavior of scalar/weak types (`i*`, `f*`, `c*`), this type promotion scheme turns out to be very close to that chosen by PyTorch.
+이 선택에서 비롯된 동작은 [JAX 타입 승격 의미론](https://docs.jax.dev/en/latest/type_promotion.html)에 요약되어 있습니다. 특히 더 큰 부호 없는 타입(`u16`, `u32`, `u64`)이 포함된다는 점과 스칼라/약한 타입(`i*`, `f*`, `c*`)의 동작에 관한 몇 가지 세부 사항을 제외하면, 이 타입 승격 방식은 PyTorch가 선택한 방식과 매우 비슷합니다.
 
-For those interested, the appendix below prints the full promotion tables used by NumPy, Tensorflow, PyTorch, and JAX.
+관심 있는 독자를 위해 아래 부록에서 NumPy, TensorFlow, PyTorch, JAX가 사용하는 전체 승격 표를 출력합니다.
 
 +++ {"id": "gkbaKRmOtXJ4"}
 
-## Appendix: Example Type Promotion Tables
+## 부록: 타입 승격 표 예시
 
-The following are some examples of implicit type promotion tables implemented by various Python array computing libraries.
+다음은 여러 Python 배열 계산 라이브러리에 구현된 암묵적 타입 승격 표의 예입니다.
 
 +++ {"id": "KFgIKR70s1gw"}
 
-### NumPy Type Promotion
+### NumPy 타입 승격
 
-Note that NumPy does not include the `bfloat16` dtype, and that the table below ignores value-dependent effects.
+NumPy에는 `bfloat16` dtype이 없으며, 아래 표에서는 값에 의존하는 효과를 무시한다는 점에 유의하세요.
 
 ```{code-cell}
 :cellView: form
@@ -794,9 +786,9 @@ display.HTML(table.to_html())
 
 +++ {"id": "JTMHTqQBs8Jv"}
 
-### Tensorflow Type Promotion
+### TensorFlow 타입 승격
 
-Tensorflow avoids defining implicit type promotion, except for Python scalars in limited cases. The table is asymmetric because in `tf.add(x, y)`, the type of `y` must be coercible to the type of `x`.
+TensorFlow는 제한된 경우의 Python 스칼라를 제외하면 암묵적 타입 승격을 정의하지 않습니다. 표가 비대칭인 이유는 `tf.add(x, y)`에서 `y`의 타입을 `x`의 타입으로 강제 변환할 수 있어야 하기 때문입니다.
 
 ```{code-cell}
 :cellView: form
@@ -846,10 +838,9 @@ display.HTML(table.to_html())
 
 +++ {"id": "Mff8P-dptB1P"}
 
-### PyTorch Type Promotion
+### PyTorch 타입 승격
 
-Notice that torch does not include unsigned integer types larger than `uint8`.
-Aside from this and some details about promotion with scalar/weak types, the table is close to that used by `jax.numpy`.
+torch에는 `uint8`보다 큰 부호 없는 정수 타입이 없다는 점에 주목하세요. 이 점과 스칼라/약한 타입의 승격에 관한 몇 가지 세부 사항을 제외하면, 이 표는 `jax.numpy`가 사용하는 표와 비슷합니다.
 
 ```{code-cell}
 :cellView: form
@@ -898,9 +889,9 @@ display.HTML(table.to_html())
 
 +++ {"id": "-7FLQxLqtIwp"}
 
-### JAX Type Promotion: `jax.numpy`
+### JAX 타입 승격: `jax.numpy`
 
-`jax.numpy` follows type promotion rules laid out at https://docs.jax.dev/en/latest/type_promotion.html. Here we use `i*`, `f*`, `c*` to indicate both Python scalars and weakly-typed arrays.
+`jax.numpy`는 https://docs.jax.dev/en/latest/type_promotion.html 에 제시된 타입 승격 규칙을 따릅니다. 여기서 `i*`, `f*`, `c*`는 Python 스칼라와 약한 타입의 배열을 모두 나타냅니다.
 
 ```{code-cell}
 :cellView: form
@@ -953,8 +944,8 @@ display.HTML(table.to_html())
 
 +++ {"id": "cCVohsfUtP0m"}
 
-### JAX Type Promotion: `jax.lax`
-`jax.lax` is lower-level, and does not do any implicit promotion. Here we use `i*`, `f*`, `c*` to indicate both Python scalars and weakly-typed arrays.
+### JAX 타입 승격: `jax.lax`
+`jax.lax`는 더 저수준이며 암묵적 승격을 전혀 하지 않습니다. 여기서 `i*`, `f*`, `c*`는 Python 스칼라와 약한 타입의 배열을 모두 나타냅니다.
 
 ```{code-cell}
 :cellView: form

@@ -1,116 +1,72 @@
 (jep-effver)=
-# JEP 25516: Effort-based versioning for JAX
+# JEP 25516: JAX의 노력 기반 버전 관리
 
-*This proposal was adopted as of version 0.5.0*
+*이 제안은 버전 0.5.0부터 채택되었습니다*
 
-This document proposes that the JAX core library should explicitly adopt
-**Effort-based versioning (EffVer)** for past and future releases.
-This versioning scheme is more fully described in
-[EffVer: Version your code by the effort required to upgrade](https://jacobtomlinson.dev/effver/). 
+이 문서에서는 JAX 코어 라이브러리가 과거와 향후의 릴리스에 대해 **노력 기반 버전 관리(Effort-based versioning, EffVer)를** 명시적으로 채택할 것을 제안합니다. 이 버전 관리 방식은 [EffVer: Version your code by the effort required to upgrade](https://jacobtomlinson.dev/effver/)에 더 자세히 설명되어 있습니다.
 
-The sections below discuss some of the considerations that favor this approach.
+아래 섹션에서는 이 접근 방식을 지지하는 몇 가지 고려 사항을 논의합니다.
 
-## Key features of EffVer
-Effort-based versioning is a three-number versioning system, similar to the better
-known semantic versioning ([SemVer](https://semver.org/)).
-It uses a three-number version of the form **MACRO** . **MESO** . **MICRO**,
-where version numbers are incremented based on the *expected effort*
-required to adapt to the change.
+## EffVer의 주요 특징
+노력 기반 버전 관리는 더 잘 알려진 유의적 버전 관리(semantic versioning, [SemVer](https://semver.org/))와 비슷하게 숫자 세 개를 사용하는 버전 관리 체계입니다. **MACRO** . **MESO** . **MICRO** 형식의 세 자리 버전을 사용하며, 변경에 적응하는 데 필요한 *예상 노력*에 따라 버전 번호를 올립니다.
 
-As an example, consider software with current version `2.3.4`:
+예를 들어 현재 버전이 `2.3.4`인 소프트웨어를 생각해 봅시다:
 
-- Increasing the **micro** version (i.e. releasing `2.3.5`) signals to users that
-  little to no effort is necessary on their part to adapt to the changes.
-- Increasing the **meso** version (i.e. releasing `2.4.0`) signals to users that
-  some small effort will be required for existing code to work with the changes.
-- Increasing the **macro** version (i.e. releasing `3.0.0`) signals to users that
-  significant effort may be required to update to the changes.
+- **micro** 버전을 올리는 것(즉 `2.3.5`를 릴리스하는 것)은 변경에 적응하기 위해 사용자가 노력할 필요가 거의 또는 전혀 없음을 알립니다.
+- **meso** 버전을 올리는 것(즉 `2.4.0`을 릴리스하는 것)은 기존 코드가 변경 사항과 함께 동작하게 하려면 약간의 노력이 필요함을 사용자에게 알립니다.
+- **macro** 버전을 올리는 것(즉 `3.0.0`을 릴리스하는 것)은 변경 사항에 맞춰 업데이트하는 데 상당한 노력이 필요할 수 있음을 사용자에게 알립니다.
 
-In some ways, this captures the essence of more commonly-used semantic versioning,
-but avoids phrasing in terms of compatibility guarantees that are hard to meet
-in practice.
+어떤 면에서 이는 더 널리 사용되는 유의적 버전 관리의 핵심을 담아내면서도, 현실적으로 지키기 어려운 호환성 보장의 형태로 표현하는 것은 피합니다.
 
-## Zero version
-In addition, EffVer gives special meaning to the Zero version. Early releases of
-software often are versioned `0.X.Y`, and in this case `X` has the characteristics
-of the macro version, and `Y` has the characteristics of the meso version.
-JAX has been in a zero-version state since its initial release (the version as of
-this writing is `0.4.37`), and EffVer’s zero-version case is a good *post-facto*
-description of the implicit intent behind JAX’s releases to date.
+## 0 버전
+또한 EffVer는 0 버전에 특별한 의미를 부여합니다. 소프트웨어의 초기 릴리스에는 흔히 `0.X.Y`라는 버전을 붙이는데, 이 경우 `X`는 macro 버전의 특성을, `Y`는 meso 버전의 특성을 갖습니다. JAX는 최초 릴리스 이후 계속 0 버전 상태에 있었으며(이 글을 쓰는 시점의 버전은 `0.4.37`입니다), EffVer의 0 버전 사례는 지금까지 JAX 릴리스에 담긴 암묵적인 의도를 *사후적으로* 잘 설명해 줍니다.
 
-In EffVer, bumping from `0.X.Y` to version `1.0.0` is recommended when a certain
-level of stability has been reached in practice:
+EffVer에서는 실제로 어느 정도 안정성에 도달했을 때 `0.X.Y`에서 버전 `1.0.0`으로 올릴 것을 권장합니다:
 
-> If you end up on a version like `0.9.x` for many months it is a good signal that
-> things are pretty stable and that it’s time to switch to a `1.0.0` release.
+> 여러 달 동안 `0.9.x` 같은 버전에 머물러 있다면, 상황이 꽤 안정되었으며 `1.0.0` 릴리스로 전환할 때가 되었다는 좋은 신호입니다.
 
-- **Pros:**
-  - EffVer concisely communicates the intent of a change, without making
-    compatibility guarantees that are difficult to adhere to in practice.
-  - EffVer, via its special casing of zero versions, correctly describes JAX’s
-    release strategy prior to this proposal.
-  - EffVer provides a concrete recommendation for how to think about JAX 1.0.
-- **Cons:**
-  - EffVer is not as well-known as SemVer, and is not as immediately recognizable
-    as CalVer, so may lead to some confusion among users.
+- **장점:**
+  - EffVer는 현실적으로 지키기 어려운 호환성을 보장하지 않으면서도 변경의 의도를 간결하게 전달합니다.
+  - EffVer는 0 버전을 특별하게 취급하므로, 이 제안 이전의 JAX 릴리스 전략을 정확하게 설명합니다.
+  - EffVer는 JAX 1.0을 어떻게 생각해야 하는지에 대한 구체적인 권장 사항을 제공합니다.
+- **단점:**
+  - EffVer는 SemVer만큼 잘 알려져 있지 않고 CalVer만큼 바로 알아볼 수도 없으므로, 사용자들이 다소 혼란스러워할 수 있습니다.
 
-## Alternatives considered
+## 검토한 대안
 
-We considered a few alternatives to EffVer, outlined below. In each case, the
-Cons were judged to outweigh the Pros when evaluated against EffVer.
+EffVer의 대안을 몇 가지 검토했으며, 아래에 개략적으로 설명합니다. 각각을 EffVer와 비교해 평가한 결과, 모든 경우에 단점이 장점보다 크다고 판단했습니다.
 
-## Non-semantic versioning (status quo)
-JAX's current versioning uses three numbers with no formal semantic meaning
-beyond simple orderabilty (i.e. versions increase over time).
-In practice, JAX's version numbers up until now have been semantically quite
-similar to the EffVer zero-version case.
+## 의미 없는 버전 관리 (현 상태)
+JAX의 현재 버전 관리는 숫자 세 개를 사용하며, 단순한 순서 비교(즉 시간이 지나면서 버전이 증가한다는 것) 이상의 공식적인 의미는 없습니다. 실제로 지금까지 JAX의 버전 번호는 의미 면에서 EffVer의 0 버전 사례와 상당히 비슷했습니다.
 
-One option would be to explicitly formalize this non-semantic versioning.
+한 가지 선택지는 이 의미 없는 버전 관리를 명시적으로 공식화하는 것입니다.
 
-- **Pros:**
-  - The status quo requires no action from the development team.
-- **Cons:**
-  - The status quo has led to confusion among users who expect the
-    guarantees of SemVer to apply.
-  - The status quo is unfriendly to users who would like some clear
-    signal of the meaning of JAX releases.
+- **장점:**
+  - 현 상태를 유지하면 개발팀이 아무런 조치를 취하지 않아도 됩니다.
+- **단점:**
+  - 현 상태는 SemVer의 보장이 적용될 것으로 기대하는 사용자들에게 혼란을 일으켜 왔습니다.
+  - 현 상태는 JAX 릴리스의 의미에 대한 분명한 신호를 원하는 사용자에게 친절하지 않습니다.
 
-### Semantic versioning
-One common alternative is Semantic versioning ([SemVer](https://semver.org/)).
-SemVer also encodes versions with three numbers, i.e.: **MAJOR** . **MINOR** . **MICRO**.
-Consider software with current version `2.3.4`:
+### 유의적 버전 관리
+흔히 쓰이는 대안 중 하나는 유의적 버전 관리([SemVer](https://semver.org/))입니다. SemVer도 숫자 세 개로 버전을 나타냅니다. 즉 **MAJOR** . **MINOR** . **MICRO** 형식입니다. 현재 버전이 `2.3.4`인 소프트웨어를 생각해 봅시다:
 
-- Increasing the **micro** version (i.e. releasing `2.3.5`) indicates the release
-  includes only bug fixes.
-- Increasing the **minor** version (i.e. releasing `2.4.0`) indicates the release
-  includes bug fixes as well as new features.
-- Increasing the **major** version (i.e. releasing `3.0.0`) indicates the release
-  includes bug fixes, new features, as well as breaking changes.
+- **micro** 버전을 올리는 것(즉 `2.3.5`를 릴리스하는 것)은 릴리스에 버그 수정만 포함되어 있음을 나타냅니다.
+- **minor** 버전을 올리는 것(즉 `2.4.0`을 릴리스하는 것)은 릴리스에 버그 수정과 새로운 기능이 포함되어 있음을 나타냅니다.
+- **major** 버전을 올리는 것(즉 `3.0.0`을 릴리스하는 것)은 릴리스에 버그 수정, 새로운 기능, 호환성을 깨는 변경이 포함되어 있음을 나타냅니다.
 
-SemVer makes no special accommodation for zero version, meaning that JAX’s existing
-releases violate the guarantees of the versioning scheme (up until this point, JAX
-has generally used the micro version for feature releases, and the minor version
-for significant backward-incompatible changes).
+SemVer는 0 버전을 특별히 고려하지 않으므로, JAX의 기존 릴리스는 이 버전 관리 방식의 보장을 위반하는 셈입니다(지금까지 JAX는 일반적으로 기능 릴리스에 micro 버전을, 하위 호환되지 않는 중대한 변경에 minor 버전을 사용해 왔습니다).
 
-- **Pros:**
-  - SemVer is well-known, and generally is the assumed model in the case of
-    three-number versioning.
-  - SemVer concisely describes the intent of each release.
-- **Cons**:
-  - The compatibility guarantees of SemVer are difficult to achieve in practice.
-  - SemVer has no special-casing for the zero version, and as such is not a good
-    description of JAX’s release processes up until this point.
+- **장점:**
+  - SemVer는 잘 알려져 있으며, 숫자 세 개를 사용하는 버전 관리에서는 일반적으로 이 모델을 가정합니다.
+  - SemVer는 각 릴리스의 의도를 간결하게 설명합니다.
+- **단점**:
+  - SemVer의 호환성 보장은 현실적으로 달성하기 어렵습니다.
+  - SemVer는 0 버전을 특별하게 취급하지 않으므로, 지금까지의 JAX 릴리스 과정을 잘 설명하지 못합니다.
 
-### Calendar versioning
-Another common versioning scheme is calendar-based versioning (CalVer), also typically
-represented by three numbers **YEAR** . **MONTH** . **DAY**. By design, these numbers
-contain no semantic meaning regarding the included changes, but rather encode the
-calendar data on which the software was released. For example, the `2024.12.16` release
-indicates that it reflects the state of the main branch on December 16, 2024.
+### 달력 기반 버전 관리
+또 다른 흔한 버전 관리 방식은 달력 기반 버전 관리(CalVer)이며, 역시 보통 숫자 세 개 **YEAR** . **MONTH** . **DAY**로 나타냅니다. 설계상 이 숫자들은 포함된 변경 사항에 관한 의미를 담지 않으며, 소프트웨어가 릴리스된 날짜 정보를 나타냅니다. 예를 들어 `2024.12.16` 릴리스는 2024년 12월 16일의 main 브랜치 상태를 반영한다는 뜻입니다.
 
-- **Pros:**
-  - CalVer immediately communicates the timestamp of the particular release, which
-    may be difficult to determine in other versioning schemes.
-- **Cons:**
-  - CalVer version numbers do not provide any signal to users regarding the degree
-    of severity of the changes it includes.
+- **장점:**
+  - CalVer는 특정 릴리스의 시점을 바로 전달합니다. 다른 버전 관리 방식에서는 이를 알아내기 어려울 수 있습니다.
+- **단점:**
+  - CalVer 버전 번호는 포함된 변경의 심각성에 대해 사용자에게 아무런 신호도 주지 않습니다.

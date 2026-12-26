@@ -1,28 +1,16 @@
-# `custom_vjp` and `nondiff_argnums` update guide
-_mattjj@_
-_Oct 14 2020_
+# `custom_vjp`와 `nondiff_argnums` 업데이트 가이드
+*mattjj@*
+*2020년 10월 14일*
 
-This doc assumes familiarity with `jax.custom_vjp`, as described in the [Custom
-derivative rules for JAX-transformable Python
-functions](https://docs.jax.dev/en/latest/notebooks/Custom_derivative_rules_for_Python_code.html)
-notebook.
+이 문서는 [JAX로 변환 가능한 Python 함수를 위한 커스텀 미분 규칙](https://docs.jax.dev/en/latest/notebooks/Custom_derivative_rules_for_Python_code.html) 노트북에서 설명하는 `jax.custom_vjp`에 익숙하다고 가정합니다.
 
-## What to update
+## 업데이트할 내용
 
-After JAX [PR #4008](https://github.com/jax-ml/jax/pull/4008), the arguments
-passed into a `custom_vjp` function's `nondiff_argnums` can't be `Tracer`s (or
-containers of `Tracer`s), which basically means to allow for
-arbitrarily-transformable code `nondiff_argnums` shouldn't be used for
-array-valued arguments. Instead, `nondiff_argnums` should be used only for
-non-array values, like Python callables or shape tuples or strings.
+JAX [PR #4008](https://github.com/jax-ml/jax/pull/4008) 이후로는 `custom_vjp` 함수의 `nondiff_argnums`에 전달하는 인자가 `Tracer`(또는 `Tracer`를 담은 컨테이너)일 수 없습니다. 이는 기본적으로, 임의로 변환할 수 있는 코드를 작성하려면 배열 값 인자에 `nondiff_argnums`를 사용해서는 안 된다는 뜻입니다. `nondiff_argnums`는 Python 호출 가능 객체, 형태 튜플, 문자열처럼 배열이 아닌 값에만 사용해야 합니다.
 
-Wherever we used to use `nondiff_argnums` for array values, we should just pass
-those as regular arguments. In the `bwd` rule, we need to produce values for them,
-but we can just produce `None` values to indicate there's no corresponding
-gradient value.
+지금까지 배열 값에 `nondiff_argnums`를 사용하던 곳에서는 이제 해당 값을 일반 인자로 전달하면 됩니다. `bwd` 규칙에서는 이 인자에 대응하는 값을 만들어야 하지만, 대응하는 기울기 값이 없음을 나타내는 `None` 값을 만들면 됩니다.
 
-For example, here's the **old** way to write `clip_gradient`, which won't work
-when `hi` and/or `lo` are `Tracer`s from some JAX transformation.
+예를 들어 다음은 `clip_gradient`를 작성하는 **예전** 방식입니다. `hi`나 `lo`가 어떤 JAX 변환에서 온 `Tracer`이면 동작하지 않습니다.
 
 ```python
 from functools import partial
@@ -30,10 +18,10 @@ import jax
 
 @partial(jax.custom_vjp, nondiff_argnums=(0, 1))
 def clip_gradient(lo, hi, x):
-  return x  # identity function
+  return x  # 항등 함수
 
 def clip_gradient_fwd(lo, hi, x):
-  return x, None  # no residual values to save
+  return x, None  # 저장할 잔차 값이 없습니다
 
 def clip_gradient_bwd(lo, hi, _, g):
   return (jnp.clip(g, lo, hi),)
@@ -41,30 +29,28 @@ def clip_gradient_bwd(lo, hi, _, g):
 clip_gradient.defvjp(clip_gradient_fwd, clip_gradient_bwd)
 ```
 
-Here's the **new**, awesome way, which supports arbitrary transformations:
+다음은 임의의 변환을 지원하는 **새롭고** 멋진 방식입니다:
 
 ```python
 import jax
 
-@jax.custom_vjp  # no nondiff_argnums!
+@jax.custom_vjp  # nondiff_argnums가 없습니다!
 def clip_gradient(lo, hi, x):
-  return x  # identity function
+  return x  # 항등 함수
 
 def clip_gradient_fwd(lo, hi, x):
-  return x, (lo, hi)  # save lo and hi values as residuals
+  return x, (lo, hi)  # lo와 hi 값을 잔차로 저장합니다
 
 def clip_gradient_bwd(res, g):
   lo, hi = res
-  return (None, None, jnp.clip(g, lo, hi))  # return None for lo and hi
+  return (None, None, jnp.clip(g, lo, hi))  # lo와 hi에 대해서는 None을 반환합니다
 
 clip_gradient.defvjp(clip_gradient_fwd, clip_gradient_bwd)
 ```
 
-If you use the old way instead of the new way, you'll get a loud error in any
-case where something might go wrong (namely when there's a `Tracer` passed into
-a `nondiff_argnums` argument).
+새로운 방식 대신 예전 방식을 사용하면, 문제가 생길 수 있는 모든 경우(즉 `nondiff_argnums` 인자에 `Tracer`가 전달된 경우)에 오류가 확실하게 발생합니다.
 
-Here's a case where we actually need `nondiff_argnums` with `custom_vjp`:
+다음은 `custom_vjp`에 `nondiff_argnums`가 실제로 필요한 경우입니다:
 
 ```python
 from functools import partial
@@ -84,46 +70,18 @@ skip_app.defvjp(skip_app_fwd, skip_app_bwd)
 ```
 
 
-## Explanation
+## 설명
 
-Passing `Tracer`s into `nondiff_argnums` arguments was always buggy. While there
-were some cases that worked correctly, others would lead to complex and
-confusing error messages.
+`nondiff_argnums` 인자에 `Tracer`를 전달하는 동작에는 항상 버그가 있었습니다. 올바르게 동작하는 경우도 있었지만, 복잡하고 혼란스러운 오류 메시지로 이어지는 경우도 있었습니다.
 
-The essence of the bug was that `nondiff_argnums` was implemented in a way that
-acted very much like lexical closure. But lexical closure over `Tracer`s wasn't
-at the time intended to work with `custom_jvp`/`custom_vjp`. Implementing
-`nondiff_argnums` that way was a mistake!
+버그의 본질은 `nondiff_argnums`가 어휘적 클로저(lexical closure)와 매우 비슷하게 동작하도록 구현되었다는 점이었습니다. 하지만 당시에는 `Tracer`에 대한 어휘적 클로저가 `custom_jvp`/`custom_vjp`와 함께 동작하도록 의도되지 않았습니다. `nondiff_argnums`를 그런 방식으로 구현한 것은 실수였습니다!
 
-**[PR #4008](https://github.com/jax-ml/jax/pull/4008) fixes all lexical closure
-issues with `custom_jvp` and `custom_vjp`.** Woohoo! That is, now `custom_jvp`
-and `custom_vjp` functions and rules can close over `Tracer`s to our hearts'
-content. For all non-autodiff transformations, things will Just Work. For
-autodiff transformations, we'll get a clear error message about why we can't
-differentiate with respect to values over which a `custom_jvp` or `custom_vjp`
-closes:
+**[PR #4008](https://github.com/jax-ml/jax/pull/4008)은 `custom_jvp`와 `custom_vjp`의 모든 어휘적 클로저 문제를 해결합니다.** 야호! 즉, 이제 `custom_jvp` 및 `custom_vjp` 함수와 규칙은 마음껏 `Tracer`를 클로저로 캡처할 수 있습니다. 자동 미분이 아닌 모든 변환에서는 그냥 잘 동작합니다. 자동 미분 변환에서는 `custom_jvp`나 `custom_vjp`가 클로저로 캡처한 값에 대해 미분할 수 없는 이유를 알려 주는 명확한 오류 메시지가 나옵니다:
 
 > Detected differentiation of a custom_jvp function with respect to a closed-over
-value. That isn't supported because the custom JVP rule only specifies how to
-differentiate the custom_jvp function with respect to explicit input parameters.
 >
 > Try passing the closed-over value into the custom_jvp function as an argument,
-and adapting the custom_jvp rule.
 
-In tightening up and robustifying `custom_jvp` and `custom_vjp` in this way, we
-found that allowing `custom_vjp` to accept `Tracer`s in its `nondiff_argnums`
-would take a significant amount of bookkeeping: we'd need to rewrite the user's
-`fwd` function to return the values as residuals, and rewrite the user's `bwd`
-function to accept them as normal residuals (rather than accepting them as
-special leading arguments, as happens with `nondiff_argnums`). This seems maybe
-manageable, until you think through how we have to handle arbitrary pytrees!
-Moreover, that complexity isn't necessary: if user code treats array-like
-non-differentiable arguments just like regular arguments and residuals,
-everything already works. (Before
-[#4039](https://github.com/jax-ml/jax/pull/4039) JAX might've complained about
-involving integer-valued inputs and outputs in autodiff, but after
-[#4039](https://github.com/jax-ml/jax/pull/4039) those will just work!)
+이렇게 `custom_jvp`와 `custom_vjp`를 엄격하고 견고하게 다듬는 과정에서, `custom_vjp`가 `nondiff_argnums`로 `Tracer`를 받도록 허용하려면 상당한 양의 관리 작업이 필요하다는 점을 알게 되었습니다. 사용자의 `fwd` 함수를 해당 값을 잔차로 반환하도록 재작성해야 하고, 사용자의 `bwd` 함수도 (`nondiff_argnums`에서처럼 특별한 선행 인자로 받는 대신) 일반 잔차로 받도록 재작성해야 합니다. 이 정도는 감당할 만해 보이지만, 임의의 pytree를 어떻게 처리해야 하는지까지 생각해 보면 이야기가 달라집니다! 게다가 그런 복잡성은 필요하지도 않습니다. 사용자 코드에서 배열과 비슷한 미분 불가능한 인자를 일반 인자와 잔차처럼 다루면 이미 모든 것이 동작합니다. ([#4039](https://github.com/jax-ml/jax/pull/4039) 이전에는 자동 미분에 정숫값 입력과 출력이 관여하면 JAX가 불평했을 수도 있지만, [#4039](https://github.com/jax-ml/jax/pull/4039) 이후로는 그냥 잘 동작합니다!)
 
-Unlike `custom_vjp`, it was easy to make `custom_jvp` work with
-`nondiff_argnums` arguments that were `Tracer`s. So these updates only need to
-happen with `custom_vjp`.
+`custom_vjp`와 달리 `custom_jvp`는 `Tracer`인 `nondiff_argnums` 인자와 함께 동작하도록 만들기가 쉬웠습니다. 따라서 이러한 업데이트는 `custom_vjp`에만 필요합니다.
