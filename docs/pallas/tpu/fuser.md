@@ -1,25 +1,43 @@
-# Fuser API: Fuse operations around kernels
+---
+jupytext:
+  text_representation:
+    extension: .md
+    format_name: myst
+    format_version: 0.13
+    jupytext_version: 1.19.8
+kernelspec:
+  display_name: Python 3
+  language: python
+  name: python3
+---
 
-This guide walks through the Pallas Fuser API. This API allows user to fuse arbitrary JAX operations into existing Pallas kernels, without making additional hand-written kernel variants.
++++ {"id": "2OvNiCF3de5A"}
 
-## The Idea of Kernel Fusion
+# Fuser API: 커널 주변 연산 융합하기
 
-By default, a Pallas kernel takes and outputs HBM refs. This means ops immediately before and after them may take extra HBM round trips, even if they are very simple (e.g., element-wise ops).
+이 가이드에서는 Pallas Fuser API를 살펴봅니다. 이 API를 사용하면 커널 변형을 직접 추가로 작성하지 않고도 임의의 JAX 연산을 기존 Pallas 커널에 융합할 수 있습니다.
 
-The `pallas.fuser` API avoids this by folding the surrounding JAX operations inside the pipeline body on VMEM directly. This allows you to only hand-write the complicated core part into a Pallas kernel, and iterate quickly on the more trivial computations (activation functions, slicing, and more).
 
-An example of using the API would look like:
++++ {"id": "part1_idea"}
+
+## 커널 퓨전의 개념
+
+기본적으로 Pallas 커널은 HBM ref를 입력으로 받고 HBM ref로 출력합니다. 따라서 커널 바로 앞뒤에 있는 연산은 (원소별 연산처럼) 아주 단순하더라도 HBM을 추가로 왕복해야 할 수 있습니다.
+
+`pallas.fuser` API는 주변의 JAX 연산을 파이프라인 본문 안으로 접어 넣어 VMEM에서 직접 수행함으로써 이를 피합니다. 덕분에 복잡한 핵심 부분만 Pallas 커널로 직접 작성하고, 더 단순한 계산(활성화 함수, 슬라이싱 등)은 빠르게 바꿔 가며 실험할 수 있습니다.
+
+이 API를 사용하는 예는 다음과 같습니다:
 
 ```python
 @fuser.fuse
 def fused_kernel(x):
   x_inner = input_jax_ops(x)
-  y_inner = a_pallas_kernel(x_inner)  # The original Pallas kernel
+  y_inner = a_pallas_kernel(x_inner)  # 원래의 Pallas 커널
   y = output_jax_ops(y_inner)
   return y
 ```
 
-And in the actual computation, any ops applied to the inputs and outputs will happen inside the pipeline compute body, on the VMEM level. In other words, the core Pallas kernel will be expanded to include all the additional ops wrapped with `fuse`.
+실제 계산에서는 입력과 출력에 적용한 연산이 모두 파이프라인의 계산 본문 안, 즉 VMEM 수준에서 수행됩니다. 다시 말해 핵심 Pallas 커널이 확장되어 `fuse`로 감싼 추가 연산을 모두 포함하게 됩니다.
 
 ```text
          HBM inputs (`x`)
@@ -35,26 +53,30 @@ The main Pallas kernel pipeline body +
           HBM outputs (`y`)
 ```
 
-### But... How?
++++ {"id": "part1_split"}
 
-JAX sees your full fused kernel expression as three parts:
-  1) The core Pallas kernel call,
-  2) The input fusion: the computations happening before it.
-  3) The output fusion: the computations happening after it.
+### 그런데... 어떻게?
 
-(1) is responsible to actually execute (2) and (3). That means the kernel pipeline body needs some extra information:
+JAX는 융합된 커널 표현식 전체를 세 부분으로 봅니다:
+  1) 핵심 Pallas 커널 호출,
+  2) 입력 퓨전: 커널 호출 앞에서 일어나는 계산.
+  3) 출력 퓨전: 커널 호출 뒤에서 일어나는 계산.
 
-* The actual computation ops of the input/output fusions.
+(2)와 (3)을 실제로 실행하는 책임은 (1)에 있습니다. 따라서 커널의 파이프라인 본문에는 몇 가지 추가 정보가 필요합니다:
 
-* The additional arrays involved in the fusions.
-  * This includes normal JAX arrays, the closed-over scalars, and any other metadata.
+* 입력/출력 퓨전의 실제 계산 연산.
 
-* The expected `BlockSpec`s of all the arrays involved in the fused kernel.
-  * This includes the block sizes, and the index map to access the blocks.
+* 퓨전에 쓰이는 추가 배열.
+  * 여기에는 일반 JAX 배열, 클로저로 캡처된 스칼라, 그 밖의 메타데이터가 포함됩니다.
 
-The core Pallas kernel must make some extra API calls to programmatically derive this information and execute the fusions. The next section will go through them step by step.
+* 융합된 커널에 쓰이는 모든 배열에 대해 예상되는 `BlockSpec`.
+  * 여기에는 블록 크기와 블록에 접근하기 위한 인덱스 맵이 포함됩니다.
 
-```python
+핵심 Pallas 커널은 몇 가지 추가 API를 호출해 이 정보를 프로그램으로 도출하고 퓨전을 실행해야 합니다. 다음 절에서 이를 단계별로 살펴봅니다.
+
+```{code-cell}
+:id: cell_imports
+
 import functools
 from typing import Any
 
@@ -66,23 +88,27 @@ import jax.numpy as jnp
 import numpy as np
 ```
 
-## Kernel Side API
++++ {"id": "part2_val_text"}
 
-It falls on the kernel to execute the fusions. We will use a simple pipelined kernel of `f(x) = 2 * x` to demonstrate this end-to-end.
+## 커널 쪽 API
 
-### The in-pipeline body
+퓨전을 실행하는 일은 커널의 몫입니다. 이 과정을 처음부터 끝까지 보여 주기 위해 `f(x) = 2 * x`를 계산하는 간단한 파이프라인 커널을 사용하겠습니다.
 
-The function `double_body` below is the function body inside our kernel pipeline. Here's where input and output fusions actually occur. That means it needs some extra args:
+### 파이프라인 안의 본문
 
-* `x_fusion_refs`, `y_fusion_refs`: The extra refs used for the input and output fusions.
+아래의 `double_body` 함수는 커널 파이프라인 안의 본문 함수입니다. 입력 퓨전과 출력 퓨전이 실제로 일어나는 곳이 바로 여기입니다. 따라서 몇 가지 추가 인자가 필요합니다:
 
-* `x_fn`, `y_fn`: The actual fusion computations, as function callbacks.
+* `x_fusion_refs`, `y_fusion_refs`: 입력 퓨전과 출력 퓨전에 사용하는 추가 ref입니다.
 
-See the code below for the exact execution API.
+* `x_fn`, `y_fn`: 실제 퓨전 계산으로, 함수 콜백 형태입니다.
 
-Note that the fusion functions take and return **values** instead of refs - this is because JAX computation graphs are value-based, unlike Pallas kernel functions. Some extra boilerplates are needed to convert between these two types.
+정확한 실행 API는 아래 코드를 참고하세요.
 
-```python
+퓨전 함수는 ref가 아니라 **값**을 받고 반환한다는 점에 유의하세요. Pallas 커널 함수와 달리 JAX 계산 그래프는 값을 기반으로 하기 때문입니다. 이 두 유형 사이를 변환하려면 보일러플레이트가 조금 더 필요합니다.
+
+```{code-cell}
+:id: part2_val_code
+
 def double_body(
     x_fusion_refs,
     y_fusion_refs,
@@ -93,44 +119,48 @@ def double_body(
 ):
   pids = (pl.program_id(0), pl.program_id(1))
 
-  # Carry out the input fusion and derive the real x.
+  # 입력 퓨전을 실행해 실제 x를 구합니다.
   x_fusion_vals = jax.tree.map(lambda r: r.get(), x_fusion_refs)
-  x = x_fn(pids, (), x_fusion_vals)   # () = no scalar prefetch
+  x = x_fn(pids, (), x_fusion_vals)   # () = 스칼라 프리페치 없음
 
-  # Main computation body.
+  # 주 계산 본문.
   y = 2 * x
 
-  # Carry out the output fusion.
+  # 출력 퓨전을 실행합니다.
   y_fusion_vals = jax.tree.map(lambda r: r.get(), y_fusion_refs)
   y = y_fn(pids, (), y_fusion_vals, y)
 
-  # Set the final output to the pipelined body's output ref.
+  # 최종 출력을 파이프라인 본문의 출력 ref에 씁니다.
   jax.tree.map(lambda r, v: r.set(v), y_out_ref, y)
 ```
 
-### The `fusible` kernel body
++++ {"id": "part2_top_text"}
 
-Write your kernel normally first - figure out your pipeline's `grid`, `BlockSpec`s, and output type. Your end result should be a pipelined Pallas kernel function created by `pl.kernel` and `pltpu.emit_pipeline` or `pl.pallas_call`.
+### `fusible` 커널 본문
 
-Now, wrap the function with `fuser.fusible`. Adjust it to take `fuser.Fusion` instances as inputs, which represents all the input and output fusions.
+먼저 커널을 평소처럼 작성하면서 파이프라인의 `grid`, `BlockSpec`, 출력 타입을 정하세요. 최종적으로는 `pl.kernel`과 `pltpu.emit_pipeline`, 또는 `pl.pallas_call`로 만든 파이프라이닝된 Pallas 커널 함수가 있어야 합니다.
 
-Inside the function body, add API calls to programmically figure out the right values and BlockSpecs to be fed into the core Pallas kernel:
+이제 이 함수를 `fuser.fusible`로 감쌉니다. 그리고 모든 입력 퓨전과 출력 퓨전을 나타내는 `fuser.Fusion` 인스턴스를 입력으로 받도록 함수를 수정하세요.
 
-* `fuser.get_fusion_values`: Extract all the needed input JAX arrays (as values) and the computation op out from each fusion.
+함수 본문에는 핵심 Pallas 커널에 넘길 알맞은 값과 BlockSpec을 프로그램으로 알아내는 API 호출을 추가합니다:
 
-* `fuser.pull_block_spec`: For each input JAX array, use the computation op and the core kernel's `grid` and `block_spec` to derive its real `BlockSpec` at the kernel input time.
+* `fuser.get_fusion_values`: 각 퓨전에서 필요한 모든 입력 JAX 배열(값)과 계산 연산을 추출합니다.
 
-  * This is called "pull" because it's "pulling" the core block spec upwards and finding its corresponding version at the beginning of a fusion.
+* `fuser.pull_block_spec`: 각 입력 JAX 배열에 대해, 계산 연산과 핵심 커널의 `grid` 및 `block_spec`을 사용해 커널 입력 시점의 실제 `BlockSpec`을 도출합니다.
 
-  * This step is needed for both input and output fusions, because both may contain extra input arrays.
+  * 이를 "풀(pull)"이라고 부르는 이유는 핵심 블록 스펙을 위쪽으로 "끌어올려" 퓨전의 시작 지점에서 대응하는 스펙을 찾기 때문입니다.
 
-* `fuser.push_block_spec`: For each kernel output (one per output fusion), push it down to derive its real `BlockSpec` at the kernel output time.
+  * 입력 퓨전과 출력 퓨전 모두 추가 입력 배열을 포함할 수 있으므로, 이 단계는 둘 다에 필요합니다.
 
-  * In the example below, the push and pull of the output fusion is combined in `fuser.push_pull_block_spec`.
+* `fuser.push_block_spec`: 각 커널 출력(출력 퓨전마다 하나)에 대해, 스펙을 아래쪽으로 밀어 내려(push) 커널 출력 시점의 실제 `BlockSpec`을 도출합니다.
 
-After that, use the new block specs to construct the real kernel pipeline.
+  * 아래 예제에서는 출력 퓨전의 푸시와 풀을 `fuser.push_pull_block_spec`으로 한꺼번에 수행합니다.
 
-```python
+그런 다음 새 블록 스펙을 사용해 실제 커널 파이프라인을 구성합니다.
+
+```{code-cell}
+:id: part2_top_code
+
 @fuser.fusible
 def double(
     x: fuser.Fusion[[], jax.Array],
@@ -147,23 +177,23 @@ def double(
   if y is None:
     y = lambda out: out
 
-  # 1. Extract closed-over arrays from input and output fusions.
+  # 1. 입력 퓨전과 출력 퓨전에서 클로저로 캡처된 배열을 추출합니다.
   x_fn, x_fusion_values, _ = fuser.get_fusion_values(x)
   y_fn, y_fusion_values, _ = fuser.get_fusion_values(y, y_type)
 
-  # 2. Pull BlockSpecs backward through input fusion.
+  # 2. 입력 퓨전을 거슬러 BlockSpec을 풀합니다.
   x_fn, (x_fusion_specs,), _ = fuser.pull_block_spec(
       x_fn, spec, grid_len=len(grid)
   )(x_fusion_values)
 
-  # 3. Push and pull BlockSpecs through output fusion.
+  # 3. 출력 퓨전을 거쳐 BlockSpec을 푸시하고 풀합니다.
   y_fn, y_fusion_specs, _, y_out_type, y_out_spec = (
       fuser.push_pull_block_spec(y_fn, spec, grid_len=len(grid))(
           y_fusion_values, y_type
       )
   )
 
-  # 4. Launch with pl.kernel + pltpu.emit_pipeline.
+  # 4. pl.kernel + pltpu.emit_pipeline으로 실행합니다.
   def body(x_fusion_refs, y_fusion_refs, y_out_ref):
     pltpu.emit_pipeline(
         functools.partial(double_body, x_fn=x_fn, y_fn=y_fn),
@@ -181,32 +211,40 @@ def double(
   )(x_fusion_values, y_fusion_values)[0]
 ```
 
-## User Side API (`@fuser.fuse`)
++++ {"id": "part3_text"}
 
-On user side, write the fused kernel like a normal JAX function, and call the fusible kernel within.
+## 사용자 쪽 API (`@fuser.fuse`)
 
-```python
+사용자 쪽에서는 융합된 커널을 일반 JAX 함수처럼 작성하고, 그 안에서 융합 가능한(fusible) 커널을 호출합니다.
+
+```{code-cell}
+:id: part3_code
+
 x = jax.random.normal(jax.random.key(0), (256, 256), jnp.float32)
 a = jax.random.normal(jax.random.key(1), (256, 256), jnp.float32)
 
 @jax.jit
 @fuser.fuse
 def fused_double(x):
-  y = double(x + a)      # `x + a` is an input fusion
-  return jax.nn.relu(y)  # `relu(y)` is an output fusion
+  y = double(x + a)      # `x + a`는 입력 퓨전입니다
+  return jax.nn.relu(y)  # `relu(y)`는 출력 퓨전입니다
 
 out = fused_double(x)
 expected = jax.nn.relu(2 * (x + a))
 np.testing.assert_allclose(out, expected, atol=1e-5)
 ```
 
-### Shape-changing fusions
++++ {"id": "part4_text"}
 
-Under the hood, `fuser` tracks how a JAX primitive makes dimension changes on the oprands, and define rules for transforming the block specs. This means it's possible to use shape-changing primitives in fusions.
+### 형태를 바꾸는 퓨전
 
-The example below shows how the correct block specs were derived given an input/output fusion.
+내부적으로 `fuser`는 JAX 프리미티브가 피연산자의 차원을 어떻게 바꾸는지 추적하고, 블록 스펙을 변환하는 규칙을 정의합니다. 따라서 퓨전 안에서 형태를 바꾸는 프리미티브도 사용할 수 있습니다.
 
-```python
+아래 예제는 입력/출력 퓨전이 주어졌을 때 올바른 블록 스펙이 어떻게 도출되는지 보여 줍니다.
+
+```{code-cell}
+:id: part4_code
+
 a = jax.random.normal(jax.random.key(0), (256, 256), jnp.float32)
 b = jax.random.normal(jax.random.key(1), (4, 256, 256), jnp.float32)
 
@@ -221,11 +259,11 @@ def block_idx(spec, i, j):
   return tuple(int(c) for c in spec.index_map(i, j))
 
 
-# Before fusion: the BlockSpec `double` uses for x and y on a (4, 2) grid.
+# 퓨전 전: `double`이 (4, 2) 그리드에서 x와 y에 사용하는 BlockSpec.
 spec = pl.BlockSpec((128, 128), lambda i, j: (i, j))
 assert block_idx(spec, 3, 1) == (3, 1)
 
-# After pulling through the input fusion: one BlockSpec per captured array.
+# 입력 퓨전을 거슬러 풀한 뒤: 캡처된 배열마다 BlockSpec 하나.
 x_fn, x_fusion_values, _ = fuser.get_fusion_values(
     lambda: input_fusion(a, b)
 )
@@ -233,13 +271,13 @@ assert [v.shape for v in x_fusion_values] == [(4, 256, 256), (256, 256)]
 _, ((b_spec, a_spec),), _ = fuser.pull_block_spec(x_fn, spec, grid_len=2)(
     x_fusion_values
 )
-assert b_spec.block_shape == (None, 128, 128)  # dynamic_slice squeezes dim 0
-assert block_idx(b_spec, 3, 1) == (2, 1, 1)    # slice index 2, row 3 - 2 = 1
+assert b_spec.block_shape == (None, 128, 128)  # dynamic_slice가 0번 차원을 제거합니다
+assert block_idx(b_spec, 3, 1) == (2, 1, 1)    # 슬라이스 인덱스 2, 행 3 - 2 = 1
 assert a_spec.block_shape == (128, 128)
-assert block_idx(a_spec, 1, 1) == (1, 1)       # top half reads `a` directly
-assert block_idx(a_spec, 3, 1) == (1, 1)       # bottom half: clamped, unused
+assert block_idx(a_spec, 1, 1) == (1, 1)       # 위쪽 절반은 `a`를 직접 읽습니다
+assert block_idx(a_spec, 3, 1) == (1, 1)       # 아래쪽 절반: 범위 안으로 제한(clamp)되며 사용되지 않습니다
 
-# After pushing through the output fusion: transposed output and index map.
+# 출력 퓨전을 거쳐 푸시한 뒤: 전치된 출력과 인덱스 맵.
 y_type = jax.ShapeDtypeStruct((512, 256), jnp.float32)
 y_fn, y_fusion_values, _ = fuser.get_fusion_values(output_fusion, y_type)
 _, _, _, out_type, out_spec = fuser.push_pull_block_spec(
@@ -249,7 +287,7 @@ assert out_type.shape == (256, 512)
 assert block_idx(out_spec, 3, 0) == (0, 3)
 
 
-# Real-run verification
+# 실제로 실행해 검증합니다
 @jax.jit
 @fuser.fuse
 def fused_double(a, b):
@@ -260,17 +298,25 @@ expected = output_fusion(2 * input_fusion(a, b))
 np.testing.assert_allclose(out, expected, atol=1e-5)
 ```
 
-For a more complex example, including a pipelined matmul with a K-reduction grid, scalar prefetch, and many input/output fusions, see [tpu_fusible_matmul_test.py](https://github.com/jax-ml/jax/blob/main/tests/pallas/tpu_fusible_matmul_test.py).
++++ {"id": "4ecf4783"}
 
-## Other Topics
+K 축약 그리드를 사용하는 파이프라이닝된 matmul, 스칼라 프리페치, 여러 입력/출력 퓨전을 포함하는 더 복잡한 예제는 [tpu_fusible_matmul_test.py](https://github.com/jax-ml/jax/blob/main/tests/pallas/tpu_fusible_matmul_test.py)를 참고하세요.
 
-### Scalar Prefetch in Index Maps
++++ {"id": "xnczNTCuIF_g"}
 
-When an input fusion uses a dynamic array as an index, `get_fusion_values` will identify and extract it as part of the `scalar_prefetch` values being returned.
+## 기타 주제
 
-If the kernel wants to prefetch the index scalar and avoid HBM round trips, it needs to explicitly allocate additional SMEM scratch spaces, do the sync copy, and update the derived block specs with the scalar prefetched buffers using `block_spec_with_prefetch`.
++++ {"id": "part5_prefetch_text"}
 
-```python
+### 인덱스 맵의 스칼라 프리페치
+
+입력 퓨전이 동적 배열을 인덱스로 사용하면, `get_fusion_values`가 이를 식별해 추출하고 반환하는 `scalar_prefetch` 값의 일부로 포함합니다.
+
+커널에서 인덱스 스칼라를 프리페치해 HBM 왕복을 피하려면, 추가 SMEM 스크래치 공간을 명시적으로 할당하고 동기 복사를 수행한 다음, `block_spec_with_prefetch`를 사용해 스칼라 프리페치 버퍼로 도출된 블록 스펙을 업데이트해야 합니다.
+
+```{code-cell}
+:id: part5_prefetch_code
+
 def double_body_with_sp(
     x_scalar_prefetch,
     x_fusion_refs,
@@ -304,7 +350,7 @@ def double_with_sp(
       grid_len=len(grid),
   )(x_fusion_values)
 
-  # Pallas TPU doesn't yet support scalar SMEM buffers, so it is reshaped to (1,)
+  # Pallas TPU는 아직 스칼라 SMEM 버퍼를 지원하지 않으므로 (1,)로 형태를 바꿉니다
   scalar_prefetch = jax.tree.map(lambda s: s[None], (x_sp,))
 
   def body(x_fusion_refs, sp_refs, out_ref, sp_smem_refs):
@@ -340,35 +386,39 @@ out_sp = fused_double_with_sp(x_stack, 3)
 np.testing.assert_allclose(out_sp, x_stack[3] * 2.0, atol=1e-5)
 ```
 
-### Custom Fusion
++++ {"id": "part5_custom_text"}
 
-Pallas traces a fusion as a program of JAX primitives and derives block specs from that trace. `@fuser.custom_fusion` wraps a normal JAX function into a custom fusion op, which can overwrite the Fuser behavior in your favor in a bunch of cases:
+### 커스텀 퓨전
 
-1. When your fusion uses a primitive that doesn't have a built-in fuser rule;
+Pallas는 퓨전을 JAX 프리미티브로 이루어진 프로그램으로 트레이싱하고, 그 트레이스에서 블록 스펙을 도출합니다. `@fuser.custom_fusion`은 일반 JAX 함수를 커스텀 퓨전 연산으로 감싸며, 다음과 같은 여러 경우에 Fuser의 동작을 원하는 대로 재정의할 수 있습니다:
 
-1. When the default per-primitive rules infer an overly conservative `BlockSpec` and you know how to customize the block-index mapping;
+1. 퓨전에서 내장 fuser 규칙이 없는 프리미티브를 사용할 때
 
-1. Or when you want to change how your op is lowered inside a Pallas kernel per-block.
+1. 프리미티브별 기본 규칙이 지나치게 보수적인 `BlockSpec`을 추론하는데, 블록 인덱스 매핑을 어떻게 직접 지정해야 하는지 알고 있을 때
 
-A few customizable knobs are provided:
+1. Pallas 커널 안에서 연산이 블록별로 로우어링되는 방식을 바꾸고 싶을 때
 
-* `def_pull_block_spec` / `def_push_block_spec` (optional, for output fusions): Define how block transforms and `BlockSpec`s are propagated.
+직접 조정할 수 있는 항목은 다음과 같습니다:
 
-* `def_eval_rule`: Define how the op is rewritten per block `(ctx, *tile_args) -> (tile_out,)` when pulled into the kernel.
+* `def_pull_block_spec` / `def_push_block_spec`(선택 사항, 출력 퓨전용): 블록 변환과 `BlockSpec`이 어떻게 전파되는지 정의합니다.
 
-* `def_pallas_impl` (optional): Define an alternative implementation lowered by Pallas when the custom op itself is called inside the kernel (e.g., from `def_eval_rule`).
+* `def_eval_rule`: 연산이 커널 안으로 들어올 때 블록별로 `(ctx, *tile_args) -> (tile_out,)` 형태로 어떻게 재작성되는지 정의합니다.
 
-```python
+* `def_pallas_impl`(선택 사항): 커스텀 연산 자체가 커널 안에서(예: `def_eval_rule`에서) 호출될 때 Pallas가 로우어링할 대체 구현을 정의합니다.
+
+```{code-cell}
+:id: part5_custom_code
+
 @fuser.custom_fusion
 def add_row(x, row):
-  # Normal JAX implementation (and shape/dtype inference).
+  # 일반 JAX 구현 (형태/dtype 추론에도 사용).
   return x + row
 
 @add_row.def_pull_block_spec
 def _(out_transforms):
-  (t,) = out_transforms  # one transform per output: out block idx -> x block idx
-  # `row` has shape (1, N) and is broadcast along dim 0: output block (i, j)
-  # always reads row block (0, j) with block shape (1, bn).
+  (t,) = out_transforms  # 출력마다 변환 하나: 출력 블록 인덱스 -> x 블록 인덱스
+  # `row`의 형태는 (1, N)이며 0번 차원을 따라 브로드캐스팅됩니다. 출력 블록 (i, j)는
+  # 항상 블록 형태가 (1, bn)인 row 블록 (0, j)를 읽습니다.
   row_t = t.replace(
       block_shape=(1, *t.block_shape[1:]),
       block_index_transform=lambda *idxs: (0, *t.block_index_transform(*idxs)[1:]),
@@ -392,8 +442,8 @@ def _(x_tile, row_tile):
 @jax.jit
 @fuser.fuse
 def double_with_row(x, row):
-  y = double(add_row(x, row))  # input fusion
-  return add_row(y, row)       # output fusion
+  y = double(add_row(x, row))  # 입력 퓨전
+  return add_row(y, row)       # 출력 퓨전
 
 row = jax.random.normal(jax.random.key(3), (1, 256), jnp.float32)
 out_row = double_with_row(x, row)

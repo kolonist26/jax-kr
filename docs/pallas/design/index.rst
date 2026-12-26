@@ -1,8 +1,8 @@
-Pallas Design Notes
-===================
+Pallas 설계 노트
+================
 
 .. toctree::
-   :caption: Design
+   :caption: 설계
    :maxdepth: 2
 
    design

@@ -1,9 +1,9 @@
 Pallas Mosaic GPU
 =================
-Backend specific documentation for the Mosaic GPU backend.
+Mosaic GPU 백엔드 전용 문서입니다.
 
 .. toctree::
-   :caption: Reference documentation
+   :caption: 레퍼런스 문서
    :maxdepth: 2
 
    quickstart
@@ -13,5 +13,5 @@ Backend specific documentation for the Mosaic GPU backend.
    reference
 
 .. toctree::
-   :caption: Guides
+   :caption: 가이드
    :maxdepth: 2
