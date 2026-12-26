@@ -2,42 +2,39 @@
 orphan: true
 ---
 (direct-linearize-migration)=
-# JAX direct linearize
+# JAX 직접 선형화
 
 <!--* freshness: { reviewed: '2025-07-21 } *-->
 
-### What’s going on?
+### 무엇이 바뀌나요?
 
-We're changing the way JAX implements autodiff internally. Previously grad was
-done by a three-stage process: JVP, partial eval, transposition. With this
-change we've bundled together the first two steps, JVP and partial eval, into a
-new transformation: linearization.
+JAX가 내부에서 자동 미분을 구현하는 방식을 바꾸고 있습니다. 이전에는 grad가 JVP, 부분 평가, 전치의 세 단계로 이루어졌습니다. 이번 변경에서는 앞의 두 단계인 JVP와 부분 평가를 선형화(linearization)라는 새로운 변환 하나로 묶었습니다.
 
-This should mostly not change user-visible behavior. Some exceptions:
+사용자에게 보이는 동작은 대부분 바뀌지 않지만, 다음과 같은 예외가 있습니다:
 
-  * you'll see LinearizeTracer instead of JVPTracer if you print out traced values during autodiff.
+  * 자동 미분 중에 트레이싱된 값을 출력하면 JVPTracer 대신 LinearizeTracer가 보입니다.
 
-  * It's possible that some numerics will change, just for the usual reason that any perturbation to programs can slightly alter numerical results.
+  * 일부 수치가 달라질 수 있습니다. 프로그램을 조금만 바꿔도 수치 결과가 미세하게 달라질 수 있다는 일반적인 이유 때문입니다.
 
 
-### Why?
+### 왜 바꾸나요?
 
-The upgrade unlocks several new features, like:
+이번 개선으로 다음과 같은 새로운 기능이 가능해집니다:
 
-  * differentiation involving Pallas-style mutable array references;
+  * Pallas 방식의 가변 배열 참조가 포함된 미분
 
-  * simpler and more flexible user-defined autodiff rules, like custom_vjp/jvp;
+  * custom_vjp/jvp 같은 사용자 정의 자동 미분 규칙을 더 간단하고 유연하게 작성
 
-  * controlling the autodiff behavior on user-defined types.
+  * 사용자 정의 타입에 대한 자동 미분 동작 제어
 
-### This change broke my stuff!
+### 이 변경 때문에 제 코드가 깨졌어요!
 
-For now, you can still get the old behavior by unsetting the use_direct_linearize config option:
+지금은 use_direct_linearize 설정 옵션을 해제하면 이전 동작을 그대로 사용할 수 있습니다:
 
-  * set the shell environment variable to something falsey, e.g. JAX_USE_DIRECT_LINEARIZE=0
+  * 셸 환경 변수를 거짓에 해당하는 값으로 설정합니다. 예: JAX_USE_DIRECT_LINEARIZE=0
 
-  * set the config option jax.config.update('jax_use_direct_linearize', False)
+  * 설정 옵션을 지정합니다: jax.config.update('jax_use_direct_linearize', False)
 
-  * if you parse flags with absl, you can pass the command-line flag --jax_use_direct_linearize=false
+  * absl로 플래그를 파싱한다면 명령줄 플래그 --jax_use_direct_linearize=false를 전달할 수 있습니다
 
-We plan to remove the config option on August 16th 2025.
+이 설정 옵션은 2025년 8월 16일에 제거할 계획입니다.

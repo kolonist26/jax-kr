@@ -1,33 +1,33 @@
 ---
 orphan: true
 ---
-# Executor User Guide
+# Executor 사용자 가이드
 
-`executor` is a JAX execution mode for programming the **GPU runtime command schedule** directly from Python.
+`executor`는 **GPU 런타임 명령 스케줄**을 Python에서 직접 프로그래밍하기 위한 JAX 실행 모드입니다.
 
-When programming GPUs in JAX, you can work at three composable levels of control:
+JAX로 GPU를 프로그래밍할 때는 서로 조합할 수 있는 세 가지 수준의 제어 방식을 사용할 수 있습니다:
 
-1. **Declarative mode (`@jax.jit`)**: Purely declarative array math—you write array operations (`jnp.dot`, `jnp.sin`), and the compiler decides how to run them (kernel fusion, memory allocation, stream scheduling, and collective overlap).
-2. **Kernel mode (`Pallas` / `Mosaic GPU` / `Triton`)**: You write device code that executes on GPU streaming multiprocessors (warps, registers, shared memory, Tensor Cores, TMA).
-3. **Schedule mode (`executor` / `@executor.jit`)**: Between declarative array math and individual GPU kernels is the **runtime schedule**—the sequence of kernel launches, cuBLAS/cuDNN calls, async memory copies, multi-stream synchronization events, device control flow, and NCCL collectives dispatched to the GPU.
+1. **선언적 모드(`@jax.jit`)**: 순수하게 선언적인 배열 수학입니다. 배열 연산(`jnp.dot`, `jnp.sin`)을 작성하면 컴파일러가 실행 방법(커널 퓨전, 메모리 할당, 스트림 스케줄링, 집합 연산 겹치기)을 결정합니다.
+2. **커널 모드(`Pallas` / `Mosaic GPU` / `Triton`)**: GPU 스트리밍 멀티프로세서에서 실행되는 장치 코드(워프, 레지스터, 공유 메모리, 텐서 코어, TMA)를 직접 작성합니다.
+3. **스케줄 모드(`executor` / `@executor.jit`)**: 선언적 배열 수학과 개별 GPU 커널 사이에는 **런타임 스케줄**이 있습니다. 런타임 스케줄은 GPU로 디스패치되는 커널 실행, cuBLAS/cuDNN 호출, 비동기 메모리 복사, 다중 스트림 동기화 이벤트, 장치 제어 흐름, NCCL 집합 연산의 순서열입니다.
 
-In XLA:GPU, this runtime schedule is represented as a sequence of **thunks**. Each thunk is an atomic GPU command executed by the runtime: *"launch this kernel on stream 0"*, *"start an NCCL AllGather on stream 1"*, *"wait for stream 1 on stream 0"*, or *"call cuBLAS GEMM"*.
+XLA:GPU에서는 이 런타임 스케줄을 **썽크(thunk)** 시퀀스로 표현합니다. 각 썽크는 런타임이 실행하는 원자적인 GPU 명령입니다. 예를 들면 *"이 커널을 스트림 0에서 실행하라"*, *"스트림 1에서 NCCL AllGather를 시작하라"*, *"스트림 0에서 스트림 1을 기다려라"*, *"cuBLAS GEMM을 호출하라"* 같은 명령입니다.
 
-`executor` mode lets you take manual control of this GPU command schedule incrementally and composably using mutable buffer references (`Ref`s), named GPU streams, and explicit collective primitives. `executor` functions compile ahead-of-time into XLA's GPU execution graph and compose seamlessly with both declarative mode (`@jax.jit`) and custom Pallas Mosaic GPU / PTX kernels.
+`executor` 모드에서는 가변 버퍼 참조(`Ref`), 이름이 있는 GPU 스트림, 명시적인 집합 연산 프리미티브를 사용해 이 GPU 명령 스케줄을 점진적이고 조합 가능한 방식으로 직접 제어할 수 있습니다. `executor` 함수는 XLA의 GPU 실행 그래프로 사전 컴파일되며, 선언적 모드(`@jax.jit`)와도, 커스텀 Pallas Mosaic GPU / PTX 커널과도 매끄럽게 조합됩니다.
 
-| Mode | Entry Point | Abstraction | What You Control |
+| 모드 | 진입점 | 추상화 | 제어하는 대상 |
 | :--- | :--- | :--- | :--- |
-| **Declarative** | `@jax.jit` / `@shard_map` | Declarative array math | Array operations (`jnp.dot`, `lax.psum`); compiler decides how to run them (fusion, memory allocation, stream ordering) |
-| **Schedule (`executor`)** | `@executor.jit` | GPU runtime command sequence | Buffer lifetimes (`Ref`), kernel & library call ordering (`call_jax`), CUDA streams (`async_start`/`async_done`), device control flow, and NCCL collectives |
-| **Kernel** | `Pallas` / `Mosaic GPU` | Intra-kernel SM execution | Thread/warp scheduling, shared memory, registers, TMA transfers, and Tensor Core instructions inside a single GPU kernel |
+| **선언적** | `@jax.jit` / `@shard_map` | 선언적 배열 수학 | 배열 연산(`jnp.dot`, `lax.psum`). 실행 방법(퓨전, 메모리 할당, 스트림 순서)은 컴파일러가 결정합니다 |
+| **스케줄(`executor`)** | `@executor.jit` | GPU 런타임 명령 시퀀스 | 버퍼 수명(`Ref`), 커널 및 라이브러리 호출 순서(`call_jax`), CUDA 스트림(`async_start`/`async_done`), 장치 제어 흐름, NCCL 집합 연산 |
+| **커널** | `Pallas` / `Mosaic GPU` | 커널 내부의 SM 실행 | 단일 GPU 커널 안의 스레드/워프 스케줄링, 공유 메모리, 레지스터, TMA 전송, 텐서 코어 명령어 |
 
 ---
 
-## Hello World: Mutable Buffers (`Ref`s) and Basic Commands
+## Hello World: 가변 버퍼(`Ref`)와 기본 명령
 
-Unlike declarative mode (`@jax.jit`), which takes immutable `jax.Array`s and returns new arrays, `executor` mode (`@executor.jit`) operates imperatively on **mutable device buffers** represented as `Ref`s. A `@executor.jit` function mutates its buffer arguments in-place and returns `None`.
+불변 `jax.Array`를 받아 새 배열을 반환하는 선언적 모드(`@jax.jit`)와 달리, `executor` 모드(`@executor.jit`)는 `Ref`로 표현되는 **가변 장치 버퍼**에 대해 명령형으로 동작합니다. `@executor.jit` 함수는 버퍼 인자를 제자리에서 변경하고 `None`을 반환합니다.
 
-Let's write a simple `executor` program that zeroes a buffer, fills a slice with a 32-bit pattern, and copies data between buffers:
+버퍼를 0으로 채우고, 슬라이스를 32비트 패턴으로 채우고, 버퍼 사이에 데이터를 복사하는 간단한 `executor` 프로그램을 작성해 봅시다:
 
 ```python
 import jax
@@ -37,31 +37,31 @@ import numpy as np
 
 @executor.jit
 def init_and_copy(src_ref, dst_ref):
-  # Zero the entire destination buffer (cudaMemsetAsync)
+  # 대상 버퍼 전체를 0으로 채웁니다(cudaMemsetAsync)
   executor.memzero(dst_ref)
-  # Copy the first 4 elements from src_ref into dst_ref (cudaMemcpyAsync)
+  # src_ref의 처음 4개 원소를 dst_ref로 복사합니다(cudaMemcpyAsync)
   executor.copy(src_ref.at[:4], dst_ref.at[:4])
-  # Fill the last 4 elements with float32 1.0
+  # 마지막 4개 원소를 float32 1.0으로 채웁니다
   executor.memset(dst_ref.at[4:], np.float32(1.0))
 ```
 
-### Entering `executor` Mode from Declarative Mode (`@jax.jit`)
+### 선언적 모드(`@jax.jit`)에서 `executor` 모드로 들어가기
 
-When calling a `@executor.jit` function from declarative mode (`@jax.jit`):
+선언적 모드(`@jax.jit`)에서 `@executor.jit` 함수를 호출할 때는 다음과 같이 동작합니다:
 
-- **Inside the `@executor.jit` function**, every parameter arrives as a `Ref` (plus any trailing `Ref` parameters from `scratch_shapes`), and the function returns `None`.
-- **Mutated arguments** (outputs or in-place updates) must be passed by the caller as `Ref`s—created with `jax.new_ref(...)` (for example, `jax.new_ref(jnp.empty(...))` or `jax.new_ref(x)`), or `.at[...]` views of a `Ref`. After the `@executor.jit` call returns, read the result back as a `jax.Array` using `out_ref[...]`. Passing a plain `jax.Array` for an argument that is mutated in-place raises a `TypeError` at trace time.
-- **Read-only arguments** can be passed either as `Ref`s or directly as plain `jax.Array`s (which `executor` automatically wraps in a `Ref` for the body of the `@executor.jit` function).
+- **`@executor.jit` 함수 안에서는** 모든 매개변수가 `Ref`로 들어오고(`scratch_shapes`로 인해 맨 뒤에 추가되는 `Ref` 매개변수도 포함), 함수는 `None`을 반환합니다.
+- **변경되는 인자**(출력 또는 제자리 업데이트)는 호출하는 쪽에서 반드시 `Ref`로 전달해야 합니다. `jax.new_ref(...)`로 만든 `Ref`(예: `jax.new_ref(jnp.empty(...))` 또는 `jax.new_ref(x)`)나 `Ref`의 `.at[...]` 뷰를 사용합니다. `@executor.jit` 호출이 반환된 뒤에는 `out_ref[...]`를 사용해 결과를 `jax.Array`로 다시 읽습니다. 제자리에서 변경되는 인자에 일반 `jax.Array`를 전달하면 트레이싱 시점에 `TypeError`가 발생합니다.
+- **읽기 전용 인자**는 `Ref`로 전달해도 되고 일반 `jax.Array`를 그대로 전달해도 됩니다(이 경우 `executor`가 `@executor.jit` 함수 본문에서 사용할 수 있도록 자동으로 `Ref`로 감쌉니다).
 
 ```python
 @jax.jit
 def run(x):
-  # Allocate an output buffer as a Ref:
+  # 출력 버퍼를 Ref로 할당합니다:
   out_ref = jax.new_ref(jnp.empty_like(x))
-  # `x` is read-only so it can be passed as a jax.Array;
-  # `out_ref` is mutated in-place so it must be passed as a Ref.
+  # `x`는 읽기 전용이므로 jax.Array로 전달할 수 있습니다.
+  # `out_ref`는 제자리에서 변경되므로 반드시 Ref로 전달해야 합니다.
   init_and_copy(x, out_ref)
-  # Dereference `out_ref` back into a jax.Array:
+  # `out_ref`를 역참조해 다시 jax.Array로 만듭니다:
   return out_ref[...]
 
 x = jnp.arange(8, dtype=jnp.float32)
@@ -69,9 +69,9 @@ print(run(x))
 # [0. 1. 2. 3. 1. 1. 1. 1.]
 ```
 
-### Temporary Workspace Buffers (`scratch_shapes`)
+### 임시 작업 버퍼(`scratch_shapes`)
 
-Many GPU programs require temporary scratch buffers (for example, staging buffers for double-buffered communication). You can request temporary buffers via `scratch_shapes` on `@executor.jit`. Scratch buffers are passed as additional trailing `Ref` arguments to your function:
+많은 GPU 프로그램에는 임시 스크래치 버퍼가 필요합니다(예: 이중 버퍼링 통신에 사용하는 스테이징 버퍼). `@executor.jit`의 `scratch_shapes`로 임시 버퍼를 요청할 수 있습니다. 스크래치 버퍼는 함수의 맨 뒤에 추가되는 `Ref` 인자로 전달됩니다:
 
 ```python
 @executor.jit(scratch_shapes=[jax.ShapeDtypeStruct((4,), jnp.float32)])
@@ -83,23 +83,23 @@ def swap_halves(buf_ref, scratch_ref):
 
 ---
 
-## Mixing `executor` Mode and Declarative Mode: `executor.call_jax`
+## `executor` 모드와 선언적 모드 섞어 쓰기: `executor.call_jax`
 
-`executor` mode and declarative mode compose in any combination:
+`executor` 모드와 선언적 모드는 어떤 조합으로든 함께 쓸 수 있습니다:
 
-- **Entering `executor` mode from declarative mode**: Call a `@executor.jit` function inside `@jax.jit`, passing `jax.new_ref(...)` buffers for any arguments mutated in-place and reading outputs back via `ref[...]` (read-only inputs may be passed as either `Ref`s or `jax.Array`s).
-- **Entering declarative mode from `executor` mode**: Call a declarative JAX function inside a `@executor.jit` function using `executor.call_jax(fn, *args)`.
-- **Nesting `@executor.jit` functions**: Call one `@executor.jit` function directly inside another `@executor.jit` function.
+- **선언적 모드에서 `executor` 모드로 들어가기**: `@jax.jit` 안에서 `@executor.jit` 함수를 호출합니다. 제자리에서 변경되는 인자에는 `jax.new_ref(...)` 버퍼를 전달하고 출력은 `ref[...]`로 다시 읽습니다(읽기 전용 입력은 `Ref`로도 `jax.Array`로도 전달할 수 있습니다).
+- **`executor` 모드에서 선언적 모드로 들어가기**: `@executor.jit` 함수 안에서 `executor.call_jax(fn, *args)`를 사용해 선언적 JAX 함수를 호출합니다.
+- **`@executor.jit` 함수 중첩하기**: `@executor.jit` 함수를 다른 `@executor.jit` 함수 안에서 직접 호출합니다.
 
-### Entering Declarative Mode from `executor` Mode (`executor.call_jax`)
+### `executor` 모드에서 선언적 모드로 들어가기(`executor.call_jax`)
 
-`executor.call_jax(fn, *args)` compiles a declarative JAX function `fn` into GPU operations and splices them directly into the enclosing `executor` schedule. It accepts both mutable `Ref`s and `jax.Array` values:
+`executor.call_jax(fn, *args)`는 선언적 JAX 함수 `fn`을 GPU 연산으로 컴파일해, 자신을 감싸는 `executor` 스케줄에 직접 끼워 넣습니다. 가변 `Ref`와 `jax.Array` 값을 모두 받습니다:
 
-- Arguments passed as `Ref`s (or `.at[...]` views) arrive inside `fn` as mutable `Ref`s, which can be read with `ref[...]` and written in-place with `ref[...] = value`.
-- Arguments passed as `jax.Array`s (for example, `ref[:]`) arrive inside `fn` as standard `jax.Array` values.
-- If `fn` returns one or more `jax.Array` values, `executor.call_jax` allocates output buffers and returns the corresponding `Ref`s to the enclosing `executor` function.
+- `Ref`(또는 `.at[...]` 뷰)로 전달한 인자는 `fn` 안에서 가변 `Ref`로 들어옵니다. `ref[...]`로 읽고 `ref[...] = value`로 제자리에 쓸 수 있습니다.
+- `jax.Array`(예: `ref[:]`)로 전달한 인자는 `fn` 안에서 일반 `jax.Array` 값으로 들어옵니다.
+- `fn`이 하나 이상의 `jax.Array` 값을 반환하면, `executor.call_jax`가 출력 버퍼를 할당하고 그에 해당하는 `Ref`를 바깥의 `executor` 함수에 반환합니다.
 
-**Mutating `Ref` arguments in-place:**
+**`Ref` 인자를 제자리에서 변경하기:**
 
 ```python
 def scale_and_add(x_ref, y_ref, out_ref):
@@ -111,25 +111,25 @@ def pipeline(x_ref, y_ref, out_ref):
   executor.call_jax(scale_and_add, x_ref, y_ref, out_ref)
 ```
 
-**Passing `jax.Array` values and returning new `Ref`s:**
+**`jax.Array` 값을 전달하고 새 `Ref` 반환받기:**
 
 ```python
 @executor.jit
 def matmul_and_bias(a_ref, b_ref, out_ref):
-  # a_ref[:] and b_ref[:] are passed to the lambda as standard jax.Arrays;
-  # the returned jax.Array is wrapped in a newly allocated Ref `c_ref`.
+  # a_ref[:]와 b_ref[:]는 람다에 일반 jax.Array로 전달되고,
+  # 반환된 jax.Array는 새로 할당된 Ref `c_ref`로 감싸집니다.
   c_ref = executor.call_jax(lambda a, b: a @ b, a_ref[:], b_ref[:])
 
-  # Mix value input (c_ref[:]) and in-place Ref output (out_ref):
+  # 값 입력(c_ref[:])과 제자리 Ref 출력(out_ref)을 섞어 씁니다:
   def add_bias(c_val, out_r):
     out_r[...] = c_val + 5.0
 
   executor.call_jax(add_bias, c_ref[:], out_ref)
 ```
 
-### Nested `@executor.jit` Functions
+### 중첩된 `@executor.jit` 함수
 
-You can call one `@executor.jit` function directly inside another. The inner function's command sequence is spliced into the outer function, and any `scratch_shapes` declared by inner functions are automatically hoisted into the outer allocation plan:
+`@executor.jit` 함수를 다른 `@executor.jit` 함수 안에서 직접 호출할 수 있습니다. 안쪽 함수의 명령 시퀀스는 바깥 함수에 끼워 넣어지고, 안쪽 함수가 선언한 `scratch_shapes`는 자동으로 바깥쪽 할당 계획으로 끌어올려집니다:
 
 ```python
 def double_from_scratch(tmp_ref, x_ref):
@@ -148,9 +148,9 @@ def outer_fn(x_ref):
 
 ---
 
-## Zero-Copy Buffer Views & Slicing
+## 제로 카피 버퍼 뷰와 슬라이싱
 
-In `executor`, calling `.at[slice]` on a `Ref` creates a **zero-copy buffer view** (`TransformedRef`) representing a byte offset and sub-shape within the underlying allocation. No memory is copied when creating or passing a view:
+`executor`에서 `Ref`에 `.at[slice]`를 호출하면 **제로 카피 버퍼 뷰**(`TransformedRef`)가 만들어집니다. 이 뷰는 원래 할당 안에서의 바이트 오프셋과 부분 형태를 나타냅니다. 뷰를 만들거나 전달할 때 메모리는 복사되지 않습니다:
 
 ```python
 def matmul_chunk(a_ref, b_ref, out_ref):
@@ -158,32 +158,32 @@ def matmul_chunk(a_ref, b_ref, out_ref):
 
 @executor.jit
 def tiled_gemm(a_ref, b_ref, out_ref):
-  # Compute top half: out[:4, :] = a[:4, :] @ b
+  # 위쪽 절반을 계산합니다: out[:4, :] = a[:4, :] @ b
   executor.call_jax(matmul_chunk, a_ref.at[:4, :], b_ref, out_ref.at[:4, :])
-  # Compute bottom half: out[4:, :] = a[4:, :] @ b
+  # 아래쪽 절반을 계산합니다: out[4:, :] = a[4:, :] @ b
   executor.call_jax(matmul_chunk, a_ref.at[4:, :], b_ref, out_ref.at[4:, :])
 ```
 
-Because XLA:GPU buffer allocations are flat, unstrided byte ranges (`offset_bytes`, `size_bytes`), `.at[...]` only supports slices that form a **contiguous byte range** in row-major memory:
+XLA:GPU의 버퍼 할당은 스트라이드가 없는 평평한 바이트 범위(`offset_bytes`, `size_bytes`)이므로, `.at[...]`은 행 우선 메모리에서 **연속된 바이트 범위**를 이루는 슬라이스만 지원합니다:
 
-- **Supported**: Slicing or integer-indexing along the leading dimension with unit stride (`ref.at[start:stop]`, `ref.at[start:stop, :]`, or `ref.at[i]`), as well as chaining along sub-leading dimensions after earlier dimensions are fixed by integer indexing (`ref.at[i].at[start:stop]`).
-- **Unsupported**: Slicing along trailing dimensions (`ref.at[:, 2:4]`) or using non-unit strides (`ref.at[::2]`) raises a `ValueError` at trace time.
+- **지원됨**: 단위 스트라이드로 맨 앞 차원을 슬라이싱하거나 정수로 인덱싱하는 경우(`ref.at[start:stop]`, `ref.at[start:stop, :]`, `ref.at[i]`). 앞쪽 차원을 정수 인덱싱으로 고정한 다음 그 뒤 차원으로 이어 가는 것도 지원합니다(`ref.at[i].at[start:stop]`).
+- **지원되지 않음**: 뒤쪽 차원을 슬라이싱하거나(`ref.at[:, 2:4]`) 단위가 아닌 스트라이드를 사용하면(`ref.at[::2]`) 트레이싱 시점에 `ValueError`가 발생합니다.
 
-For contiguous memory copies between slices, you can also use direct Python slice assignment on `Ref`s inside `@executor.jit`:
+슬라이스 사이의 연속 메모리 복사에는 `@executor.jit` 안에서 `Ref`에 대한 Python 슬라이스 대입을 직접 사용할 수도 있습니다:
 
 ```python
 @executor.jit
 def copy_slices(src_ref, dst_ref):
-  dst_ref[:4] = src_ref[4:8]  # Lowers to a zero-copy slice + executor.copy
+  dst_ref[:4] = src_ref[4:8]  # 제로 카피 슬라이스 + executor.copy로 로우어링됩니다
 ```
 
 ---
 
-## Runtime Control Flow
+## 런타임 제어 흐름
 
-### Conditional Execution (`executor.cond` and `executor.switch`)
+### 조건부 실행(`executor.cond`와 `executor.switch`)
 
-`executor.cond` and `executor.switch` execute device-side conditionals (captured as conditional nodes inside a CUDA Graph). The GPU evaluates the scalar predicate directly in device memory and branches without returning control to the Python host. Both branch functions are zero-argument closures that capture any needed buffer `Ref`s:
+`executor.cond`와 `executor.switch`는 장치 쪽에서 조건문을 실행합니다(CUDA Graph 안의 조건 노드로 캡처됩니다). GPU는 스칼라 조건값을 장치 메모리에서 직접 평가하고, Python 호스트로 제어를 돌려주지 않은 채 분기합니다. 두 분기 함수는 모두 필요한 버퍼 `Ref`를 캡처하는 인자 없는 클로저입니다:
 
 ```python
 def negate_in_place(x_ref):
@@ -194,7 +194,7 @@ def maybe_negate(pred_ref, data_ref):
   executor.cond(
       pred_ref,
       lambda: executor.call_jax(negate_in_place, data_ref),
-      lambda: None,  # No-op false branch
+      lambda: None,  # 아무 일도 하지 않는 거짓 분기
   )
 
 @jax.jit
@@ -204,15 +204,15 @@ def run_cond(pred, x):
   return data_ref[...]
 ```
 
-For multi-way branching indexed by an `int32` scalar buffer, use `executor.switch(index_ref, [branch0, branch1, ...])`.
+`int32` 스칼라 버퍼를 인덱스로 사용하는 다중 분기에는 `executor.switch(index_ref, [branch0, branch1, ...])`를 사용하세요.
 
-### Device Loops (`executor.while_loop`)
+### 장치 반복문(`executor.while_loop`)
 
-`executor.while_loop(cond_buf, cond_fn, body_fn)` executes a device-driven loop (captured as a loop node inside a CUDA Graph) without host synchronization:
+`executor.while_loop(cond_buf, cond_fn, body_fn)`는 호스트와 동기화하지 않고 장치가 주도하는 반복문을 실행합니다(CUDA Graph 안의 반복 노드로 캡처됩니다):
 
-- `cond_buf` is a scalar `bool` buffer `Ref` in GPU memory (often allocated via `scratch_shapes`).
-- `cond_fn()` is a zero-argument closure that updates `cond_buf`.
-- `body_fn()` is a zero-argument closure that executes one iteration of the loop body while `cond_buf` is true.
+- `cond_buf`는 GPU 메모리에 있는 스칼라 `bool` 버퍼 `Ref`입니다(보통 `scratch_shapes`로 할당합니다).
+- `cond_fn()`은 `cond_buf`를 업데이트하는 인자 없는 클로저입니다.
+- `body_fn()`은 `cond_buf`가 참인 동안 반복문 본문을 한 번씩 실행하는 인자 없는 클로저입니다.
 
 ```python
 def check_positive(i_ref, cond_out_ref):
@@ -238,9 +238,9 @@ def run_loop(iters, val):
   return val_ref[...]
 ```
 
-### Nested Control Flow: Mixing `while_loop` and `cond`
+### 중첩된 제어 흐름: `while_loop`와 `cond` 섞어 쓰기
 
-`executor.cond` and `executor.while_loop` can be nested arbitrarily—for example, placing an `executor.cond` inside a `executor.while_loop` body to compute the Collatz stopping time (number of steps until `n` reaches `1`, applying `n // 2` if even and `3 * n + 1` if odd):
+`executor.cond`와 `executor.while_loop`는 얼마든지 중첩할 수 있습니다. 예를 들어 `executor.while_loop` 본문 안에 `executor.cond`를 넣어 콜라츠(Collatz) 정지 시간을 계산할 수 있습니다. 콜라츠 정지 시간이란 `n`이 짝수이면 `n // 2`를, 홀수이면 `3 * n + 1`을 적용할 때 `n`이 `1`에 도달하기까지 걸리는 단계 수입니다:
 
 ```python
 def check_gt_one(n_ref, cond_ref):
@@ -296,14 +296,14 @@ print(run_collatz(jnp.int32(27)))
 
 ---
 
-## Multi-Stream Concurrency (`async_start` and `async_done`)
+## 다중 스트림 동시 실행(`async_start`와 `async_done`)
 
-Independent operations can be overlapped across concurrent CUDA streams—most commonly overlapping **communication** (NCCL collectives on a dedicated communication stream) with **computation** (GEMMs on computation streams) using cross-stream CUDA events (`cudaEventRecord` / `cudaStreamWaitEvent`).
+서로 독립적인 연산은 동시에 실행되는 여러 CUDA 스트림에 겹쳐 실행할 수 있습니다. 가장 흔한 방식은 스트림 간 CUDA 이벤트(`cudaEventRecord` / `cudaStreamWaitEvent`)를 사용해 **통신**(전용 통신 스트림의 NCCL 집합 연산)과 **계산**(계산 스트림의 GEMM)을 겹치는 것입니다.
 
-In `executor`, streams are selected by integer `stream_id` and `stream_kind` (`"computation"` or `"communication"`):
+`executor`에서는 정수 `stream_id`와 `stream_kind`(`"computation"` 또는 `"communication"`)로 스트림을 선택합니다:
 
-- `token = executor.async_start(fn, *, stream_id=0, stream_kind="computation")` records an event on the current stream, waits for that event on the target stream, launches `fn()` on the target stream, and returns a synchronization token representing completion of `fn()` on that stream.
-- `executor.async_done(token)` records a CUDA event on `token`'s stream and makes the current stream wait for that event (`cudaStreamWaitEvent`) before launching subsequent work.
+- `token = executor.async_start(fn, *, stream_id=0, stream_kind="computation")`은 현재 스트림에 이벤트를 기록하고, 대상 스트림에서 그 이벤트를 기다린 다음, 대상 스트림에서 `fn()`을 실행합니다. 그리고 해당 스트림에서 `fn()`이 완료되었음을 나타내는 동기화 토큰을 반환합니다.
+- `executor.async_done(token)`은 `token`의 스트림에 CUDA 이벤트를 기록하고, 현재 스트림이 이후 작업을 실행하기 전에 그 이벤트를 기다리게 합니다(`cudaStreamWaitEvent`).
 
 ```python
 def compute_exp(x_ref, out_ref):
@@ -314,7 +314,7 @@ def compute_cos(y_ref, out_ref):
 
 @executor.jit
 def concurrent_branches(a_ref, b_ref, out_a_ref, out_b_ref):
-  # Fork work onto computation stream 0 and computation stream 1
+  # 작업을 계산 스트림 0과 계산 스트림 1로 나눕니다
   tok_a = executor.async_start(
       lambda: executor.call_jax(compute_exp, a_ref, out_a_ref),
       stream_id=0,
@@ -324,20 +324,20 @@ def concurrent_branches(a_ref, b_ref, out_a_ref, out_b_ref):
       stream_id=1,
   )
 
-  # Join both streams back to the main stream
+  # 두 스트림을 다시 메인 스트림으로 합칩니다
   executor.async_done(tok_a)
   executor.async_done(tok_b)
 ```
 
 ---
 
-## Custom GPU Kernels & FFI (`ptx_kernel`, Pallas GPU, `custom_call`)
+## 커스텀 GPU 커널과 FFI(`ptx_kernel`, Pallas GPU, `custom_call`)
 
-In addition to splicing declarative JAX computations via `executor.call_jax`, `executor` mode can invoke custom low-level GPU kernels and XLA FFI custom call handlers—raw PTX assembly (`executor.ptx_kernel`), **Pallas Mosaic GPU** kernels (`plgpu.kernel` via `executor.call_jax`), or registered XLA FFI handlers (`executor.custom_call`).
+`executor` 모드에서는 `executor.call_jax`로 선언적 JAX 계산을 끼워 넣는 것 외에도 커스텀 저수준 GPU 커널과 XLA FFI 커스텀 호출 핸들러를 호출할 수 있습니다. 원시 PTX 어셈블리(`executor.ptx_kernel`), **Pallas Mosaic GPU** 커널(`executor.call_jax`를 통한 `plgpu.kernel`), 등록된 XLA FFI 핸들러(`executor.custom_call`)를 사용할 수 있습니다.
 
-### Launching Raw PTX Kernels (`executor.ptx_kernel`)
+### 원시 PTX 커널 실행하기(`executor.ptx_kernel`)
 
-`executor.ptx_kernel` launches a PTX kernel directly onto the active CUDA stream. You provide the buffer `Ref` arguments, a `written` boolean list indicating which buffers are mutated in-place, the kernel symbol name, PTX source string, launch grid/block dimensions, and optional dynamic shared memory size (`shmem_bytes`):
+`executor.ptx_kernel`은 활성 CUDA 스트림에서 PTX 커널을 직접 실행합니다. 버퍼 `Ref` 인자, 어떤 버퍼가 제자리에서 변경되는지 나타내는 불리언 리스트 `written`, 커널 심볼 이름, PTX 소스 문자열, 실행 그리드/블록 차원을 제공해야 하며, 선택적으로 동적 공유 메모리 크기(`shmem_bytes`)도 지정할 수 있습니다:
 
 ```python
 ADD_ONE_PTX = """
@@ -381,9 +381,9 @@ def run_ptx_add_one(in_ref, out_ref):
   )
 ```
 
-### Launching Pallas Mosaic GPU Kernels (`plgpu.kernel` via `executor.call_jax`)
+### Pallas Mosaic GPU 커널 실행하기(`executor.call_jax`를 통한 `plgpu.kernel`)
 
-Because Pallas Mosaic GPU kernels (`jax.pallas.mosaic_gpu.kernel`) accept mutable `Ref` arguments directly and integrate with JAX's state discharge, you can pass a `@plgpu.kernel`-decorated function directly to `executor.call_jax` (supporting Tensor Memory Accelerator (TMA) async copies, shared memory barriers, and WGMMA instructions):
+Pallas Mosaic GPU 커널(`jax.pallas.mosaic_gpu.kernel`)은 가변 `Ref` 인자를 직접 받고 JAX의 상태 해소(state discharge)와 통합되어 있으므로, `@plgpu.kernel`로 데코레이트한 함수를 `executor.call_jax`에 직접 전달할 수 있습니다(TMA(Tensor Memory Accelerator) 비동기 복사, 공유 메모리 배리어, WGMMA 명령어를 지원합니다):
 
 ```python
 from jax.pallas import mosaic_gpu as plgpu
@@ -398,10 +398,10 @@ dtype = jnp.float32
     ],
 )
 def tma_copy_kernel(src_ref, dst_ref, smem_ref, barrier_ref):
-  # Asynchronous TMA copy from global memory (src_ref) to shared memory (smem_ref)
+  # 전역 메모리(src_ref)에서 공유 메모리(smem_ref)로 비동기 TMA 복사
   plgpu.copy_gmem_to_smem(src_ref, smem_ref, barrier_ref)
   plgpu.barrier_wait(barrier_ref)
-  # Asynchronous TMA copy from shared memory (smem_ref) back to global memory (dst_ref)
+  # 공유 메모리(smem_ref)에서 다시 전역 메모리(dst_ref)로 비동기 TMA 복사
   plgpu.copy_smem_to_gmem(smem_ref, dst_ref)
   plgpu.wait_smem_to_gmem(0)
 
@@ -410,28 +410,28 @@ def scale_and_shift(a_ref, out_ref):
 
 @executor.jit(scratch_shapes=jax.ShapeDtypeStruct(shape, dtype))
 def pallas_and_jax_pipeline(in_ref, out_ref, intermediate_ref):
-  # Step 1: Launch custom Pallas Mosaic GPU TMA kernel into intermediate_ref
+  # 1단계: 커스텀 Pallas Mosaic GPU TMA 커널을 실행해 intermediate_ref에 씁니다
   executor.call_jax(tma_copy_kernel, in_ref, intermediate_ref)
-  # Step 2: Post-process intermediate_ref in declarative mode
+  # 2단계: 선언적 모드에서 intermediate_ref를 후처리합니다
   executor.call_jax(scale_and_shift, intermediate_ref, out_ref)
 ```
 
-### Calling XLA FFI Handlers (`executor.custom_call`)
+### XLA FFI 핸들러 호출하기(`executor.custom_call`)
 
-`executor.custom_call` invokes any registered XLA FFI custom call handler on input (`operands`) and output (`results`) `Ref`s, passing typed attributes via `backend_config`.
+`executor.custom_call`은 등록된 XLA FFI 커스텀 호출 핸들러를 입력(`operands`) `Ref`와 출력(`results`) `Ref`에 대해 호출하고, 타입이 있는 속성을 `backend_config`로 전달합니다.
 
-For example, you can call JAX's registered cuSOLVER Cholesky factorization handler (`"cusolver_potrf_ffi"`) directly on a symmetric matrix buffer:
+예를 들어 JAX에 등록된 cuSOLVER 촐레스키 분해 핸들러(`"cusolver_potrf_ffi"`)를 대칭 행렬 버퍼에 직접 호출할 수 있습니다:
 
 ```python
-# Ensure JAX's cuSOLVER FFI handlers are registered:
+# JAX의 cuSOLVER FFI 핸들러가 등록되도록 합니다:
 _ = jnp.linalg.cholesky
 
 @executor.jit(scratch_shapes=jax.ShapeDtypeStruct((), jnp.int32))
 def cholesky_in_place(a_ref, info_ref):
-  # Pass `a_ref` as both operand and result to factorize strictly in-place.
-  # Because `a_ref` is symmetric and cuSOLVER uses column-major layout,
-  # lower=False writes the column-major upper triangle, which is the row-major
-  # lower-triangular factor L such that A = L @ L.T.
+  # 완전히 제자리에서 분해하도록 `a_ref`를 피연산자와 결과 양쪽에 전달합니다.
+  # `a_ref`는 대칭이고 cuSOLVER는 열 우선 레이아웃을 사용하므로,
+  # lower=False는 열 우선 기준의 상삼각 부분을 씁니다. 이는 행 우선 기준으로
+  # A = L @ L.T를 만족하는 하삼각 인수 L입니다.
   executor.custom_call(
       "cusolver_potrf_ffi",
       operands=[a_ref],
@@ -456,26 +456,26 @@ print(run_cholesky(m))
 
 ---
 
-## Multi-GPU Programming: Manual Mode (`shard_map`) & Collectives
+## 다중 GPU 프로그래밍: 수동 모드(`shard_map`)와 집합 연산
 
-### The Per-GPU Mental Model
+### GPU별 코드라는 사고 모델
 
-When writing a `@executor.jit` function, you are **always writing per-GPU code**—just like writing a single rank's function in MPI + CUDA/NCCL. Buffer shapes inside `executor` are the per-GPU local shard shapes, and every command you emit executes on each GPU in your mesh.
+`@executor.jit` 함수를 작성할 때는 MPI + CUDA/NCCL에서 랭크 하나의 함수를 작성할 때처럼 **항상 GPU별 코드를 작성합니다**. `executor` 안의 버퍼 형태는 GPU별 로컬 샤드의 형태이고, 내보내는 모든 명령은 메시의 각 GPU에서 실행됩니다.
 
-Because `executor` operates on per-GPU buffers, multi-GPU `executor` functions must be invoked inside `@jax.shard_map` (JAX's single-program multiple-data (SPMD) per-device execution mode). Calling `executor` inside an automatic sharding context (`with jax.set_mesh(mesh):` without `shard_map`) raises a `ValueError`.
+`executor`는 GPU별 버퍼에 대해 동작하므로, 다중 GPU `executor` 함수는 반드시 `@jax.shard_map`(JAX의 장치별 SPMD(single-program multiple-data) 실행 모드) 안에서 호출해야 합니다. 자동 샤딩 컨텍스트(`shard_map` 없이 `with jax.set_mesh(mesh):`만 사용) 안에서 `executor`를 호출하면 `ValueError`가 발생합니다.
 
-### Explicit `executor` Collective Primitives
+### 명시적인 `executor` 집합 연산 프리미티브
 
-`executor` provides direct bindings to NCCL collective and point-to-point operations:
+`executor`는 NCCL 집합 연산과 점대점(point-to-point) 연산에 대한 직접 바인딩을 제공합니다:
 
-| Primitive | Signature | Description |
+| 프리미티브 | 시그니처 | 설명 |
 | :--- | :--- | :--- |
-| **`all_reduce`** | `executor.all_reduce(src_ref, dst_ref, axis_name, *, reduction="sum", axis_index_groups=None)` | Reduces `src_ref` across `axis_name` (`"sum"`, `"prod"`, `"min"`, `"max"`) into `dst_ref` (`ncclAllReduce`) |
-| **`all_gather`** | `executor.all_gather(src_ref, dst_ref, axis_name, *, axis_index_groups=None)` | Gathers shards from `src_ref` across `axis_name` into `dst_ref` (`ncclAllGather`) |
-| **`reduce_scatter`** | `executor.reduce_scatter(src_ref, dst_ref, axis_name, *, reduction="sum", axis_index_groups=None)` | Reduces `src_ref` across `axis_name` and scatters slices into `dst_ref` (`ncclReduceScatter`) |
-| **`all_to_all`** | `executor.all_to_all(src_ref, dst_ref, axis_name, *, axis_index_groups=None, has_split_dimension=True)` | Splits `src_ref` and exchanges chunks across `axis_name` into `dst_ref` |
-| **`collective_permute`** | `executor.collective_permute(src_ref, dst_ref, axis_name, source_target_pairs=[(0, 1), (1, 0)], *, axis_index_groups=None)` | Point-to-point send/receive between `(source_rank, target_rank)` pairs along `axis_name` (`ncclSend` / `ncclRecv`) |
-| **`collective_group`** | `executor.collective_group(fn)` | Brackets nested collectives inside zero-argument closure `fn` within `ncclGroupStart()` / `ncclGroupEnd()` so NCCL fuses them into a single launch |
+| **`all_reduce`** | `executor.all_reduce(src_ref, dst_ref, axis_name, *, reduction="sum", axis_index_groups=None)` | `src_ref`를 `axis_name`에 걸쳐 리듀스해(`"sum"`, `"prod"`, `"min"`, `"max"`) `dst_ref`에 씁니다(`ncclAllReduce`) |
+| **`all_gather`** | `executor.all_gather(src_ref, dst_ref, axis_name, *, axis_index_groups=None)` | `axis_name`에 걸쳐 `src_ref`의 샤드를 `dst_ref`로 모읍니다(`ncclAllGather`) |
+| **`reduce_scatter`** | `executor.reduce_scatter(src_ref, dst_ref, axis_name, *, reduction="sum", axis_index_groups=None)` | `src_ref`를 `axis_name`에 걸쳐 리듀스하고 그 슬라이스를 `dst_ref`로 흩뿌립니다(`ncclReduceScatter`) |
+| **`all_to_all`** | `executor.all_to_all(src_ref, dst_ref, axis_name, *, axis_index_groups=None, has_split_dimension=True)` | `src_ref`를 나누고 `axis_name`에 걸쳐 조각을 교환해 `dst_ref`에 씁니다 |
+| **`collective_permute`** | `executor.collective_permute(src_ref, dst_ref, axis_name, source_target_pairs=[(0, 1), (1, 0)], *, axis_index_groups=None)` | `axis_name`을 따라 `(source_rank, target_rank)` 쌍 사이에서 점대점 송수신을 수행합니다(`ncclSend` / `ncclRecv`) |
+| **`collective_group`** | `executor.collective_group(fn)` | 인자 없는 클로저 `fn` 안의 집합 연산을 `ncclGroupStart()` / `ncclGroupEnd()`로 묶어 NCCL이 단일 실행으로 융합하게 합니다 |
 
 ```python
 from jax.sharding import Mesh, PartitionSpec as P
@@ -495,11 +495,11 @@ def run_all_reduce(x_local):
   return out_ref[...]
 ```
 
-### Grouping Collectives (`executor.collective_group`)
+### 집합 연산 묶기(`executor.collective_group`)
 
-In CUDA/NCCL, issuing multiple independent `ncclSend`/`ncclRecv` or collective calls inside `ncclGroupStart()` and `ncclGroupEnd()` aggregates them into a single NCCL kernel launch, allowing NCCL to drive multiple NVLink links concurrently.
+CUDA/NCCL에서는 서로 독립적인 여러 `ncclSend`/`ncclRecv`나 집합 연산 호출을 `ncclGroupStart()`와 `ncclGroupEnd()` 안에서 수행하면 하나의 NCCL 커널 실행으로 합쳐집니다. 그러면 NCCL이 여러 NVLink 링크를 동시에 사용할 수 있습니다.
 
-In `executor`, wrapping multiple collective calls inside `executor.collective_group(fn)` brackets them in a single `ncclGroupStart()` / `ncclGroupEnd()` scope:
+`executor`에서는 여러 집합 연산 호출을 `executor.collective_group(fn)`으로 감싸면 하나의 `ncclGroupStart()` / `ncclGroupEnd()` 범위로 묶입니다:
 
 ```python
 @executor.jit
@@ -514,9 +514,9 @@ def grouped_exchange_and_reduce(a_ref, b_ref, out_a_ref, out_b_ref):
   )
 ```
 
-### Using Declarative Collectives Inside `executor.call_jax`
+### `executor.call_jax` 안에서 선언적 집합 연산 사용하기
 
-Because `executor` mode runs inside `@shard_map`, any function passed to `executor.call_jax` automatically inherits the per-device SPMD context. You can freely use declarative collectives like `jax.lax.psum` or `jax.lax.all_gather` (even inside a `@jax.jit`-decorated helper) without needing a redundant `@shard_map` decorator on the helper function:
+`executor` 모드는 `@shard_map` 안에서 실행되므로, `executor.call_jax`에 전달한 함수는 장치별 SPMD 컨텍스트를 자동으로 물려받습니다. 헬퍼 함수에 `@shard_map` 데코레이터를 중복해서 붙이지 않아도 `jax.lax.psum`이나 `jax.lax.all_gather` 같은 선언적 집합 연산을 자유롭게 사용할 수 있습니다(`@jax.jit`으로 데코레이트한 헬퍼 안에서도 가능합니다):
 
 ```python
 @jax.jit
@@ -530,30 +530,30 @@ def splice_jax_collective(x_ref, out_ref):
 
 ---
 
-## Putting It All Together: Ring Collective Matmul
+## 종합 예제: 링 집합 행렬 곱셈
 
-This example implements **AllGather + Matrix Multiplication** ($$C = \text{AllGather}(A) \times B$$) across $$N$$ GPUs in a ring, overlapping point-to-point communication with GEMM computation.
+이 예제에서는 링을 이루는 $$N$$개의 GPU에서 **AllGather + 행렬 곱셈**($$C = \text{AllGather}(A) \times B$$)을 구현하면서 점대점 통신과 GEMM 계산을 겹칩니다.
 
-### Problem Setup
+### 문제 설정
 
-Suppose we have $$N$$ GPUs along mesh axis `"x"`:
+메시 축 `"x"`를 따라 $$N$$개의 GPU가 있다고 합시다:
 
-- Matrix $$A$$ of global shape $$(N \cdot M_{\text{block}}, K)$$, partitioned across GPUs by rows (`P("x", None)`). Each GPU rank $$d \in \{0, \dots, N-1\}$$ starts with row block $$A_d$$ of shape $$(M_{\text{block}}, K)$$.
-- Matrix $$B$$ of global shape $$(K, N \cdot N_{\text{block}})$$, partitioned across GPUs by columns (`P(None, "x")`). Each GPU rank $$d$$ holds column slice $$B_d$$ of shape $$(K, N_{\text{block}})$$.
-- Each GPU rank $$d$$ computes its output column slice $$C_d = A \times B_d$$ of shape $$(N \cdot M_{\text{block}}, N_{\text{block}})$$, where row block $$r$$ of $$C_d$$ is $$A_r \times B_d$$.
+- 전역 형태가 $$(N \cdot M_{\text{block}}, K)$$인 행렬 $$A$$는 행을 기준으로 GPU에 분할됩니다(`P("x", None)`). 각 GPU 랭크 $$d \in \{0, \dots, N-1\}$$는 형태가 $$(M_{\text{block}}, K)$$인 행 블록 $$A_d$$를 가지고 시작합니다.
+- 전역 형태가 $$(K, N \cdot N_{\text{block}})$$인 행렬 $$B$$는 열을 기준으로 GPU에 분할됩니다(`P(None, "x")`). 각 GPU 랭크 $$d$$는 형태가 $$(K, N_{\text{block}})$$인 열 슬라이스 $$B_d$$를 보유합니다.
+- 각 GPU 랭크 $$d$$는 형태가 $$(N \cdot M_{\text{block}}, N_{\text{block}})$$인 출력 열 슬라이스 $$C_d = A \times B_d$$를 계산합니다. 여기서 $$C_d$$의 행 블록 $$r$$은 $$A_r \times B_d$$입니다.
 
-Running an `ncclAllGather` on $$A$$ followed by a single cuBLAS GEMM leaves the GPU compute units idle during the network transfer. Instead, we pipeline the transfer and compute across two CUDA streams: a **communication stream** (`stream_kind="communication"`) for NCCL point-to-point shifts (`executor.collective_permute`) and a **computation stream** (`stream_kind="computation"`) for cuBLAS GEMMs (`executor.call_jax`).
+$$A$$에 `ncclAllGather`를 실행한 다음 cuBLAS GEMM을 한 번 실행하면 네트워크 전송 중에 GPU 계산 유닛이 놀게 됩니다. 그 대신 두 CUDA 스트림에 걸쳐 전송과 계산을 파이프라인으로 구성합니다. **통신 스트림**(`stream_kind="communication"`)은 NCCL 점대점 시프트(`executor.collective_permute`)를, **계산 스트림**(`stream_kind="computation"`)은 cuBLAS GEMM(`executor.call_jax`)을 맡습니다.
 
-### Step 1: Unidirectional Ring Collective Matmul
+### 1단계: 단방향 링 집합 행렬 곱셈
 
-In a unidirectional ring, at each step rank $$i$$ sends its current $$(M_{\text{block}}, K)$$ chunk of $$A$$ to rank $$(i + 1) \bmod N$$ (`source_target_pairs = [(i, (i + 1) % N) ...]`). After $$s$$ shifts, rank $$d$$ holds chunk $$A_{(d - s) \bmod N}$$, multiplies it by $$B_d$$, and writes the result into row block $$(d - s) \bmod N$$ of `c_out_buf`.
+단방향 링에서는 각 단계마다 랭크 $$i$$가 현재 가지고 있는 $$A$$의 $$(M_{\text{block}}, K)$$ 조각을 랭크 $$(i + 1) \bmod N$$으로 보냅니다(`source_target_pairs = [(i, (i + 1) % N) ...]`). $$s$$번 시프트한 뒤 랭크 $$d$$는 조각 $$A_{(d - s) \bmod N}$$을 보유하며, 여기에 $$B_d$$를 곱해 결과를 `c_out_buf`의 행 블록 $$(d - s) \bmod N$$에 씁니다.
 
-Rather than allocating $$N - 1$$ temporary buffers, we double-buffer using a fixed workspace of **2 ping-pong buffers** (`ring_bufs[0]` and `ring_bufs[1]`):
+임시 버퍼를 $$N - 1$$개 할당하는 대신, 고정된 작업 공간인 **핑퐁 버퍼 2개**(`ring_bufs[0]`과 `ring_bufs[1]`)를 사용해 이중 버퍼링을 합니다:
 
-1. **Prologue**: Enqueue up to 2 initial shifts (`shift 1` into `ring_bufs[0]`, `shift 2` into `ring_bufs[1]`) on communication stream 0, and launch local `GEMM 0` ($$A_d \times B_d$$) on compute stream 0 concurrently.
-2. **Steady-state pipeline**: At each step $$s = 1 \dots N - 1$$:
-   - Compute stream 0 waits for `shift s` to finish (`executor.async_done(tok_comm[s])`) and runs `GEMM s` reading from `ring_bufs[(s - 1) % 2]`.
-   - Once `GEMM s` finishes reading `ring_bufs[(s - 1) % 2]`, calling `executor.async_start` for `shift s + 2` records a cross-stream event wait (`cudaStreamWaitEvent`) so communication stream 0 safely reuses `ring_bufs[(s - 1) % 2]` while compute stream 0 moves on to `GEMM s + 1` on `ring_bufs[s % 2]`.
+1. **프롤로그**: 통신 스트림 0에 초기 시프트를 최대 2개(`shift 1`은 `ring_bufs[0]`으로, `shift 2`는 `ring_bufs[1]`로) 큐에 넣고, 동시에 계산 스트림 0에서 로컬 `GEMM 0`($$A_d \times B_d$$)을 실행합니다.
+2. **정상 상태 파이프라인**: 각 단계 $$s = 1 \dots N - 1$$에서 다음을 수행합니다:
+   - 계산 스트림 0은 `shift s`가 끝나기를 기다린 다음(`executor.async_done(tok_comm[s])`) `ring_bufs[(s - 1) % 2]`를 읽어 `GEMM s`를 실행합니다.
+   - `GEMM s`가 `ring_bufs[(s - 1) % 2]`를 다 읽은 뒤 `shift s + 2`에 대해 `executor.async_start`를 호출하면 스트림 간 이벤트 대기(`cudaStreamWaitEvent`)가 기록됩니다. 덕분에 계산 스트림 0이 `ring_bufs[s % 2]`를 사용하는 `GEMM s + 1`로 넘어가는 동안 통신 스트림 0은 `ring_bufs[(s - 1) % 2]`를 안전하게 재사용할 수 있습니다.
 
 ```python
 import functools
@@ -565,10 +565,10 @@ from jax.sharding import Mesh, PartitionSpec as P
 
 def make_ring_collective_matmul(mesh, m_block, k_dim, n_block, dtype):
   num_devices = mesh.size
-  # Unidirectional ring: rank i sends to rank (i + 1) % N
+  # 단방향 링: 랭크 i가 랭크 (i + 1) % N으로 보냅니다
   cw_pairs = tuple((i, (i + 1) % num_devices) for i in range(num_devices))
 
-  # Double-buffered ping-pong workspace: at most 2 buffers of shape (m_block, k_dim)
+  # 이중 버퍼링 핑퐁 작업 공간: 형태가 (m_block, k_dim)인 버퍼 최대 2개
   num_bufs = min(2, num_devices - 1)
   scratch_specs = tuple(
       jax.ShapeDtypeStruct((m_block, k_dim), dtype) for _ in range(num_bufs)
@@ -600,12 +600,12 @@ def make_ring_collective_matmul(mesh, m_block, k_dim, n_block, dtype):
           stream_kind="communication",
       )
 
-    # Prologue: enqueue up to 2 initial shifts on communication stream 0
+    # 프롤로그: 통신 스트림 0에 초기 시프트를 최대 2개 큐에 넣습니다
     for s in range(1, min(3, num_devices)):
       launch_shift(s)
 
-    # Step 0: compute local GEMM 0 (A_d @ B_d) on compute stream 0 concurrently
-    # with the initial ring transfers.
+    # 0단계: 초기 링 전송과 동시에 계산 스트림 0에서 로컬 GEMM 0(A_d @ B_d)을
+    # 계산합니다.
     executor.call_jax(
         functools.partial(matmul_scatter, step=0),
         a_local_buf,
@@ -614,8 +614,8 @@ def make_ring_collective_matmul(mesh, m_block, k_dim, n_block, dtype):
         c_out_buf,
     )
 
-    # Steady state: wait for shift s, compute GEMM s on buf[(s - 1) % 2],
-    # and enqueue shift s + 2 into the newly freed buffer.
+    # 정상 상태: 시프트 s를 기다리고, buf[(s - 1) % 2]에서 GEMM s를 계산하고,
+    # 새로 비워진 버퍼로 시프트 s + 2를 큐에 넣습니다.
     for s in range(1, num_devices):
       executor.async_done(tok_comm[s])
       executor.call_jax(
@@ -646,12 +646,12 @@ def make_ring_collective_matmul(mesh, m_block, k_dim, n_block, dtype):
   return ring_collective_matmul_fn
 ```
 
-### Step 2: Bidirectional Ring with Grouped Collectives & Fused GEMMs
+### 2단계: 집합 연산 묶기와 융합된 GEMM을 사용하는 양방향 링
 
-We can extend the unidirectional schedule in two ways while keeping the workspace bounded to **2 ping-pong buffers**:
+작업 공간을 **핑퐁 버퍼 2개**로 제한하면서 단방향 스케줄을 두 가지 방식으로 확장할 수 있습니다:
 
-1. **Bidirectional transfers**: Grouping a clockwise shift ($$i \to (i + 1) \bmod N$$) and a counter-clockwise shift ($$i \to (i - 1) \bmod N$$) inside `executor.collective_group` (`ncclGroupStart()` / `ncclGroupEnd()`) drives both ring directions simultaneously and reduces the communication schedule to $$\lfloor (N - 1) / 2 \rfloor$$ paired steps (plus one single step when $$N$$ is even).
-2. **Fused GEMM per pair**: At each paired step $$s$$, rank $$d$$ receives two chunks of $$A$$: $$A_{(d - s) \bmod N}$$ (clockwise) and $$A_{(d + s) \bmod N}$$ (counter-clockwise). By allocating 2 ping-pong buffers of shape $$(2 \cdot M_{\text{block}}, K)$$ (`pair_bufs[0]` and `pair_bufs[1]`) and passing sub-buffer views of their top half (`.at[:m_block]`) and bottom half (`.at[m_block:]`) to `collective_permute`, both transfers land adjacent in memory so cuBLAS multiplies the $$(2 \cdot M_{\text{block}}, K)$$ buffer by $$B_d$$ in a single GEMM call.
+1. **양방향 전송**: 시계 방향 시프트($$i \to (i + 1) \bmod N$$)와 반시계 방향 시프트($$i \to (i - 1) \bmod N$$)를 `executor.collective_group`(`ncclGroupStart()` / `ncclGroupEnd()`) 안에 묶으면 링의 양방향을 동시에 사용하게 되어, 통신 스케줄이 쌍으로 묶인 $$\lfloor (N - 1) / 2 \rfloor$$단계로 줄어듭니다($$N$$이 짝수이면 단일 단계가 하나 추가됩니다).
+2. **쌍마다 융합된 GEMM**: 쌍으로 묶인 각 단계 $$s$$에서 랭크 $$d$$는 $$A$$의 조각 두 개, 즉 $$A_{(d - s) \bmod N}$$(시계 방향)과 $$A_{(d + s) \bmod N}$$(반시계 방향)을 받습니다. 형태가 $$(2 \cdot M_{\text{block}}, K)$$인 핑퐁 버퍼 2개(`pair_bufs[0]`과 `pair_bufs[1]`)를 할당하고 위쪽 절반(`.at[:m_block]`)과 아래쪽 절반(`.at[m_block:]`)의 하위 버퍼 뷰를 `collective_permute`에 전달하면, 두 전송 결과가 메모리에서 서로 이웃하게 됩니다. 따라서 cuBLAS가 GEMM 호출 한 번으로 $$(2 \cdot M_{\text{block}}, K)$$ 버퍼에 $$B_d$$를 곱할 수 있습니다.
 
 ```python
 def make_bidirectional_ring_collective_matmul(
@@ -664,7 +664,7 @@ def make_bidirectional_ring_collective_matmul(
   cw_pairs = tuple((i, (i + 1) % num_devices) for i in range(num_devices))
   ccw_pairs = tuple((i, (i - 1) % num_devices) for i in range(num_devices))
 
-  # Double-buffered ping-pong workspace: at most 2 buffers of shape (2 * m_block, k_dim)
+  # 이중 버퍼링 핑퐁 작업 공간: 형태가 (2 * m_block, k_dim)인 버퍼 최대 2개
   if num_pairs > 0:
     num_bufs = min(2, num_pairs)
     scratch_specs = tuple(
@@ -683,7 +683,7 @@ def make_bidirectional_ring_collective_matmul(
   def pair_matmul_scatter(
       pair_lhs_ref, rhs_ref, dev_id_ref, c_out_ref, *, step
   ):
-    # Single cuBLAS GEMM of shape (2 * m_block, k_dim) @ (k_dim, n_block)
+    # 형태가 (2 * m_block, k_dim) @ (k_dim, n_block)인 단일 cuBLAS GEMM
     c_pair = jnp.matmul(pair_lhs_ref[...], rhs_ref[...])
     row_cw = ((dev_id_ref[...] - step) % num_devices) * m_block
     row_ccw = ((dev_id_ref[...] + step) % num_devices) * m_block
@@ -734,7 +734,7 @@ def make_bidirectional_ring_collective_matmul(
             stream_kind="communication",
         )
       else:
-        # Middle step (for even N): single clockwise transfer into top half of ping-pong buffer
+        # 중간 단계(N이 짝수일 때): 핑퐁 버퍼의 위쪽 절반으로 시계 방향 전송을 한 번 수행합니다
         src_mid = (
             pair_bufs[(num_pairs - 1) % num_bufs].at[:m_block]
             if num_pairs > 0
@@ -753,11 +753,11 @@ def make_bidirectional_ring_collective_matmul(
             stream_kind="communication",
         )
 
-    # Prologue: enqueue up to 2 initial communication steps
+    # 프롤로그: 초기 통신 단계를 최대 2개 큐에 넣습니다
     for s in range(1, min(3, total_comm_steps + 1)):
       launch_comm_step(s)
 
-    # Step 0: compute local GEMM 0 on compute stream 0
+    # 0단계: 계산 스트림 0에서 로컬 GEMM 0을 계산합니다
     executor.call_jax(
         functools.partial(single_matmul_scatter, step=0),
         a_local_buf,
@@ -766,7 +766,7 @@ def make_bidirectional_ring_collective_matmul(
         c_out_buf,
     )
 
-    # Steady state: wait for step s, run GEMM s, enqueue step s + 2
+    # 정상 상태: 단계 s를 기다리고, GEMM s를 실행하고, 단계 s + 2를 큐에 넣습니다
     for s in range(1, total_comm_steps + 1):
       executor.async_done(tok_comm[s])
       if s <= num_pairs:
@@ -811,5 +811,4 @@ def make_bidirectional_ring_collective_matmul(
   return bidir_ring_collective_matmul_fn
 ```
 
-When XLA's command buffer pass is enabled (`--xla_gpu_enable_command_buffer=+COLLECTIVES`), this multi-stream schedule—including the grouped NCCL sends/receives, cross-stream CUDA event waits, and cuBLAS GEMM calls—is captured into a single **CUDA Graph**.
-
+XLA의 명령 버퍼 패스를 활성화하면(`--xla_gpu_enable_command_buffer=+COLLECTIVES`) 묶인 NCCL 송수신, 스트림 간 CUDA 이벤트 대기, cuBLAS GEMM 호출을 포함한 이 다중 스트림 스케줄 전체가 하나의 **CUDA Graph**로 캡처됩니다.

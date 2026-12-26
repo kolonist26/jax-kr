@@ -97,7 +97,7 @@ class ConfigOptionDirective(SphinxDirective):
       if opt_type == "enum":
         type_para = nodes.paragraph()
         emphasis_node = nodes.emphasis()
-        emphasis_node += nodes.Text("Enum values: ")
+        emphasis_node += nodes.Text("열거형 값: ")
         type_para += emphasis_node
 
         for i, value in enumerate(enum_values := meta_kwargs.get('enum_values', [])):
@@ -107,7 +107,7 @@ class ConfigOptionDirective(SphinxDirective):
       elif opt_type == "enum_class":
         type_para = nodes.paragraph()
         emphasis_node = nodes.emphasis()
-        emphasis_node += nodes.Text("Enum values: ")
+        emphasis_node += nodes.Text("열거형 값: ")
         type_para += emphasis_node
 
         enum_class = meta_kwargs.get('enum_class')
@@ -120,21 +120,21 @@ class ConfigOptionDirective(SphinxDirective):
         type_para = nodes.paragraph()
         type_para += nodes.literal(text=opt_type.__name__)
 
-      field_list += create_field_item("Type", type_para)
+      field_list += create_field_item("타입", type_para)
 
       # Add default value information
       default_para = nodes.paragraph()
       default_para += nodes.literal(text=repr(holder.value))
-      field_list += create_field_item("Default Value", default_para)
+      field_list += create_field_item("기본값", default_para)
 
       # Add configuration string information
       string_para = nodes.paragraph()
       string_para += nodes.literal(text=repr(name))
-      field_list += create_field_item("Configuration String", string_para)
+      field_list += create_field_item("설정 문자열", string_para)
 
       string_para = nodes.paragraph()
       string_para += nodes.literal(text=name.upper())
-      field_list += create_field_item("Environment Variable", string_para)
+      field_list += create_field_item("환경 변수", string_para)
 
       # Add the field list to the section
       option_section += field_list
