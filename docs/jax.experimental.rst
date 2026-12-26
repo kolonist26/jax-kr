@@ -1,17 +1,16 @@
 .. currentmodule:: jax.experimental
 
-``jax.experimental`` module
-===========================
+``jax.experimental`` 모듈
+=========================
 
-``jax.experimental.optix`` has been moved into its own Python package
-(https://github.com/deepmind/optax).
+``jax.experimental.optix``\ 는 별도의 Python 패키지 `optax <https://github.com/deepmind/optax>`_\ 로 옮겨졌습니다.
 
-``jax.experimental.ann`` has been moved into ``jax.lax``.
+``jax.experimental.ann``\ 은 ``jax.lax``\ 로 옮겨졌습니다.
 
-``jax.experimental.pallas`` has been moved into ``jax.pallas``.
+``jax.experimental.pallas``\ 는 ``jax.pallas``\ 로 옮겨졌습니다.
 
-Experimental Modules
---------------------
+실험적 모듈
+-----------
 
 .. toctree::
     :maxdepth: 1

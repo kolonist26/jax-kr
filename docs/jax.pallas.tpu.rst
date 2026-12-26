@@ -1,10 +1,10 @@
-``jax.pallas.tpu`` module
-=========================
+``jax.pallas.tpu`` 모듈
+=======================
 
 .. automodule:: jax.pallas.tpu
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -23,8 +23,8 @@ Classes
    TpuInfo
    dma_semaphore
 
-Functions
----------
+함수
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -45,8 +45,8 @@ Functions
    unpack_elementwise
    unpack_fp6
 
-Communication
--------------
+통신
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -57,8 +57,8 @@ Communication
    make_async_remote_copy
    sync_copy
 
-Matrix multiplication
----------------------
+행렬 곱셈
+---------
 
 .. autosummary::
    :toctree: _autosummary
@@ -70,8 +70,8 @@ Matrix multiplication
    matmul_pop_fifo
    matmul_push_rhs
 
-Pipelining
-----------
+파이프라이닝
+------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -83,8 +83,8 @@ Pipelining
    emit_pipeline_with_allocations
    emit_pipeline_with_async_prefetch
 
-Pseudorandom Number Generation
-------------------------------
+의사 난수 생성
+--------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -98,8 +98,8 @@ Pseudorandom Number Generation
    stateful_uniform
    to_pallas_key
 
-Interpret Mode
---------------
+인터프리트 모드
+---------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -109,8 +109,8 @@ Interpret Mode
    reset_tpu_interpret_mode_state
    set_tpu_interpret_mode
 
-Miscellaneous
--------------
+기타
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -128,8 +128,8 @@ Miscellaneous
    trace_value
    with_memory_space_constraint
 
-Aliases
--------
+별칭
+----
 
 .. autosummary::
    :toctree: _autosummary

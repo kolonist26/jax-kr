@@ -1,5 +1,5 @@
-``jax.extend.pallas`` module
-============================
+``jax.extend.pallas`` 모듈
+==========================
 
 .. automodule:: jax.extend.pallas
 

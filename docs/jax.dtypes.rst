@@ -1,5 +1,5 @@
-``jax.dtypes`` module
-=====================
+``jax.dtypes`` 모듈
+===================
 
 .. automodule:: jax.dtypes
 

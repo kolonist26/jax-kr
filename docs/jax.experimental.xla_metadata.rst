@@ -1,5 +1,5 @@
-``jax.experimental.xla_metadata`` module
-========================================
+``jax.experimental.xla_metadata`` 모듈
+======================================
 
 .. automodule:: jax.experimental.xla_metadata
 

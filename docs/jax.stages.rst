@@ -1,10 +1,10 @@
-``jax.stages`` module
-=====================
+``jax.stages`` 모듈
+===================
 
 .. automodule:: jax.stages
 
-Classes
--------
+클래스
+------
 
 .. currentmodule:: jax.stages
 

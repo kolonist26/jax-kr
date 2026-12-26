@@ -1,12 +1,12 @@
 .. currentmodule:: jax.extend
 
-``jax.extend`` module
-=====================
+``jax.extend`` 모듈
+===================
 
 .. automodule:: jax.extend
 
-Modules
--------
+모듈
+----
 
 .. toctree::
   :maxdepth: 1

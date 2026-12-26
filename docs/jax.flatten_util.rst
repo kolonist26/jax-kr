@@ -1,12 +1,12 @@
-``jax.flatten_util`` module
-===========================
+``jax.flatten_util`` 모듈
+=========================
 
 .. currentmodule:: jax.flatten_util
 
 .. automodule:: jax.flatten_util
 
-List of Functions
------------------
+함수 목록
+---------
 
 .. autosummary::
    :toctree: _autosummary

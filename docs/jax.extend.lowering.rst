@@ -1,5 +1,5 @@
-``jax.extend.lowering`` module
-==============================
+``jax.extend.lowering`` 모듈
+============================
 
 .. automodule:: jax.extend.lowering
 

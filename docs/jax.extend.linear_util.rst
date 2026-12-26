@@ -1,5 +1,5 @@
-``jax.extend.linear_util`` module
-=================================
+``jax.extend.linear_util`` 모듈
+===============================
 
 .. automodule:: jax.extend.linear_util
 

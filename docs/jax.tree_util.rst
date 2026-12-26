@@ -1,12 +1,12 @@
-``jax.tree_util`` module
-========================
+``jax.tree_util`` 모듈
+======================
 
 .. currentmodule:: jax.tree_util
 
 .. automodule:: jax.tree_util
 
-List of Functions
------------------
+함수 목록
+---------
 
 .. autosummary::
    :toctree: _autosummary
@@ -32,9 +32,9 @@ List of Functions
    KeyPath
    keystr
 
-Legacy APIs
------------
-These APIs are now accessed via :mod:`jax.tree`.
+레거시 API
+----------
+이 API들은 이제 :mod:`jax.tree`\ 를 통해 사용합니다.
 
 .. autosummary::
    :toctree: _autosummary

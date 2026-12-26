@@ -1,9 +1,9 @@
-``jax.ref`` module
-==================
+``jax.ref`` 모듈
+================
 
 .. automodule:: jax.ref
 
-:mod:`jax.ref` has the API for working with :code:`ArrayRef`.
+:mod:`jax.ref`\ 에는 :code:`ArrayRef`\ 를 다루는 API가 있습니다.
 
 API
 ---

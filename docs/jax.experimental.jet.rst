@@ -1,5 +1,5 @@
-``jax.experimental.jet`` module
-===============================
+``jax.experimental.jet`` 모듈
+=============================
 
 .. automodule:: jax.experimental.jet
 

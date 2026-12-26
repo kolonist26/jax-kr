@@ -1,15 +1,14 @@
-``jax.export`` module
-=====================
+``jax.export`` 모듈
+===================
 
 .. automodule:: jax.export
 
-:mod:`jax.export` is a library for exporting and serializing JAX functions
-for persistent archival.
+:mod:`jax.export`\ 는 JAX 함수를 영구 보관할 수 있도록 내보내고 직렬화하는 라이브러리입니다.
 
-See the :ref:`jax-501-export` documentation.
+:ref:`jax-501-export` 문서를 참고하세요.
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -20,8 +19,8 @@ Classes
 .. autoclass:: DisabledSafetyCheck
   :members:
 
-Functions
----------
+함수
+----
 
 .. autosummary::
   :toctree: _autosummary
@@ -34,8 +33,8 @@ Functions
   register_pytree_node_serialization
   register_namedtuple_serialization
 
-Functions related to shape polymorphism
----------------------------------------
+형태 다형성 관련 함수
+---------------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -46,13 +45,13 @@ Functions related to shape polymorphism
   symbolic_dim_bounds
   SymbolicScope
 
-Constants
----------
+상수
+----
 
 .. data:: jax.export.minimum_supported_serialization_version
 
-   The minimum supported serialization version; see :ref:`jax-501-export-calling-convention-version`.
+   지원되는 최소 직렬화 버전입니다. :ref:`jax-501-export-calling-convention-version`\ 을 참고하세요.
 
 .. data:: jax.export.maximum_supported_serialization_version
 
-   The maximum supported serialization version; see :ref:`jax-501-export-calling-convention-version`.
+   지원되는 최대 직렬화 버전입니다. :ref:`jax-501-export-calling-convention-version`\ 을 참고하세요.

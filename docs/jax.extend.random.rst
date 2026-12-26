@@ -1,5 +1,5 @@
-``jax.extend.random`` module
-============================
+``jax.extend.random`` 모듈
+==========================
 
 .. automodule:: jax.extend.random
 

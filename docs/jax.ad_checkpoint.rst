@@ -1,5 +1,5 @@
-``jax.ad_checkpoint`` module
-============================
+``jax.ad_checkpoint`` 모듈
+==========================
 
 .. currentmodule:: jax.ad_checkpoint
 

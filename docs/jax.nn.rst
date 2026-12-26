@@ -1,6 +1,6 @@
 
-``jax.nn`` module
-=================
+``jax.nn`` 모듈
+===============
 
 .. currentmodule:: jax.nn
 
@@ -12,8 +12,8 @@
 .. automodule:: jax.nn
 
 
-Activation functions
---------------------
+활성화 함수
+-----------
 
 .. autosummary::
   :toctree: _autosummary
@@ -43,8 +43,8 @@ Activation functions
     mish
     identity
 
-Other functions
----------------
+기타 함수
+---------
 
 .. autosummary::
   :toctree: _autosummary

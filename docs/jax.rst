@@ -1,9 +1,9 @@
 .. currentmodule:: jax
 
-API Reference
-=============
+API 레퍼런스
+============
 
-Subpackages
+하위 패키지
 -----------
 
 .. toctree::
@@ -38,8 +38,8 @@ Subpackages
    jax.example_libraries
    jax.experimental
 
-Configuration
--------------
+설정
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -63,8 +63,8 @@ Configuration
 
 .. _jax-jit:
 
-Just-in-time compilation (:code:`jit`)
---------------------------------------
+JIT 컴파일 (:code:`jit`)
+------------------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -90,8 +90,8 @@ Just-in-time compilation (:code:`jit`)
 
 .. _jax-grad:
 
-Automatic differentiation
--------------------------
+자동 미분
+---------
 
 .. autosummary::
   :toctree: _autosummary
@@ -111,8 +111,8 @@ Automatic differentiation
     closure_convert
     checkpoint
 
-Vectorization
--------------
+벡터화
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -120,8 +120,8 @@ Vectorization
     vmap
     numpy.vectorize
 
-Parallelization
----------------
+병렬화
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -137,8 +137,8 @@ Parallelization
     process_count
     process_indices
 
-Customization
--------------
+사용자 정의
+-----------
 
 ``custom_jvp``
 ~~~~~~~~~~~~~~
@@ -181,8 +181,8 @@ jax.Array (:code:`jax.Array`)
     make_array_from_single_device_arrays
     make_array_from_process_local_data
 
-Array properties and methods
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+배열 속성과 메서드
+~~~~~~~~~~~~~~~~~~
 
 .. autosummary::
   :toctree: _autosummary
@@ -250,8 +250,8 @@ Array properties and methods
     Array.T
     Array.mT
 
-Callbacks
----------
+콜백
+----
 
 .. autosummary::
   :toctree: _autosummary
@@ -261,8 +261,8 @@ Callbacks
     debug.callback
     debug.print
 
-Miscellaneous
--------------
+기타
+----
 
 .. autosummary::
   :toctree: _autosummary
@@ -276,8 +276,8 @@ Miscellaneous
 
 .. _checkpoint-policies:
 
-Checkpoint policies
--------------------
+체크포인트 정책
+---------------
 
 .. autosummary::
   :toctree: _autosummary

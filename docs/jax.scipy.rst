@@ -1,5 +1,5 @@
-``jax.scipy`` module
-====================
+``jax.scipy`` 모듈
+==================
 
 jax.scipy.cluster
 -----------------
@@ -222,8 +222,8 @@ jax.scipy.special
    xlogy
    zeta
 
-Bessel functions
-~~~~~~~~~~~~~~~~
+베셀 함수
+~~~~~~~~~
 
 .. autosummary::
   :toctree: _autosummary

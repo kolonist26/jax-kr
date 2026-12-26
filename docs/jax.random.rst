@@ -1,13 +1,13 @@
-``jax.random`` module
-=====================
+``jax.random`` 모듈
+===================
 
 .. automodule:: jax.random
 
-API Reference
--------------
+API 레퍼런스
+------------
 
-Key Creation & Manipulation
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+키 생성과 조작
+~~~~~~~~~~~~~~
 
 .. autosummary::
   :toctree: _autosummary
@@ -21,8 +21,8 @@ Key Creation & Manipulation
   clone
   PRNGKey
 
-Random Samplers
-~~~~~~~~~~~~~~~
+난수 샘플러
+~~~~~~~~~~~
 
 .. Generate the list of callable members:
    >>> from jax import random

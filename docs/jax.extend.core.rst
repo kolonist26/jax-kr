@@ -1,5 +1,5 @@
-``jax.extend.core`` module
-==========================
+``jax.extend.core`` 모듈
+========================
 
 .. automodule:: jax.extend.core
 

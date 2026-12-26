@@ -1,13 +1,13 @@
-``jax.image`` module
-====================
+``jax.image`` 모듈
+==================
 
 .. currentmodule:: jax.image
 
 .. automodule:: jax.image
 
 
-Image manipulation functions
-----------------------------
+이미지 처리 함수
+----------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -15,8 +15,8 @@ Image manipulation functions
     resize
     scale_and_translate
 
-Argument classes
-----------------
+인자 클래스
+-----------
 
 .. currentmodule:: jax.image
 

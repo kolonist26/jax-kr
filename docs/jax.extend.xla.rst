@@ -1,5 +1,5 @@
-``jax.extend.xla`` module
-=========================
+``jax.extend.xla`` 모듈
+=======================
 
 .. automodule:: jax.extend.xla
 

@@ -1,5 +1,5 @@
-``jax.ffi`` module
-==================
+``jax.ffi`` 모듈
+================
 
 .. automodule:: jax.ffi
 
