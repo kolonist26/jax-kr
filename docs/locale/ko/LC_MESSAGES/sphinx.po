@@ -1,0 +1,11 @@
+msgid ""
+msgstr ""
+"Language: ko\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# The upstream translation is "%s의 별칭"; RST needs a separator after the role.
+#, python-format
+msgid "alias of %s"
+msgstr "%s\\ 의 별칭"

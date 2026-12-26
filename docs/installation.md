@@ -1,235 +1,533 @@
-# JAX 설치하기
+(installation)=
+# Installation
 
-JAX는 순수 파이썬으로 작성되어 있지만, XLA에 의존하며, 이는 `jaxlib` 패키지로 설치해야 합니다.
-`pip` 또는 `conda`를 사용해 이진 패키지를 설치, [Docker 컨테이너](#docker-컨테이너-nvidia-gpu)를 사용,
-또는 [소스로부터 JAX 빌드](developer.md#building-from-source)를 위해서는 다음 지침을 확인하세요.
+<!--* freshness: { reviewed: '2024-06-18' } *-->
 
-## 지원되는 플랫폼
+Using JAX requires installing two packages: `jax`, which is pure Python and
+cross-platform, and `jaxlib` which contains compiled binaries, and requires
+different builds for different operating systems and accelerators.
 
-|            | Linux x86_64 | Linux aarch64           | Mac x86_64   | Mac ARM        | Windows x86_64 | Windows WSL2 x86_64 |
-|------------|--------------|-------------------------|--------------|----------------|----------------|---------------------|
-| CPU        | [예](#cpu)         | [예](#cpu) | [예](#cpu)          | [예](#cpu)            | [예](#cpu)            | [예](#cpu)                 |
-| NVIDIA GPU | [예](#nvidia-gpu)               | [예](#nvidia-gpu) | 아니오           | 해당사항 없음            | 아니오             | [실험적](#nvidia-gpu)        |
-| Google TPU | [예](#google-tpu)  | 해당사항 없음                     | 해당사항 없음          | 해당사항 없음            | 해당사항 없음            | 해당사항 없음                 |
-| AMD GPU    | [실험적](#amd-gpu) | 아니오                      | 아니오           | 해당사항 없음                 | 아니오             | 아니오                  |
-| Apple GPU  | 해당사항 없음                 | 아니오                      | [실험적](#apple-gpu) | [실험적](#apple-gpu)   | 해당사항 없음            | 해당사항 없음                 |
+**Summary:** For most users, a typical JAX installation may look something like this:
 
-Linux(Ubuntu 20.04 이상) 및 macOS(10.12 이상) 플랫폼에서 `jaxlib` 설치 또는 빌드를 지원합니다.
-또한 *실험적*으로 네이티브 Windows 지원도 있습니다.
+* **CPU-only (Linux/macOS/Windows)**
+  ```
+  pip install -U jax
+  ```
+* **GPU (NVIDIA, CUDA 13)**
+  ```
+  pip install -U "jax[cuda13]"
+  ```
+* **GPU (AMD, ROCm)**
+  ```
+  # ROCm already installed on the system (e.g. /opt/rocm); installs only the JAX ROCm wheels
+  pip install -U "jax[rocm7-local]"
 
-Windows 사용자는 [Windows Subsystem for
-Linux](https://docs.microsoft.com/en-us/windows/wsl/about)를 통해 CPU 및 GPU에서 JAX를 사용할 수 있으며,
-대안으로 네이티브 Windows CPU만 지원을 사용할 수 있습니다.
+  # jax[rocm] defaults to ROCm 7 (same as jax[rocm7]), with kernels for all supported GPUs
+  pip install -U "jax[rocm]" --extra-index-url https://repo.amd.com/rocm/whl-multi-arch/
 
+  # ROCm 10
+  pip install -U "jax[rocm10]" --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+  ```
+
+* **TPU (Google Cloud TPU VM)**
+  ```
+  pip install -U "jax[tpu]"
+  ```
+
+* **GPU (Intel, oneAPI)**
+  ```
+  pip install -U "jax[oneapi]"
+  ```
+
+(install-supported-platforms)=
+## Supported platforms
+
+The table below shows all supported platforms and installation options. Check if your setup is supported; and if it says _"yes"_ or _"experimental"_, then click on the corresponding link to learn how to install JAX in greater detail.
+
+|                  | Linux, x86_64                         | Linux, aarch64                  | Mac, aarch64                          | Windows, x86_64          | Windows WSL2, x86_64                     |
+|------------------|---------------------------------------|---------------------------------|---------------------------------------|--------------------------|------------------------------------------|
+| CPU              | {ref}`yes <install-cpu>`              | {ref}`yes <install-cpu>`        | {ref}`yes <install-cpu>`              | {ref}`yes <install-cpu>` | {ref}`yes <install-cpu>`                 |
+| NVIDIA GPU       | {ref}`yes <install-nvidia-gpu>`       | {ref}`yes <install-nvidia-gpu>` | n/a                                   | no                       | {ref}`experimental <install-nvidia-gpu>` |
+| Google Cloud TPU | {ref}`yes <install-google-tpu>`       | n/a                             | n/a                                   | n/a                      | n/a                                      |
+| AMD GPU          | {ref}`yes <install-amd-gpu>`          | no                              | n/a                                   | no                       | {ref}`experimental <install-amd-gpu>`                             |
+| Apple GPU        | n/a                                   | no                              | {ref}`experimental <install-mac-gpu>` | n/a                      | n/a                                      |
+| Intel GPU        | {ref}`experimental <install-intel-gpu>`| n/a                            | n/a                                     | no                       | no                                       |
+
+
+(install-cpu)=
 ## CPU
 
-### pip 설치: CPU
+### pip installation: CPU
 
-현재 다음 운영 체제 및 아키텍처에 `jaxlib` 휠을 배포하고 있습니다:
-* Linux, x86-64
-* Mac, Intel
-* Mac, ARM
-* Windows, x86-64 (*experimental*)
+Currently, the JAX team releases `jaxlib` wheels for the following
+operating systems and architectures:
 
-랩탑에서 로컬 개발을 하는 데 유용할 수 있는 CPU 전용 버전의 JAX를 설치하려면, 다음을 실행할 수 있습니다
+- Linux, x86_64
+- Linux, aarch64
+- macOS, Apple ARM-based
+- Windows, x86_64 (*experimental*)
+
+To install a CPU-only version of JAX, which might be useful for doing local
+development on a laptop, you can run:
 
 ```bash
 pip install --upgrade pip
-pip install --upgrade "jax[cpu]"
+pip install --upgrade jax
 ```
 
-Windows에서는 이미 설치되어 있지 않다면
-[Microsoft Visual Studio 2019 Redistributable](https://learn.microsoft.com/en-US/cpp/windows/latest-supported-vc-redist?view=msvc-170#visual-studio-2015-2017-2019-and-2022)을 설치해야 할 수도 있습니다.
+On Windows, you may also need to install the
+[Microsoft Visual Studio 2019 Redistributable](https://learn.microsoft.com/en-US/cpp/windows/latest-supported-vc-redist?view=msvc-170#visual-studio-2015-2017-2019-and-2022)
+if it is not already installed on your machine.
 
-다른 운영 체제 및 아키텍처는 소스로부터 빌드해야 합니다.
-다른 운영 체제 및 아키텍처에서 pip로 설치를 시도하면 `jax`는 성공적으로 설치될 수 있지만 `jaxlib`가 `jax`와 함께 설치되지 않을 수 있으며, 이 경우 실행 시 실패할 수 있습니다.
+Other operating systems and architectures require building from source. Trying
+to pip install on other operating systems and architectures may lead to `jaxlib`
+not being installed alongside `jax`, although `jax` may successfully install
+(but fail at runtime).
 
+
+(install-nvidia-gpu)=
 ## NVIDIA GPU
 
-JAX는 SM 버전 5.2(Maxwell) 이상을 가진 NVIDIA GPU를 지원합니다.
-Kepler 시리즈 GPU는 NVIDIA가 소프트웨어에서 Kepler GPU 지원을 중단함에 따라 더 이상 JAX에서 지원되지 않습니다.
+On CUDA 12, JAX supports NVIDIA GPUs that have SM version 5.2 (Maxwell) or newer.
+Note that Kepler-series GPUs are no longer supported by JAX since
+NVIDIA has dropped support for Kepler GPUs in its software.
+On CUDA 13, JAX supports NVIDIA GPUs that have SM version 7.5 or newer. NVIDIA
+dropped support for previous GPUs in CUDA 13.
 
-먼저 NVIDIA 드라이버를 설치해야 합니다.
-NVIDIA에서 제공하는 가장 최신 드라이버를 설치하는 것을 권장하지만, CUDA 12의 경우 드라이버 버전이 >= 525.60.13,
-CUDA 11의 경우 Linux에서 >= 450.80.02 이어야 합니다. NVIDIA 드라이버를 쉽게 업데이트할 수 없는 클러스터 등에서 더 새로운 CUDA 툴킷을 이전 드라이버와 함께 사용해야 하는 경우, 이 목적으로 NVIDIA가 제공하는 [CUDA forward compatibility packages](https://docs.nvidia.com/deploy/cuda-compatibility/)를 사용할 수 있습니다.
+You must first install the NVIDIA driver. You're
+recommended to install the newest driver available from NVIDIA, but the driver
+version must be >= 525 for CUDA 12 on Linux, and >= 580 for CUDA 13 on Linux.
 
-### pip 설치: GPU (CUDA, pip를 통한 설치, 더 쉬움)
+If you need to use a newer CUDA toolkit with an older driver, for example
+on a cluster where you cannot update the NVIDIA driver easily, you may be
+able to use the
+[CUDA forward compatibility packages](https://docs.nvidia.com/deploy/cuda-compatibility/)
+that NVIDIA provides for this purpose.
 
-NVIDIA GPU 지원과 함께 JAX를 설치하는 두 가지 방법이 있습니다: pip 휠에서 설치한 CUDA와 CUDNN을 사용하는 방법과,
-자체 설치한 CUDA/CUDNN을 사용하는 방법입니다. pip 휠을 사용하여 CUDA와 CUDNN을 설치하는 것이 훨씬 쉽기 때문에,
-이 방법을 강력히 권장합니다! 이 방법은 NVIDIA가 aarch64 CUDA pip 패키지를 출시하지 않았기 때문에 x86_64에서만 지원됩니다.
+### pip installation: NVIDIA GPU (CUDA, installed via pip, easier)
 
-```bash
-pip install --upgrade pip
+There are two ways to install JAX with NVIDIA GPU support:
 
-# CUDA 12 설치
-# 주의: 휠은 리눅스에서만 가능.
-pip install --upgrade "jax[cuda12_pip]" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+- Using NVIDIA CUDA and cuDNN installed from pip wheels
+- Using a self-installed CUDA/cuDNN
 
-# CUDA 11 설치
-# 주의: 휠은 리눅스에서만 가능.
-pip install --upgrade "jax[cuda11_pip]" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
-```
+The JAX team strongly recommends installing CUDA and cuDNN using the pip wheels,
+since it is much easier!
 
-JAX가 잘못된 버전의 CUDA 라이브러리를 감지할 경우, 확인해야 할 몇 가지 사항이 있습니다:
-* `LD_LIBRARY_PATH`가 설정되지 않았는지 확인하세요. `LD_LIBRARY_PATH`는 CUDA 라이브러리를 오버라이드할 수 있습니다.
-* JAX가 요청한 CUDA 라이브러리가 설치되어 있는지 확인하세요. 위의 설치 명령어를 다시 실행하면 작동해야 합니다.
-
-### pip 설치: GPU (CUDA, 로컬에 설치, 더 어려움)
-
-미리 설치된 CUDA를 사용하고 싶다면, 먼저 [CUDA](https://developer.nvidia.com/cuda-downloads)와 [CuDNN](https://developer.nvidia.com/CUDNN)을 설치해야 합니다.
-
-JAX는 **Linux x86_64만을 위한** 미리 빌드된 CUDA 호환 휠을 제공합니다. 다른 운영 체제 및 아키텍처 조합도 가능하지만,
-[소스로부터 빌드](developer.md#building-from-source)가 필요합니다.
-
-사용하는 NVIDIA 드라이버 버전은 [CUDA toolkit's corresponding driver version](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-major-component-versions__table-cuda-toolkit-driver-versions)보다 적어도 같거나 새로워야 합니다.
-예를 들어, NVIDIA 드라이버를 쉽게 업데이트할 수 없는 클러스터에서 더 새로운 CUDA 툴킷을 이전 드라이버와 함께 사용해야 한다면,
-이 목적으로 NVIDIA가 제공하는 [CUDA forward compatibility packages](https://docs.nvidia.com/deploy/cuda-compatibility/)를 사용할 수 있습니다.
-
-JAX는 현재 두 가지 CUDA 휠 변형을 제공합니다:
-* CUDA 12.3, cuDNN 8.9, NCCL 2.16
-* CUDA 11.8, cuDNN 8.6, NCCL 2.16
-
-CUDA, cuDNN, 및 NCCL 설치의 주 버전이 일치하고, 부 버전이 동일하거나 더 새로운 경우 JAX 휠을 사용할 수 있습니다.
-JAX는 라이브러리 버전을 확인하며, 충분히 새롭지 않은 경우 오류를 보고합니다.
-
-NCCL은 선택적 종속성이며, 여러 GPU를 사용한 계산을 수행하는 경우에만 필요합니다.
-
-설치하려면, 아래의 내용을 실행하세요.
+NVIDIA has released CUDA packages only for x86_64 and aarch64.
 
 ```bash
 pip install --upgrade pip
 
-# CUDA 12와 cuDNN 8.9 이상과 호환되는 휠을 설치.
-# 주의: 휠은 linux에서만 가능.
-pip install --upgrade "jax[cuda12_local]" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+# NVIDIA CUDA 13 installation
+# Note: wheels only available on linux.
+pip install --upgrade "jax[cuda13]"
 
-# CUDA 11과 cuDNN 8.6 이상과 호환되는 휠을 설치.
-# 주의: 휠은 linux에서만 가능.
-pip install --upgrade "jax[cuda11_local]" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+# Alternatively, for CUDA 12, use
+# pip install --upgrade "jax[cuda12]"
 ```
 
-**이 `pip` 설치는 Windows에서 작동하지 않고 안내 없이 실패할 것입니다;
-위의 [JAX 설치하기](#jax-설치하기)를 참고하세요.**
+We recommend migrating to the CUDA 13 wheels; at some point in the future we
+will drop CUDA 12 support.
 
-아래 명령어를 통해 CUDA 버전을 확인할 수 있습니다:
+If JAX detects the wrong version of the NVIDIA CUDA libraries, there are several things
+you need to check:
+
+* Make sure that `LD_LIBRARY_PATH` is not set, since `LD_LIBRARY_PATH` can
+  override the NVIDIA CUDA libraries.
+* Make sure that the NVIDIA CUDA libraries installed are those requested by JAX.
+  Rerunning the installation command above should work.
+
+### pip installation: NVIDIA GPU (CUDA, installed locally, harder)
+
+If you prefer to use a preinstalled copy of NVIDIA CUDA, you must first
+install NVIDIA [CUDA](https://developer.nvidia.com/cuda-downloads) and
+[cuDNN](https://developer.nvidia.com/CUDNN).
+
+JAX provides pre-built CUDA-compatible wheels for **Linux x86_64 and Linux aarch64 only**. Other
+combinations of operating system and architecture are possible, but require
+building from source (refer to {ref}`building-from-source` to learn more}.
+
+You should use an NVIDIA driver version that is at least as new as your
+[NVIDIA CUDA toolkit's corresponding driver version](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-major-component-versions__table-cuda-toolkit-driver-versions).
+If you need to use a newer CUDA toolkit with an older driver, for example
+on a cluster where you cannot update the NVIDIA driver easily, you may be
+able to use the
+[CUDA forward compatibility packages](https://docs.nvidia.com/deploy/cuda-compatibility/)
+that NVIDIA provides for this purpose.
+
+JAX currently ships two CUDA wheel variants: CUDA 12 and CUDA 13:
+
+
+The CUDA 12 wheel is:
+
+| Built with | Compatible with       |
+|------------|-----------------------|
+| CUDA 12.3  | CUDA >=12.1           |
+| CUDNN 9.10 | CUDNN >=9.10.2, <10.0 |
+| NCCL 2.19  | NCCL >=2.18           |
+
+
+The CUDA 13 wheel is:
+
+| Built with | Compatible with     |
+|------------|---------------------|
+| CUDA 13.0  | CUDA >=13.0         |
+| CUDNN 9.12 | CUDNN >=9.12, <10.0 |
+| NCCL 2.19  | NCCL >=2.18         |
+
+
+JAX checks the versions of your libraries, and will report an error if they are
+not sufficiently new.
+Setting the `JAX_SKIP_CUDA_CONSTRAINTS_CHECK` environment variable will disable
+the check, but using older versions of CUDA may lead to errors, or incorrect
+results.
+
+NCCL is an optional dependency, required only if you are performing multi-GPU
+computations.
+
+To install, run:
+
+```bash
+pip install --upgrade pip
+
+
+# Installs the wheel compatible with NVIDIA CUDA 13 and cuDNN 9.12 or newer.
+# Note: wheels only available on linux.
+pip install --upgrade "jax[cuda13-local]"
+
+# Installs the wheel compatible with NVIDIA CUDA 12 and cuDNN 9.10 or newer.
+# Note: wheels only available on linux.
+# pip install --upgrade "jax[cuda12-local]"
+```
+
+**These `pip` installations do not work with Windows, and may fail silently; refer to the table
+[above](#supported-platforms).**
+
+You can find your CUDA version with the command:
 
 ```bash
 nvcc --version
 ```
 
-JAX는 CUDA 라이브러리를 찾기 위해 `LD_LIBRARY_PATH`를 사용하고 바이너리(`ptxas`, `nvlink`)를 찾기 위해 `PATH`를 사용합니다.
-이 경로들이 올바른 CUDA 설치를 가리키는지 확인해 주세요.
+JAX uses `LD_LIBRARY_PATH` to find CUDA libraries and `PATH` to find binaries
+(`ptxas`, `nvlink`). Please make sure that these paths point to the correct CUDA
+installation.
 
-미리 빌드된 휠과 관련하여 오류나 문제가 발생하는 경우, [이슈 트래커](https://github.com/google/jax/issues)를 통해 알려주세요.
+JAX requires libdevice10.bc, which typically comes from the cuda-nvvm package.
+Make sure that it is present in your CUDA installation.
 
-### Docker 컨테이너: NVIDIA GPU
+Please let the JAX team know on [the GitHub issue tracker](https://github.com/jax-ml/jax/issues)
+if you run into any errors or problems with the pre-built wheels.
 
-NVIDIA는 [JAX Toolbox](https://github.com/NVIDIA/JAX-Toolbox) 컨테이너를 제공하며,
-이는 JAX의 나이틀리 릴리즈와 일부 모델/프레임워크를 포함한 최신 컨테이너입니다.
+(docker-containers-nvidia-gpu)=
+### NVIDIA GPU Docker containers
 
-## 나이틀리 설치
+NVIDIA provides the [JAX
+Toolbox](https://github.com/NVIDIA/JAX-Toolbox) containers, which are
+bleeding edge containers containing nightly releases of jax and some
+models/frameworks.
 
-나이틀리 릴리스는 빌드된 시점에서 메인 저장소의 상태를 반영하며, 전체 테스트 스위트를 통과하지 않을 수 있습니다.
+(install-google-tpu)=
+## Google Cloud TPU
 
-* JAX:
+### pip installation: Google Cloud TPU
+
+JAX provides pre-built wheels for
+[Google Cloud TPU](https://cloud.google.com/tpu/docs/users-guide-tpu-vm).
+To install JAX along with appropriate versions of `jaxlib` and `libtpu`, you can run
+the following in your cloud TPU VM:
+
 ```bash
-pip install -U --pre jax -f https://storage.googleapis.com/jax-releases/jax_nightly_releases.html
+pip install "jax[tpu]"
 ```
 
-* Jaxlib CPU:
+For users of Colab (https://colab.research.google.com/), be sure you are
+using *TPU v2* and not the older, deprecated TPU runtime.
+
+(install-mac-gpu)=
+## Mac GPU
+
+JAX is not supported on Mac/OSX GPU; instead use the standard {ref}`CPU installation <install-cpu>` commands.
+
+(install-amd-gpu)=
+## AMD GPU (Linux)
+
+AMD GPU support is provided by a ROCm JAX plugin supported by AMD. The [ROCm compatibility matrix](https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html) lists the GPU SKUs supported by ROCm.
+
+There are two install paths:
+
+* **ROCm from pip** (`jax[rocm7-device-gfx950]`, `jax[rocm10-device-gfx942]`,
+  and so on). TheRock wheels come from AMD's stable index, named with
+  `--extra-index-url`. ROCm 7: `https://repo.amd.com/rocm/whl-multi-arch/`.
+  ROCm 10: `https://stable.repo.amd.com/rocm/whl-next/`.
+* **System ROCm** (`jax[rocm7-local]`). ROCm is already installed, typically
+  under `/opt/rocm`. Follow the [ROCm installation guide](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/quick-start.html)
+  before installing JAX.
+
+### ROCm version compatibility
+
+Each JAX ROCm plugin release targets a specific ROCm version, so the installed
+ROCm must match the version the plugin was built against. AMD maintains the
+authoritative mapping in the
+[JAX on ROCm compatibility matrix](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/3rd-party/jax-install.html);
+consult it to confirm which ROCm version your target JAX release requires before
+installing. The `rocm7` plugin packages require a ROCm 7.x installation.
+The `rocm10` extra requires a ROCm 10.x installation from its own index.
+
+### pip installation: AMD GPU (ROCm, pre-installed)
+
+With a compatible ROCm already installed (see above), install JAX and the ROCm
+plugins via:
+
 ```bash
-pip install -U --pre jaxlib -f https://storage.googleapis.com/jax-releases/jaxlib_nightly_releases.html
+pip install --upgrade "jax[rocm7-local]"
 ```
 
-* Jaxlib TPU:
+ROCm-specific fixes are shipped as *post-releases* of the ROCm plugin/PJRT
+packages (for example, `jax-rocm7-plugin==X.Y.Z.post1`). Upgrading
+`jax[rocm7-local]` will pick up the newest compatible post-release available from
+your configured package indexes.
+
 ```bash
-pip install -U --pre jaxlib -f https://storage.googleapis.com/jax-releases/jaxlib_nightly_releases.html
-pip install -U --pre libtpu-nightly -f https://storage.googleapis.com/jax-releases/libtpu_releases.html
+python3 -c "import jax; print(jax.devices())"
 ```
 
-* Jaxlib GPU (Cuda 12):
+If the installation is working, this lists your ROCm devices (for example,
+`[RocmDevice(id=0), RocmDevice(id=1), ...]`).
+
+To build the ROCm JAX wheels from source, see [Build ROCm JAX from Source](https://github.com/jax-ml/jax/blob/main/build/rocm/README.md).
+
+### pip installation: AMD GPU (ROCm, installed via pip)
+
+JAX can pull [TheRock](https://github.com/ROCm/TheRock) ROCm wheels from AMD's
+package index, so no system ROCm is needed. Those wheels are not on PyPI, so
+pass `--extra-index-url` for the index of the ROCm line you want.
+
+Name your GPU architecture in the extra. The ROCm math libraries
+(rocBLAS, MIOpen, and others) ship their GPU kernels in a separate
+per-architecture wheel, and pip does no hardware detection at install time, so
+the architecture has to come from the command line:
+
 ```bash
-pip install -U --pre jaxlib -f https://storage.googleapis.com/jax-releases/jaxlib_nightly_cuda12_releases.html
+# ROCm 7, on gfx950 (MI350 series)
+pip install --upgrade "jax[rocm7-device-gfx950]" \
+  --extra-index-url https://repo.amd.com/rocm/whl-multi-arch/
+
+# ROCm 10, on gfx942 (MI300 series)
+pip install --upgrade "jax[rocm10-device-gfx942]" \
+  --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
 ```
 
-* Jaxlib GPU (Cuda 11):
+To find your architecture on a machine with ROCm installed:
+
 ```bash
-pip install -U --pre jaxlib -f https://storage.googleapis.com/jax-releases/jaxlib_nightly_cuda_releases.html
+rocminfo | grep -m1 -o 'gfx[0-9a-f]\+'
 ```
 
-## Google TPU
+Without ROCm, AMD's `rocm-bootstrap` package on PyPI detects it instead:
 
-### pip 설치: Google Cloud TPU
-
-JAX는 [Google Cloud TPU](https://cloud.google.com/tpu/docs/users-guide-tpu-vm)를 위한 미리 빌드된 휠을 제공합니다.
-적절한 버전의 `jaxlib` 및 `libtpu`와 함께 JAX를 설치하려면, 클라우드 TPU VM에서 다음을 실행할 수 있습니다:
 ```bash
-pip install jax[tpu] -f https://storage.googleapis.com/jax-releases/libtpu_releases.html
+pip install rocm-bootstrap && rocm-bootstrap-detect
 ```
 
-대화형 노트북 사용자를 위해: Colab TPU는 JAX 버전 0.4부터 JAX를 더 이상 지원하지 않습니다.
-그러나 클라우드에서 대화형 TPU 노트북을 사용하고자 한다면, JAX를 완전히 지원하는 [Kaggle TPU notebooks](https://www.kaggle.com/docs/tpu)을 사용할 수 있습니다.
+`gfx908`, `gfx90a`, `gfx942`, and `gfx950` cover the Instinct accelerators;
+the `gfx10xx`, `gfx11xx`, and `gfx12xx` targets cover Radeon cards.
 
-## Apple GPU
+If the GPU is not known at install time, the architecture-free extras need no
+architecture flag and pull the kernels for every supported target instead:
 
-### pip 설치: Apple GPUs
+```bash
+# any ROCm 7 target; jax[rocm] is an alias of jax[rocm7]
+pip install --upgrade "jax[rocm7]" \
+  --extra-index-url https://repo.amd.com/rocm/whl-multi-arch/
 
-Apple은 Apple GPU 하드웨어를 위한 실험적인 Metal 플러그인을 제공합니다.
-자세한 내용은 [Apple의 JAX on Metal 문서](https://developer.apple.com/metal/jax/)를 참고하세요.
+# any ROCm 10 target
+pip install --upgrade "jax[rocm10]" \
+  --extra-index-url https://stable.repo.amd.com/rocm/whl-next/
+```
 
-Metal 플러그인과 관련된 몇 가지 주의사항이 있습니다:
-* Metal 플러그인은 새롭고 실험적이며
-  [알려진 문제들](https://github.com/google/jax/issues?q=is%3Aissue+is%3Aopen+label%3A%22Apple+GPU+%28Metal%29+plugin%22)이 여러 개 있습니다.
-  문제가 발생하면 JAX 이슈 트래커에 보고해 주세요.
-* Metal 플러그인은 현재 매우 구체적인 버전의 `jax`와 `jaxlib`을 요구합니다.
-  이 제한은 시간이 지나면서 플러그인 API가 성숙해짐에 따라 완화될 것입니다.
 
-## AMD GPU
 
-JAX has experimental ROCM support. There are two ways to install JAX:
+As part of the same preview effort, the ROCm JAX fork
+([ROCm/jax](https://github.com/ROCm/jax)) publishes
+[TheRock](https://github.com/ROCm/TheRock)-based JAX wheels — built against
+TheRock ROCm — as downloadable release assets. Grab the
+`wheelhouse_*_theRock*.zip` archive from the
+[latest ROCm/jax release](https://github.com/ROCm/jax/releases/latest),
+unzip it, and `pip install` the contained `jax-rocm7-pjrt` and `jax-rocm7-plugin`
+wheels (the release notes give the exact commands for each version). This path is
+also a preview and intended for evaluation.
 
-* [AMD's docker 컨테이너](https://hub.docker.com/r/rocm/jax)를 사용하거나,
-* [소스로부터 빌드](developer.md#additional-notes-for-building-a-rocm-jaxlib-for-amd-gpus)하세요.
+When using these TheRock-based JAX wheels with a ROCm installation under
+`/opt/rocm`, `/opt/rocm` must also contain a TheRock-based ROCm distribution,
+including `lib/rocm_sysdeps/lib`. A classic ROCm installation does not provide
+the `librocm_sysdeps_*` libraries required by the plugin.
 
-## Conda
+For generally available releases, use the pre-installed-ROCm path
+[above](#pip-installation-amd-gpu-rocm-pre-installed).
 
-### Conda 설치
+(docker-containers-amd-gpu)=
+### AMD GPU Docker containers
 
-`jax`의 커뮤니티 지원 빌드가 있습니다. `conda`를 통해 설치하려면, 다음을 실행하세요.
+AMD provides prebuilt ROCm JAX Docker images that bundle ROCm, JAX, and all
+required dependencies — the simplest way to get started, since you don't need to
+install ROCm yourself. Pull the latest image with:
+
+```bash
+docker pull rocm/jax:latest
+```
+
+See the [JAX on ROCm installation guide](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/install/3rd-party/jax-install.html)
+for the recommended `docker run` flags and for version-pinned image tags.
+
+**Note**: ROCm support on Windows WSL2 is experimental. For WSL installation, you may need to:
+1. Install [ROCm for WSL](https://rocm.docs.amd.com/projects/install-on-windows/en/latest/) following AMD's official guide
+2. Follow the standard Linux ROCm JAX installation steps within your WSL environment
+3. Be aware that performance and stability may differ from native Linux installations
+
+### Getting help
+
+The ROCm JAX plugin is maintained by AMD. For ROCm-specific JAX issues — such as
+installation problems, ROCm/driver compatibility, or plugin/runtime errors —
+please report them on the [ROCm issue tracker](https://github.com/ROCm/ROCm/issues),
+which AMD monitors. For issues with JAX itself that are not ROCm-specific, use the
+[JAX issue tracker](https://github.com/jax-ml/jax/issues).
+
+(install-intel-gpu)=
+## Intel GPU
+
+Intel provides experimental oneAPI PJRT and plugin wheels for JAX on PyPI. These enable JAX applications to run on Intel GPUs using XLA's SYCL platform support.
+
+Before installing JAX, install the `intel-gpu-compute` package in one of the following ways:
+
+- By following the [Intel GPU software installation guide](https://dgpu-docs.intel.com/installation-guides/installing-omix.html).
+- By using the [Intel Compute Runtime container](https://hub.docker.com/r/intel/compute-runtime) which already contains the
+  necessary driver components. Follow [Running the container](https://hub.docker.com/r/intel/compute-runtime#running-the-container) section
+  for more information.
+
+### pip installation: Intel GPU (oneAPI)
+
+Once the required GPU drivers are installed, the oneAPI PJRT and plugin wheels can be installed via:
+
+```bash
+pip install --upgrade "jax[oneapi]"
+```
+
+This automatically installs all required software dependencies. No further manual setup is needed beyond the GPU drivers installed above.
+
+```bash
+python3 -c "import jax; print(jax.devices())"
+```
+
+If the installation works correctly, this lists all the available oneAPI devices (e.g. `[OneapiDevice(id=0), OneapiDevice(id=1), ...]`).
+
+For supported platforms and required driver versions, see [oneAPI JAX release notes](https://github.com/Intel-tensorflow/jax/releases).
+
+## Conda (community-supported)
+
+### Conda installation
+
+There is a community-supported Conda build of `jax`. To install it using `conda`,
+simply run:
 
 ```bash
 conda install jax -c conda-forge
 ```
 
-NVIDIA GPU가 있는 기계에 설치하려면, 다음을 실행하세요.
+If you run this command on machine with an NVIDIA GPU, this should install a CUDA-enabled package of `jaxlib`.
+
+To ensure that the jax version you are installing is indeed CUDA-enabled, run:
+
 ```bash
-conda install jaxlib=*=*cuda* jax cuda-nvcc -c conda-forge -c nvidia
+conda install "jaxlib=*=*cuda*" jax -c conda-forge
 ```
 
-`conda-forge`에 의해 배포된 `cudatoolkit`은 JAX가 필요로 하는 `ptxas`가 누락되어 있습니다.
-따라서 `nvidia` 채널에서 `cuda-nvcc` 패키지를 설치하거나, `ptxas`가 경로에 있도록 기계에 CUDA를 별도로 설치해야 합니다.
-위의 채널 순서(`conda-forge` 이전에 `nvidia`)가 중요합니다.
+If you would like to override which release of CUDA is used by JAX, or to
+install the CUDA build on a machine without GPUs, follow the instructions in the
+[Tips & tricks](https://conda-forge.org/docs/user/tipsandtricks.html#installing-cuda-enabled-packages-like-tensorflow-and-pytorch)
+section of the `conda-forge` website.
 
-JAX에 의해 사용되는 CUDA의 릴리스를 오버라이드하고 싶거나, GPU가 없는 기계에 CUDA 빌드를 설치하려면, `conda-forge` 웹사이트의 [Tips & tricks](https://conda-forge.org/docs/user/tipsandtricks.html#installing-cuda-enabled-packages-like-tensorflow-and-pytorch) 섹션의 지침을 따르세요.
+Go to the `conda-forge`
+[jaxlib](https://github.com/conda-forge/jaxlib-feedstock#installing-jaxlib) and
+[jax](https://github.com/conda-forge/jax-feedstock#installing-jax) repositories
+for more details.
 
-자세한 내용은 `conda-forge`의 `jaxlib` 및 `jax` 저장소를 참고하세요.
 
-## 소스로부터 JAX 빌드
-[소스로부터 JAX 빌드](developer.md#building-from-source)를 참고하세요.
+## JAX nightly installation
 
-## 이전 jaxlib 휠 설치하기
+Nightly releases reflect the state of the main JAX repository at the time they are
+built, and may not pass the full test suite.
 
-Python 패키지 인덱스의 저장 공간 제한으로 인해, 우리는 주기적으로 http://pypi.org/project/jax에서 이전 jaxlib 휠을 제거합니다.
-이들은 여기 있는 URL을 통해 직접 설치할 수 있습니다; 예를 들어:
+Unlike the instructions for installing a JAX release, here we name all of JAX's
+packages explicitly on the command line, so `pip` will upgrade them if a newer
+version is available.
+
+JAX publishes nightlies, release candidates(RCs), and releases to several non-pypi [PEP 503](https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/) indexes.
+
+All JAX packages can be reached from the index `https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/`
+as well as PyPI mirrored packages. This additional mirroring enables nightly
+installation to use --index (-i) as the install method with pip.
+
+**Note:** The unified index could return an RC or release as the newest version
+even with `--pre` immediately after a release before the newest nightly is
+rebuilt. If automation or testing must be done against nightlies or you cannot
+use our full index, use the extra index `https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/`
+which only contains nightly artifacts.
+
+The nightly index URLs can also be browsed directly. The `--index` URL is a
+[PEP 503](https://peps.python.org/pep-0503/) simple repository index for `pip`,
+and each package has its own sub-directory. For example, you can see the available
+`jax` packages at
+[https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax](https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax),
+`jax-cuda12-pjrt` packages at
+[https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax-cuda12-pjrt](https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax-cuda12-pjrt),
+and `jax-cuda13-pjrt` packages at
+[https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax-cuda13-pjrt](https://us-python.pkg.dev/ml-oss-artifacts-published/jax-public-nightly-artifacts-registry/simple/jax-cuda13-pjrt).
+
+- CPU only:
+
+```bash
+pip install -U --pre jax jaxlib -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/
 ```
-# 휠 아카이브를 통해 CPU용 jaxlib 설치
-pip install jax[cpu]==0.3.25 -f https://storage.googleapis.com/jax-releases/jax_releases.html
 
-# jaxlib 0.3.25 CPU 휠을 직접 설치
-pip install jaxlib==0.3.25 -f https://storage.googleapis.com/jax-releases/jax_releases.html
+- Google Cloud TPU:
+
+```bash
+pip install -U --pre jax jaxlib libtpu requests -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/ -f https://storage.googleapis.com/jax-releases/libtpu_releases.html
 ```
-특정 이전 GPU 휠을 사용하려면 `jax_cuda_releases.html` URL을 사용하세요; 예를 들어
+
+- NVIDIA GPU (CUDA 13):
+
+```bash
+pip install -U --pre jax jaxlib "jax-cuda13-plugin[with-cuda]" jax-cuda13-pjrt -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/
 ```
+
+- NVIDIA GPU (CUDA 12):
+
+```bash
+pip install -U --pre jax jaxlib "jax-cuda12-plugin[with-cuda]" jax-cuda12-pjrt -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/
+```
+
+(building-jax-from-source)=
+## Building JAX from source
+
+Refer to {ref}`building-from-source`.
+
+## Installing older `jaxlib` wheels
+
+Due to storage limitations on the Python package index, the JAX team periodically removes
+older `jaxlib` wheels from the releases on http://pypi.org/project/jax. These can
+still be installed directly via the URLs here. For example:
+
+```bash
+# Install jaxlib on CPU via the wheel archive
+pip install "jax[cpu]==0.3.25" -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/
+
+# Install the jaxlib 0.3.25 CPU wheel directly
+pip install jaxlib==0.3.25 -i https://us-python.pkg.dev/ml-oss-artifacts-published/jax/simple/
+```
+For specific older GPU wheels, be sure to use the `jax_cuda_releases.html` URL; for example
+```bash
 pip install jaxlib==0.3.25+cuda11.cudnn82 -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
 ```
