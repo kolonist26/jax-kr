@@ -1,68 +1,27 @@
 
-JAX 501: systems topics
-=======================
+JAX 501: 시스템 주제
+====================
 
-Everything so far assumed one Python process driving some devices. These
-pages are about running JAX as part of a larger system: many processes and
-hosts, long-lived and restartable jobs, artifacts that outlive the process
-that created them, and the machinery that keeps it all fast and safe.
+지금까지의 내용은 모두 Python 프로세스 하나가 장치 몇 개를 구동한다고 가정했습니다. 이 섹션의 페이지들은 JAX를 더 큰 시스템의 일부로 실행하는 방법을 다룹니다. 여러 프로세스와 호스트, 오래 실행되고 재시작할 수 있는 작업, 자신을 만든 프로세스보다 오래 남는 산출물, 그리고 이 모두를 빠르고 안전하게 유지하는 메커니즘이 그 주제입니다.
 
-1. :doc:`multiprocess` — multi-controller JAX: running one process per host,
-   process-spanning meshes and arrays, runtime-level pipeline parallelism
-   with ``jax.device_put``, and building global arrays from per-process
-   data.
-2. :doc:`data-loading` — distributed data loading: getting each batch's
-   shards onto the right hosts, for data-parallel and model-parallel
-   workloads.
-3. :doc:`fault-tolerance` — fault-tolerant distributed JAX: surviving
-   machine failures with ``multihost_utils.live_devices``, barrier
-   semantics, and recovery, with worked training examples.
-4. :doc:`security` — securing JAX's network services: mTLS for the
-   coordination service and the TPU runtime's internal services, and which
-   connections remain unprotected.
-5. :doc:`export` — exporting and serializing staged-out computations for
-   later or cross-platform execution, and :doc:`shape-polymorphism` —
-   exporting with symbolic shapes so one artifact serves many input sizes.
-6. :doc:`compilation-cache` — the persistent compilation cache: skipping
-   recompilation across process restarts and sharing compiled artifacts
-   across nodes.
-7. :doc:`transfer-guard` — logging or disallowing unintended host-device
-   transfers.
+1. :doc:`multiprocess`: 멀티 컨트롤러 JAX. 호스트마다 프로세스를 하나씩 실행하는 방법, 여러 프로세스에 걸친 메시와 배열, ``jax.device_put``\ 을 사용한 런타임 수준의 파이프라인 병렬 처리, 프로세스별 데이터로 전역 배열을 만드는 방법을 다룹니다.
+2. :doc:`data-loading`: 분산 데이터 로딩. 데이터 병렬 및 모델 병렬 워크로드에서 각 배치의 샤드를 올바른 호스트로 보내는 방법을 다룹니다.
+3. :doc:`fault-tolerance`: 내결함성을 갖춘 분산 JAX. ``multihost_utils.live_devices``\ 로 머신 장애를 견디는 방법, 배리어의 의미론, 복구를 실제 학습 예제와 함께 다룹니다.
+4. :doc:`security`: JAX 네트워크 서비스의 보안. 코디네이션 서비스와 TPU 런타임 내부 서비스에 mTLS를 적용하는 방법과, 여전히 보호되지 않는 연결이 무엇인지 다룹니다.
+5. :doc:`export`: 나중에 실행하거나 다른 플랫폼에서 실행할 수 있도록 스테이징된 계산을 내보내고 직렬화하는 방법을 다룹니다. :doc:`shape-polymorphism`: 산출물 하나로 여러 입력 크기를 처리할 수 있도록 심볼릭 형태로 내보내는 방법을 다룹니다.
+6. :doc:`compilation-cache`: 영구 컴파일 캐시. 프로세스를 재시작해도 재컴파일을 건너뛰고, 컴파일된 산출물을 여러 노드에서 공유하는 방법을 다룹니다.
+7. :doc:`transfer-guard`: 의도하지 않은 호스트-장치 간 전송을 로그로 남기거나 금지하는 방법을 다룹니다.
 
-Smaller notes
--------------
+짧은 참고 사항
+--------------
 
-A few systems topics are small enough to cover right here.
+몇 가지 시스템 주제는 여기서 바로 다룰 수 있을 만큼 짧습니다.
 
-**Concurrency and threads.** JAX has limited support for Python concurrency:
-it's fine to call JAX APIs like :func:`jax.jit` or :func:`jax.grad` from
-multiple Python threads, but you must not use threads to manipulate JAX
-trace values *inside* a traced function; the likely outcome is a mysterious
-error. In multi-controller JAX (:doc:`multiprocess`) threading has a further
-hazard: every process must enqueue the same operations in the same order on
-a given device, and threads can schedule work in different orders in
-different processes, causing non-deterministic crashes. The
-:func:`jax.thread_guard` context manager helps detect this: once it's set,
-JAX raises an error if an operation is issued from a thread other than the
-one that set it.
+**동시성과 스레드.** JAX는 Python 동시성을 제한적으로 지원합니다. 여러 Python 스레드에서 :func:`jax.jit`\ 이나 :func:`jax.grad` 같은 JAX API를 호출해도 괜찮지만, 트레이싱되는 함수 *안에서* 스레드로 JAX 트레이서 값을 조작해서는 안 됩니다. 그러면 알 수 없는 오류가 발생할 가능성이 큽니다. 멀티 컨트롤러 JAX(:doc:`multiprocess`)에서는 스레드 사용에 또 다른 위험이 있습니다. 모든 프로세스는 주어진 장치에서 같은 연산을 같은 순서로 대기열에 넣어야 하는데, 스레드를 사용하면 프로세스마다 작업이 다른 순서로 예약되어 비결정적인 크래시가 발생할 수 있습니다. :func:`jax.thread_guard` 컨텍스트 관리자는 이를 감지하는 데 도움이 됩니다. 이를 설정하면, 설정한 스레드가 아닌 다른 스레드에서 연산이 실행될 때 JAX가 오류를 발생시킵니다.
 
-**Multi-process coordination helpers.** The
-:mod:`jax.experimental.multihost_utils` module collects small utilities for
-multi-controller programs: ``sync_global_devices`` (a named cross-process
-barrier), ``broadcast_one_to_all`` (make process 0's value everyone's
-value), ``process_allgather`` (gather a value from every process),
-``assert_equal`` (check that a value agrees across processes), and
-``host_local_array_to_global_array`` / ``global_array_to_host_local_array``
-(convert between per-host and global views of arrays).
+**멀티 프로세스 조율 헬퍼.** :mod:`jax.experimental.multihost_utils` 모듈에는 멀티 컨트롤러 프로그램을 위한 작은 유틸리티가 모여 있습니다. ``sync_global_devices``\ (이름이 지정된 프로세스 간 배리어), ``broadcast_one_to_all``\ (프로세스 0의 값을 모든 프로세스의 값으로 만들기), ``process_allgather``\ (모든 프로세스에서 값 모으기), ``assert_equal``\ (여러 프로세스의 값이 일치하는지 확인하기), ``host_local_array_to_global_array`` / ``global_array_to_host_local_array``\ (배열의 호스트별 뷰와 전역 뷰 간 변환)가 있습니다.
 
-**Compatibility policies for long-lived artifacts.** Serialized artifacts
-outlive the process that made them, so here is what's promised:
-exported modules have explicit compatibility windows (see the compatibility
-guarantees in :doc:`export`); persistent compilation cache entries make no
-cross-version promises, but their keys include the jaxlib version, so
-version changes cause cache misses rather than misbehavior; and JAX's
-general API stability rules are described in the
-:doc:`API compatibility policy </api_compatibility>`.
+**오래 보관하는 산출물의 호환성 정책.** 직렬화된 산출물은 자신을 만든 프로세스보다 오래 남으므로, 무엇이 보장되는지 정리하면 다음과 같습니다. 내보낸 모듈에는 명시적인 호환 기간이 있습니다(:doc:`export`\ 의 호환성 보장 참고). 영구 컴파일 캐시의 항목은 버전 간 호환성을 전혀 보장하지 않지만, 키에 jaxlib 버전이 포함되므로 버전이 바뀌면 오동작이 아니라 캐시 미스가 발생합니다. JAX의 일반적인 API 안정성 규칙은 :doc:`API 호환성 정책 </api_compatibility>`\ 에 설명되어 있습니다.
 
 .. toctree::
    :hidden:
