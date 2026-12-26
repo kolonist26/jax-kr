@@ -1,15 +1,14 @@
 .. currentmodule:: jax.profiler
 
-``jax.profiler`` module
-=======================
+``jax.profiler`` 모듈
+=====================
 
 .. automodule:: jax.profiler
 
-Tracing and time profiling
+트레이싱과 시간 프로파일링
 --------------------------
 
-:doc:`/201/profiling` describes how to make use of JAX's tracing and time profiling
-features.
+:doc:`/201/profiling`\ 에서 JAX의 트레이싱 및 시간 프로파일링 기능을 사용하는 방법을 설명합니다.
 
 .. autosummary::
   :toctree: _autosummary
@@ -26,11 +25,10 @@ features.
   ProfileSession
 
 
-Device memory profiling
------------------------
+장치 메모리 프로파일링
+----------------------
 
-See :ref:`jax-201-memory-profiling` for an introduction to JAX's device memory
-profiling features.
+JAX의 장치 메모리 프로파일링 기능에 대한 소개는 :ref:`jax-201-memory-profiling`\ 을 참고하세요.
 
 .. autosummary::
   :toctree: _autosummary

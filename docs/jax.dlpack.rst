@@ -1,5 +1,5 @@
-``jax.dlpack`` module
-=====================
+``jax.dlpack`` 모듈
+===================
 
 .. currentmodule:: jax.dlpack
 

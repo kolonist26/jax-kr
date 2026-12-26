@@ -1,10 +1,10 @@
-``jax.sharding`` module
-=======================
+``jax.sharding`` 모듈
+=====================
 
 .. automodule:: jax.sharding
 
-Classes
--------
+클래스
+------
 
 .. currentmodule:: jax.sharding
 

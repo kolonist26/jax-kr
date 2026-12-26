@@ -1,10 +1,10 @@
-``jax.pallas.tpu_sc`` module
-============================
+``jax.pallas.tpu_sc`` 모듈
+==========================
 
 .. automodule:: jax.pallas.tpu_sc
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -15,8 +15,8 @@ Classes
    SparseCorePushStreamWarning
    VectorSubcoreMesh
 
-Functions
----------
+함수
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -27,8 +27,8 @@ Functions
    sort_key_val
    unpack
 
-Memory operations
------------------
+메모리 연산
+-----------
 
 .. autosummary::
    :toctree: _autosummary
@@ -43,8 +43,8 @@ Memory operations
    store_compressed
    store_scatter
 
-Reductions and scans
---------------------
+리덕션과 스캔
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -55,8 +55,8 @@ Reductions and scans
    cumsum
    scan_count
 
-Miscellaneous
--------------
+기타
+----
 
 .. autosummary::
    :toctree: _autosummary

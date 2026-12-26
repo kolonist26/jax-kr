@@ -1,5 +1,5 @@
-``jax.experimental.random`` module
-==================================
+``jax.experimental.random`` 모듈
+================================
 
 .. automodule:: jax.experimental.random
 

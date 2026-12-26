@@ -1,12 +1,12 @@
-``jax.tree`` module
-===================
+``jax.tree`` 모듈
+=================
 
 .. currentmodule:: jax.tree
 
 .. automodule:: jax.tree
 
-List of Functions
------------------
+함수 목록
+---------
 
 .. autosummary::
    :toctree: _autosummary

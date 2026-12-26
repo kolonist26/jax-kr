@@ -1,10 +1,10 @@
-``jax.pallas.fuser`` module
-===========================
+``jax.pallas.fuser`` 모듈
+=========================
 
 .. automodule:: jax.pallas.fuser
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -12,8 +12,8 @@ Classes
    BlockIndexTransform
    Fusion
 
-Functions
----------
+함수
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -23,8 +23,8 @@ Functions
    fuse
    fusible
 
-Block specs
------------
+블록 명세
+---------
 
 .. autosummary::
    :toctree: _autosummary
@@ -36,8 +36,8 @@ Block specs
    push_block_spec
    push_pull_block_spec
 
-Fusion values
--------------
+퓨전 값
+-------
 
 .. autosummary::
    :toctree: _autosummary

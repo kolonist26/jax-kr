@@ -1,12 +1,12 @@
-``jax.experimental.sparse`` module
-==================================
+``jax.experimental.sparse`` 모듈
+================================
 
 .. automodule:: jax.experimental.sparse
 
 .. currentmodule:: jax.experimental.sparse
 
-Sparse API Reference
---------------------
+희소 API 레퍼런스
+-----------------
 .. autosummary::
    :toctree: _autosummary
 
@@ -20,12 +20,9 @@ Sparse API Reference
    JAXSparse
 
 
-BCOO Data Structure
-~~~~~~~~~~~~~~~~~~~
-:class:`BCOO` is the *Batched COO format*, and is the main sparse data structure
-implemented in :mod:`jax.experimental.sparse`. 
-Its operations are compatible with JAX's core transformations, including batching
-(e.g. :func:`jax.vmap`) and autodiff (e.g. :func:`jax.grad`).
+BCOO 데이터 구조
+~~~~~~~~~~~~~~~~
+:class:`BCOO`\ 는 *배치 COO 형식*\ (Batched COO format)으로, :mod:`jax.experimental.sparse`\ 에 구현된 주요 희소 데이터 구조입니다. BCOO의 연산은 배치 처리(예: :func:`jax.vmap`)와 자동 미분(예: :func:`jax.grad`)을 포함한 JAX의 핵심 변환과 호환됩니다.
 
 .. autosummary::
    :toctree: _autosummary
@@ -52,11 +49,9 @@ Its operations are compatible with JAX's core transformations, including batchin
    bcoo_transpose
 
 
-BCSR Data Structure
-~~~~~~~~~~~~~~~~~~~
-:class:`BCSR` is the *Batched Compressed Sparse Row* format, and is under development.
-Its operations are compatible with JAX's core transformations, including batching
-(e.g. :func:`jax.vmap`) and autodiff (e.g. :func:`jax.grad`).
+BCSR 데이터 구조
+~~~~~~~~~~~~~~~~
+:class:`BCSR`\ 은 *배치 압축 희소 행*\ (Batched Compressed Sparse Row) 형식이며, 아직 개발 중입니다. BCSR의 연산은 배치 처리(예: :func:`jax.vmap`)와 자동 미분(예: :func:`jax.grad`)을 포함한 JAX의 핵심 변환과 호환됩니다.
 
 .. autosummary::
    :toctree: _autosummary
@@ -68,12 +63,9 @@ Its operations are compatible with JAX's core transformations, including batchin
    bcsr_todense
 
 
-Other Sparse Data Structures
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Other sparse data structures include :class:`COO`, :class:`CSR`, and :class:`CSC`. These are
-reference implementations of simple sparse structures with a few core operations implemented.
-Their operations are generally compatible with autodiff transformations such as :func:`jax.grad`,
-but not with batching transforms like :func:`jax.vmap`.
+기타 희소 데이터 구조
+~~~~~~~~~~~~~~~~~~~~~
+그 밖의 희소 데이터 구조로는 :class:`COO`, :class:`CSR`, :class:`CSC`\ 가 있습니다. 이들은 몇 가지 핵심 연산만 구현한 단순한 희소 구조의 참조 구현입니다. 이들의 연산은 대체로 :func:`jax.grad` 같은 자동 미분 변환과 호환되지만, :func:`jax.vmap` 같은 배치 처리 변환과는 호환되지 않습니다.
 
 .. autosummary::
    :toctree: _autosummary

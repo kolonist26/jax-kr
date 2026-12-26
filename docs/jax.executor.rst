@@ -1,12 +1,12 @@
-``jax.executor`` module
-=======================
+``jax.executor`` 모듈
+=====================
 
 .. automodule:: jax.executor
 
-See the :doc:`Executor User Guide <executor>` for examples and usage.
+예제와 사용법은 :doc:`Executor 사용자 가이드 <executor>`\ 를 참고하세요.
 
-Functions
----------
+함수
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -30,7 +30,7 @@ Functions
    switch
    while_loop
 
-Primitives
+프리미티브
 ----------
 
 .. autosummary::

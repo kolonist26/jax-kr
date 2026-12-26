@@ -1,5 +1,5 @@
-``jax.experimental.custom_partitioning`` module
-===============================================
+``jax.experimental.custom_partitioning`` 모듈
+=============================================
 
 .. automodule:: jax.experimental.custom_partitioning
 

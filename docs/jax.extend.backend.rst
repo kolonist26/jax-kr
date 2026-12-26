@@ -1,5 +1,5 @@
-``jax.extend.backend`` module
-=============================
+``jax.extend.backend`` 모듈
+===========================
 
 .. automodule:: jax.extend.backend
 

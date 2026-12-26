@@ -1,5 +1,5 @@
-``jax.experimental.mesh_utils`` module
-======================================
+``jax.experimental.mesh_utils`` 모듈
+====================================
 
 .. automodule:: jax.experimental.mesh_utils
 

@@ -1,21 +1,17 @@
-``jax.nn.initializers`` module
-==============================
+``jax.nn.initializers`` 모듈
+============================
 
 .. currentmodule:: jax.nn.initializers
 
 .. automodule:: jax.nn.initializers
 
 
-Initializers
-------------
+초기화 함수
+-----------
 
-This module provides common neural network layer initializers,
-consistent with definitions used in Keras and Sonnet.
+이 모듈은 Keras와 Sonnet에서 사용하는 정의와 일치하는, 널리 쓰이는 신경망 계층 초기화 함수를 제공합니다.
 
-An initializer is a function that takes three arguments:
-``(key, shape, dtype)`` and returns an array with dimensions ``shape`` and
-data type ``dtype``. Argument ``key`` is a PRNG key (e.g. from
-:func:`jax.random.key`), used to generate random numbers to initialize the array.
+초기화 함수는 세 인자 ``(key, shape, dtype)``\ 을 받아 차원이 ``shape``\ 이고 데이터 타입이 ``dtype``\ 인 배열을 반환하는 함수입니다. ``key`` 인자는 (:func:`jax.random.key` 등으로 만든) PRNG 키로, 배열을 초기화할 난수를 생성하는 데 사용됩니다.
 
 .. autosummary::
   :toctree: _autosummary

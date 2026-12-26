@@ -1,5 +1,5 @@
-``jax.experimental.checkify`` module
-====================================
+``jax.experimental.checkify`` 모듈
+==================================
 
 
 .. automodule:: jax.experimental.checkify

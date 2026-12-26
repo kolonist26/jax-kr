@@ -1,10 +1,10 @@
-``jax.pallas.mosaic_gpu`` module
-================================
+``jax.pallas.mosaic_gpu`` 모듈
+==============================
 
 .. automodule:: jax.pallas.mosaic_gpu
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -34,8 +34,8 @@ Classes
    WarpMesh
    WGMMAAccumulatorRef
 
-Functions
----------
+함수
+----
 
 .. autosummary::
    :toctree: _autosummary
@@ -56,8 +56,8 @@ Functions
    store
    warp_map
 
-Reductions
-----------
+리덕션
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -67,8 +67,8 @@ Reductions
    prod
    sum
 
-Atomic operations
------------------
+원자적 연산
+-----------
 
 .. autosummary::
    :toctree: _autosummary
@@ -80,8 +80,8 @@ Atomic operations
    atomic_or
    atomic_xor
 
-Loop-like functions
--------------------
+루프 형태의 함수
+----------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -93,8 +93,8 @@ Loop-like functions
    NDLoopInfo
    dynamic_scheduling_loop
 
-Synchronization
----------------
+동기화
+------
 
 .. autosummary::
    :toctree: _autosummary
@@ -113,8 +113,8 @@ Synchronization
    semaphore_wait
    SemaphoreSignal
 
-Asynchronous copies
--------------------
+비동기 복사
+-----------
 
 .. autosummary::
    :toctree: _autosummary
@@ -129,8 +129,8 @@ Asynchronous copies
    wait_smem_to_gmem
    im2col_ref
 
-Ampere-specific functions
--------------------------
+Ampere 전용 함수
+----------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -140,8 +140,8 @@ Ampere-specific functions
    Layout.MMA_RHS
    Layout.MMA_ACC
 
-Hopper-specific functions
--------------------------
+Hopper 전용 함수
+----------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -150,8 +150,8 @@ Hopper-specific functions
    wgmma_accumulator_load
    wgmma_wait
 
-Blackwell-specific functions
-----------------------------
+Blackwell 전용 함수
+-------------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -169,8 +169,8 @@ Blackwell-specific functions
    try_cluster_cancel
    query_cluster_cancel
 
-Multimem operations
--------------------
+Multimem 연산
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -178,8 +178,8 @@ Multimem operations
    multimem_store
    multimem_load_reduce
 
-Interpret Mode
---------------
+인터프리트 모드
+---------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -188,8 +188,8 @@ Interpret Mode
    InterpretGPUParams
    set_gpu_interpret_mode
 
-Aliases
--------
+별칭
+----
 
 .. autosummary::
    :toctree: _autosummary

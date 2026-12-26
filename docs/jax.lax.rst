@@ -1,24 +1,16 @@
-``jax.lax`` module
-==================
+``jax.lax`` 모듈
+================
 
 .. automodule:: jax.lax
 
-:mod:`jax.lax` is a library of primitives operations that underpins libraries
-such as :mod:`jax.numpy`. Transformation rules, such as JVP and batching rules,
-are typically defined as transformations on :mod:`jax.lax` primitives.
+:mod:`jax.lax`\ 는 :mod:`jax.numpy` 같은 라이브러리의 토대가 되는 프리미티브 연산 라이브러리입니다. JVP나 배치 처리 규칙 같은 변환 규칙은 일반적으로 :mod:`jax.lax` 프리미티브에 대한 변환으로 정의됩니다.
 
-Many of the primitives are thin wrappers around equivalent XLA operations,
-described by the `XLA operation semantics
-<https://www.openxla.org/xla/operation_semantics>`_ documentation. In a few
-cases JAX diverges from XLA, usually to ensure that the set of operations is
-closed under the operation of JVP and transpose rules.
+많은 프리미티브는 이에 대응하는 XLA 연산을 얇게 감싼 래퍼이며, 해당 연산은 `XLA 연산 의미론 <https://www.openxla.org/xla/operation_semantics>`_ 문서에 설명되어 있습니다. JAX가 XLA와 다른 경우도 몇 가지 있는데, 대개 연산의 집합이 JVP 및 전치 규칙에 대해 닫혀 있도록 하기 위해서입니다.
 
-Where possible, prefer to use libraries such as :mod:`jax.numpy` instead of
-using :mod:`jax.lax` directly. The :mod:`jax.numpy` API follows NumPy, and is
-therefore more stable and less likely to change than the :mod:`jax.lax` API.
+가능하면 :mod:`jax.lax`\ 를 직접 사용하기보다 :mod:`jax.numpy` 같은 라이브러리를 사용하세요. :mod:`jax.numpy` API는 NumPy를 따르므로 :mod:`jax.lax` API보다 안정적이고 바뀔 가능성이 낮습니다.
 
-Operators
----------
+연산자
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -204,8 +196,8 @@ Operators
 
 .. _lax-control-flow:
 
-Control flow operators
-----------------------
+제어 흐름 연산자
+----------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -220,8 +212,8 @@ Control flow operators
     switch
     while_loop
 
-Custom gradient operators
--------------------------
+커스텀 기울기 연산자
+--------------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -232,8 +224,8 @@ Custom gradient operators
 
 .. _jax-parallel-operators:
 
-Parallel operators
-------------------
+병렬 연산자
+-----------
 
 .. autosummary::
   :toctree: _autosummary
@@ -254,15 +246,15 @@ Parallel operators
     precv
     pbroadcast
 
-Sharding-related operators
---------------------------
+샤딩 관련 연산자
+----------------
 .. autosummary::
   :toctree: _autosummary
 
     with_sharding_constraint
 
-Linear algebra operators (jax.lax.linalg)
------------------------------------------
+선형 대수 연산자 (jax.lax.linalg)
+---------------------------------
 
 .. automodule:: jax.lax.linalg
 
@@ -296,8 +288,8 @@ Linear algebra operators (jax.lax.linalg)
    :undoc-members:
 
 
-Argument classes
-----------------
+인자 클래스
+-----------
 
 .. currentmodule:: jax.lax
 

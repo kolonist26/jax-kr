@@ -1,12 +1,12 @@
-``jax.test_util`` module
-========================
+``jax.test_util`` 모듈
+======================
 
 .. currentmodule:: jax.test_util
 
 .. automodule:: jax.test_util
 
-List of Functions
------------------
+함수 목록
+---------
 
 .. autosummary::
    :toctree: _autosummary

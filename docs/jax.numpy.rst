@@ -1,37 +1,23 @@
-``jax.numpy`` module
-====================
+``jax.numpy`` 모듈
+==================
 
 .. currentmodule:: jax.numpy
 
 .. automodule:: jax.numpy
 
-Implements the NumPy API, using the primitives in :mod:`jax.lax`.
+:mod:`jax.lax`\ 의 프리미티브를 사용해 NumPy API를 구현합니다.
 
-While JAX tries to follow the NumPy API as closely as possible, sometimes JAX
-cannot follow NumPy exactly.
+JAX는 NumPy API를 최대한 가깝게 따르려 하지만, NumPy를 정확히 따를 수 없는 경우도 있습니다.
 
-* Notably, since JAX arrays are immutable, NumPy APIs that mutate arrays
-  in-place cannot be implemented in JAX. However, often JAX is able to provide
-  an alternative API that is purely functional. For example, instead of in-place
-  array updates (:code:`x[i] = y`), JAX provides an alternative pure indexed
-  update function :code:`x.at[i].set(y)` (see :attr:`ndarray.at`).
+* 대표적으로, JAX 배열은 불변이므로 배열을 제자리(in-place)에서 변경하는 NumPy API는 JAX에서 구현할 수 없습니다. 하지만 순수 함수형 대안 API를 제공할 수 있는 경우가 많습니다. 예를 들어 배열의 제자리 업데이트(:code:`x[i] = y`) 대신, 순수 인덱스 업데이트 함수 :code:`x.at[i].set(y)`\ 를 제공합니다(:attr:`ndarray.at` 참고).
 
-* Relatedly, some NumPy functions often return views of arrays when possible
-  (examples are :func:`transpose` and :func:`reshape`). JAX versions of such
-  functions will return copies instead, although such are often optimized
-  away by XLA when sequences of operations are compiled using :func:`jax.jit`.
+* 이와 관련해, 일부 NumPy 함수는 가능하면 배열의 뷰를 반환합니다(예: :func:`transpose`, :func:`reshape`). 이러한 함수의 JAX 버전은 뷰 대신 복사본을 반환합니다. 다만 일련의 연산을 :func:`jax.jit`\ 으로 컴파일하면 XLA의 최적화로 이러한 복사가 제거되는 경우가 많습니다.
 
-* NumPy is very aggressive at promoting values to :code:`float64` type. JAX
-  sometimes is less aggressive about type promotion (See :ref:`type-promotion`).
+* NumPy는 값을 :code:`float64` 타입으로 매우 적극적으로 승격합니다. JAX는 타입 승격에 덜 적극적일 때가 있습니다(:ref:`type-promotion` 참고).
 
-* Some NumPy routines have data-dependent output shapes (examples include
-  :func:`unique` and :func:`nonzero`). Because the XLA compiler requires array
-  shapes to be known at compile time, such operations are not compatible with
-  JIT. For this reason, JAX adds an optional ``size`` argument to such functions
-  which may be specified statically in order to use them with JIT.
+* 일부 NumPy 루틴은 출력 형태가 데이터에 따라 달라집니다(예: :func:`unique`, :func:`nonzero`). XLA 컴파일러는 컴파일 시점에 배열 형태를 알아야 하므로 이러한 연산은 JIT과 호환되지 않습니다. 그래서 JAX는 이러한 함수에 선택적 인자 ``size``\ 를 추가했으며, 이를 정적으로 지정하면 JIT과 함께 사용할 수 있습니다.
 
-Nearly all applicable NumPy functions are implemented in the ``jax.numpy``
-namespace; they are listed below.
+적용 가능한 거의 모든 NumPy 함수가 ``jax.numpy`` 네임스페이스에 구현되어 있으며, 그 목록은 다음과 같습니다.
 
 .. Generate the list below as follows:
    >>> import jax.numpy, numpy
@@ -504,51 +490,28 @@ jax.numpy.linalg
   vector_norm
   vecdot
 
-JAX Array
----------
-The JAX :class:`~jax.Array` (along with its alias, :class:`jax.numpy.ndarray`) is
-the core array object in JAX: you can think of it as JAX's equivalent of a
-:class:`numpy.ndarray`. Like :class:`numpy.ndarray`, most users will not need to
-instantiate :class:`~jax.Array` objects manually, but rather will create them via
-:mod:`jax.numpy` functions like :func:`~jax.numpy.array`, :func:`~jax.numpy.arange`,
-:func:`~jax.numpy.linspace`, and others listed above.
+JAX 배열
+--------
+JAX의 :class:`~jax.Array`\ (및 별칭인 :class:`jax.numpy.ndarray`)는 JAX의 핵심 배열 객체로, :class:`numpy.ndarray`\ 에 해당한다고 생각하면 됩니다. :class:`numpy.ndarray`\ 와 마찬가지로 대부분의 사용자는 :class:`~jax.Array` 객체를 직접 인스턴스화할 필요가 없습니다. 대신 :func:`~jax.numpy.array`, :func:`~jax.numpy.arange`, :func:`~jax.numpy.linspace` 등 위에 나열된 :mod:`jax.numpy` 함수로 생성합니다.
 
-Copying and Serialization
-~~~~~~~~~~~~~~~~~~~~~~~~~
-JAX :class:`~jax.Array` objects are designed to work seamlessly with Python
-standard library tools where appropriate.
+복사와 직렬화
+~~~~~~~~~~~~~
+JAX :class:`~jax.Array` 객체는 필요한 경우 Python 표준 라이브러리 도구와 매끄럽게 동작하도록 설계되었습니다.
 
-With the built-in :mod:`copy` module, when :func:`copy.copy` or :func:`copy.deepcopy`
-encounder an :class:`~jax.Array`, it is equivalent to calling the
-:meth:`~jax.Array.copy` method, which will create a copy of
-the buffer on the same device as the original array. This will work correctly within
-traced/JIT-compiled code, though copy operations may be elided by the compiler
-in this context.
+내장 :mod:`copy` 모듈의 :func:`copy.copy`\ 나 :func:`copy.deepcopy`\ 가 :class:`~jax.Array`\ 를 만나면 :meth:`~jax.Array.copy` 메서드를 호출한 것과 같으며, 원본 배열과 같은 장치에 버퍼의 복사본을 만듭니다. 이는 트레이싱되거나 JIT 컴파일되는 코드 안에서도 올바르게 동작하지만, 이 경우 컴파일러가 복사 연산을 생략할 수 있습니다.
 
-When the built-in :mod:`pickle` module encounters an :class:`~jax.Array`,
-it will be serialized via a compact bit representation in a similar manner to pickled
-:class:`numpy.ndarray` objects. When unpickled, the result will be a new
-:class:`~jax.Array` object *on the default device.*
-This is because in general, pickling and unpickling may take place in different runtime
-environments, and there is no general way to map the device IDs of one runtime
-to the device IDs of another. If :mod:`pickle` is used in traced/JIT-compiled code,
-it will result in a :class:`~jax.errors.ConcretizationTypeError`.
+내장 :mod:`pickle` 모듈이 :class:`~jax.Array`\ 를 만나면, 피클링된 :class:`numpy.ndarray` 객체와 비슷하게 간결한 비트 표현으로 직렬화합니다. 언피클링하면 *기본 장치에 놓인* 새로운 :class:`~jax.Array` 객체가 만들어집니다. 일반적으로 피클링과 언피클링은 서로 다른 런타임 환경에서 일어날 수 있고, 한 런타임의 장치 ID를 다른 런타임의 장치 ID에 대응시킬 일반적인 방법이 없기 때문입니다. 트레이싱되거나 JIT 컴파일되는 코드에서 :mod:`pickle`\ 을 사용하면 :class:`~jax.errors.ConcretizationTypeError`\ 가 발생합니다.
 
 .. _python-array-api:
 
-Python Array API standard
--------------------------
+Python Array API 표준
+---------------------
 
 .. note::
 
-  Prior to JAX v0.4.32, you must ``import jax.experimental.array_api`` in order
-  to enable the array API for JAX arrays. After JAX v0.4.32, importing this
-  module is no longer required, and will raise a deprecation warning. After
-  JAX v0.5.0, this import will raise an error.
+  JAX v0.4.32 이전에는 JAX 배열에서 Array API를 활성화하려면 ``import jax.experimental.array_api``\ 가 필요했습니다. JAX v0.4.32부터는 이 모듈을 가져올 필요가 없으며, 가져오면 지원 중단 경고가 발생합니다. JAX v0.5.0부터는 이 모듈을 가져오면 오류가 발생합니다.
 
-Starting with JAX v0.4.32, :class:`jax.Array` and :mod:`jax.numpy` are compatible
-with the `Python Array API Standard`_. You can access the Array API namespace via
-:meth:`jax.Array.__array_namespace__`::
+JAX v0.4.32부터 :class:`jax.Array`\ 와 :mod:`jax.numpy`\ 는 `Python Array API 표준 <Python Array API Standard_>`_\ 과 호환됩니다. Array API 네임스페이스는 :meth:`jax.Array.__array_namespace__`\ 로 접근할 수 있습니다::
 
     >>> def f(x):
     ...   nx = x.__array_namespace__()
@@ -559,11 +522,9 @@ with the `Python Array API Standard`_. You can access the Array API namespace vi
     >>> f(x).round()
     Array([1., 1., 1., 1., 1.], dtype=float32)
 
-JAX departs from the standard in a few places, namely because JAX arrays are
-immutable, in-place updates are not supported. Some of these incompatibilities
-are being addressed via the `array-api-compat`_ module.
+JAX는 몇 가지 점에서 표준과 다릅니다. 특히 JAX 배열은 불변이므로 제자리 업데이트를 지원하지 않습니다. 이러한 비호환성 중 일부는 `array-api-compat`_ 모듈을 통해 해결되고 있습니다.
 
-For more information, refer to the `Python Array API Standard`_ documentation.
+자세한 내용은 `Python Array API 표준 <Python Array API Standard_>`_ 문서를 참고하세요.
 
 .. _Python Array API Standard: https://data-apis.org/array-api
 .. _array-api-compat: https://github.com/data-apis/array-api-compat

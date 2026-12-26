@@ -1,11 +1,11 @@
 
-``jax.typing`` module
-=====================
+``jax.typing`` 모듈
+===================
 
 .. automodule:: jax.typing
 
-List of Members
----------------
+멤버 목록
+---------
 
 .. autosummary::
   :toctree: _autosummary

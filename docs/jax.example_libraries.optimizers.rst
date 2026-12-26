@@ -1,5 +1,5 @@
-``jax.example_libraries.optimizers`` module
-===========================================
+``jax.example_libraries.optimizers`` 모듈
+=========================================
 
 .. automodule:: jax.example_libraries.optimizers
     :members:

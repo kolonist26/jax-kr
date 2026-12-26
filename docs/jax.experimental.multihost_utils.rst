@@ -1,12 +1,12 @@
-``jax.experimental.multihost_utils`` module
-===========================================
+``jax.experimental.multihost_utils`` 모듈
+=========================================
 
 .. automodule:: jax.experimental.multihost_utils
 
 .. currentmodule:: jax.experimental.multihost_utils
 
-Multihost Utils API Reference
------------------------------
+멀티호스트 유틸리티 API 레퍼런스
+--------------------------------
 .. autosummary::
    :toctree: _autosummary
 

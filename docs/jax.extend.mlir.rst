@@ -1,5 +1,5 @@
-``jax.extend.mlir`` module
-============================
+``jax.extend.mlir`` 모듈
+========================
 
 .. automodule:: jax.extend.mlir
 

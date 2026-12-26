@@ -1,10 +1,10 @@
-``jax.pallas`` module
-=====================
+``jax.pallas`` 모듈
+===================
 
 .. automodule:: jax.pallas
 
-Backends
---------
+백엔드
+------
 
 .. toctree::
     :maxdepth: 1
@@ -13,16 +13,16 @@ Backends
     Pallas TPU (SparseCore) <jax.pallas.tpu_sc>
     Pallas MGPU <jax.pallas.mosaic_gpu>
 
-Libraries
----------
+라이브러리
+----------
 
 .. toctree::
     :maxdepth: 1
 
     Fuser <jax.pallas.fuser>
 
-Classes
--------
+클래스
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -43,8 +43,8 @@ Classes
   Squeezed
   semaphore
 
-Functions
----------
+함수
+----
 
 .. autosummary::
   :toctree: _autosummary
@@ -75,8 +75,8 @@ Functions
   when
   with_scoped
 
-Utilities
----------
+유틸리티
+--------
 
 .. autosummary::
   :toctree: _autosummary
@@ -85,8 +85,8 @@ Utilities
   next_power_of_2
   strides_from_shape
 
-Cost estimation and lowering
-----------------------------
+비용 추정과 로우어링
+--------------------
 
 .. autosummary::
   :toctree: _autosummary
@@ -95,8 +95,8 @@ Cost estimation and lowering
   lower_as_mlir
   pallas_export_experimental
 
-Debugging
----------
+디버깅
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -104,8 +104,8 @@ Debugging
   enable_debug_checks
   enable_poison_buffers
 
-Synchronization
----------------
+동기화
+------
 
 .. autosummary::
   :toctree: _autosummary
@@ -114,8 +114,8 @@ Synchronization
   semaphore_signal
   semaphore_wait
 
-Aliases
--------
+별칭
+----
 
 .. autosummary::
   :toctree: _autosummary

@@ -1,5 +1,5 @@
-``jax.experimental.serialize_executable`` module
-================================================
+``jax.experimental.serialize_executable`` 모듈
+==============================================
 
 .. automodule:: jax.experimental.serialize_executable
 

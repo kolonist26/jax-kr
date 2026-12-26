@@ -1,5 +1,5 @@
-``jax.distributed`` module
-==========================
+``jax.distributed`` 모듈
+========================
 
 .. currentmodule:: jax.distributed
 
