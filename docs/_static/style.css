@@ -107,6 +107,13 @@ body:has(.hero) .bd-container {
   font: 500 24px 'Roboto', sans-serif;
 }
 
+/* The theme paints card bodies white, which hides the white card titles. */
+.bd-content .getting-started .sd-card-body,
+.bd-content .jax-101 .sd-card-body,
+.bd-content .installation .sd-card-body {
+  background: transparent;
+}
+
 .getting-started .sd-card-title,
 .jax-101 .sd-card-title,
 .installation .sd-card-title {
