@@ -1,42 +1,19 @@
 
 .. _jax-301:
 
-JAX 301: advanced autodiff and extending JAX
-============================================
+JAX 301: 고급 자동 미분과 JAX 확장
+==================================
 
-The 101 docs introduced :func:`jax.grad`; the pages here go as deep as you
-like: the machinery underneath (JVPs, VJPs, Jacobians, Hessians), how
-autodiff interacts with sharding, defining your own derivative rules and
-even your own types, autodiff with mutable state, and controlling the
-memory/compute tradeoff of differentiation.
+101 문서에서는 :func:`jax.grad`\ 를 소개했습니다. 여기서는 원하는 만큼 깊이 들어갑니다. 그 밑에서 동작하는 원리(JVP, VJP, 야코비안, 헤시안), 자동 미분과 샤딩의 상호작용, 도함수 규칙은 물론 타입까지 직접 정의하는 방법, 가변 상태가 있을 때의 자동 미분, 미분 과정에서 메모리와 계산량 사이의 균형을 조절하는 방법을 다룹니다.
 
-1. :doc:`cookbook` — autodiff's basic ingredients, the ``jvp`` and ``vjp``
-   machinery: recipes for Hessian-vector products and full Jacobians, plus
-   ``vmap`` and complex numbers.
-2. :doc:`vjp-objects` — the VJP object as a pytree, splitting the forward
-   and backward passes into separately compiled functions run on your own
-   schedule, and excluding argument values (like weights) from the saved
-   state with ``saveable_args``, as in re-gathering FSDP-sharded weights
-   instead of saving them.
-3. :doc:`sharding-ad` — how autodiff interacts with sharding: cotangent
-   shardings as a function of primal shardings, and controlling
-   backward-pass communication with ``unreduced`` and ``reduced``, in both
-   explicit and manual (``shard_map``) modes.
-4. :doc:`custom-derivatives` — defining custom derivative rules with hijax
-   primitives, the recommended approach: one primitive can carry rules for
-   both modes, plus linearization, batching, producing structured
-   residuals, logging data out of the backward pass, and more.
-5. :doc:`custom-jvp-vjp` — the classic decorators, customizing one
-   differentiation mode at a time: still fully supported, and often the most
-   convenient tool for simple cases.
-6. :doc:`refs` — autodiff with mutable arrays: plumbing values out of
-   backward passes, in-place gradient accumulation with ``with_refs``, and
-   differentiating with respect to refs.
-7. :doc:`remat` — gradient checkpointing with ``jax.checkpoint``: what
-   autodiff saves versus recomputes, name-based policies, offloading, and
-   per-function control with ``custom_vjp.defremat``.
-8. :doc:`hijax-types` — defining entirely new JAX types with hijax, with
-   their own derivatives, batching, and sharding behavior.
+1. :doc:`cookbook`: 자동 미분의 기본 재료인 ``jvp``\ 와 ``vjp``\ 의 원리를 다룹니다. 헤시안-벡터 곱과 전체 야코비안을 구하는 레시피에 더해 ``vmap``\ 과 복소수도 설명합니다.
+2. :doc:`vjp-objects`: pytree로서의 VJP 객체를 다룹니다. 순방향 패스와 역방향 패스를 따로 컴파일된 함수로 나누어 원하는 일정에 맞춰 실행하는 방법과, ``saveable_args``\ 로 (가중치 같은) 인자 값을 저장되는 상태에서 제외하는 방법을 설명합니다. FSDP로 샤딩된 가중치를 저장하는 대신 다시 모으는 경우가 그 예입니다.
+3. :doc:`sharding-ad`: 자동 미분과 샤딩의 상호작용을 다룹니다. 프라이멀 샤딩의 함수로서의 코탄젠트 샤딩, 그리고 ``unreduced``\ 와 ``reduced``\ 로 역방향 패스의 통신을 제어하는 방법을 명시적 모드와 수동(``shard_map``) 모드 양쪽에서 설명합니다.
+4. :doc:`custom-derivatives`: 권장 방식인 hijax 프리미티브로 커스텀 미분 규칙을 정의합니다. 프리미티브 하나에 두 모드의 규칙을 모두 담을 수 있으며, 선형화, 배치 처리, 구조화된 잔차 생성, 역방향 패스에서 데이터를 로그로 내보내기 등도 다룹니다.
+5. :doc:`custom-jvp-vjp`: 미분 모드를 한 번에 하나씩 커스터마이즈하는 고전적인 데코레이터입니다. 지금도 완전히 지원되며, 간단한 경우에는 가장 편리한 도구일 때가 많습니다.
+6. :doc:`refs`: 가변 배열을 사용하는 자동 미분을 다룹니다. 역방향 패스에서 값을 꺼내는 방법, ``with_refs``\ 를 사용한 제자리 기울기 누적, ref에 대한 미분을 설명합니다.
+7. :doc:`remat`: ``jax.checkpoint``\ 를 사용한 기울기 체크포인팅을 다룹니다. 자동 미분이 저장하는 것과 재계산하는 것, 이름 기반 정책, 오프로딩, 그리고 ``custom_vjp.defremat``\ 을 사용한 함수별 제어를 설명합니다.
+8. :doc:`hijax-types`: hijax로 완전히 새로운 JAX 타입을 정의하고, 고유한 도함수, 배치 처리, 샤딩 동작을 부여합니다.
 
 .. toctree::
    :hidden:
