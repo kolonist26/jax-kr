@@ -1,29 +1,29 @@
 (prng-design-jep)=
-# JAX PRNG Design
-We want a PRNG design that
-1. is **expressive** in that it is convenient to use and it doesn’t constrain the user’s ability to write numerical programs with exactly the behavior that they want,
-2. enables **reproducible** program execution in a backend-independent way,
-3. has semantics that are **invariant to `@jit` compilation boundaries and device backends**,
-4. enables **vectorization for generating array values** using SIMD hardware,
-5. is **parallelizable** in that it doesn’t add sequencing constraints between random function calls that otherwise would have no data dependence,
-6. scales to **multi-replica, multi-core, and distributed computation**,
-7. **fits with JAX and XLA semantics** and design philosophies (which are ultimately motivated by other practical concerns).
+# JAX PRNG 설계
+우리가 원하는 PRNG 설계는 다음과 같습니다.
+1. **표현력이 풍부합니다.** 사용하기 편하고, 사용자가 원하는 동작을 정확히 구현하는 수치 프로그램을 작성하는 데 제약이 없습니다.
+2. 백엔드와 무관하게 **재현 가능한** 프로그램 실행을 지원합니다.
+3. 의미론이 **`@jit` 컴파일 경계와 장치 백엔드에 대해 불변입니다.**
+4. SIMD 하드웨어를 사용해 **배열 값 생성을 벡터화**할 수 있습니다.
+5. **병렬화할 수 있습니다.** 즉, 원래 데이터 의존성이 없는 난수 함수 호출 사이에 순서 제약을 추가하지 않습니다.
+6. **멀티 레플리카, 멀티 코어, 분산 계산**으로 확장됩니다.
+7. **JAX와 XLA의 의미론에 잘 맞고** 설계 철학에도 부합합니다(이 철학은 궁극적으로 다른 현실적인 고려 사항에서 비롯된 것입니다).
 
-As a corollary of these we believe the design should be functional. Another corollary is that, at least given current hardware constraints, we’re going to do the PRNG in software.
+여기서 따라 나오는 결론 하나는 설계가 함수형이어야 한다는 것입니다. 또 다른 결론은, 적어도 현재의 하드웨어 제약에서는 PRNG를 소프트웨어로 구현하게 된다는 것입니다.
 
-> TLDR
-> **JAX PRNG = [Threefry counter PRNG](https://thesalmons.org/john/random123/papers/random123sc11.pdf) + a functional array-oriented [splitting model](https://dl.acm.org/doi/10.1145/2503778.2503784)**
+> 요약
+> **JAX PRNG = [Threefry 카운터 PRNG](https://thesalmons.org/john/random123/papers/random123sc11.pdf) + 배열 지향의 함수형 [분할 모델](https://dl.acm.org/doi/10.1145/2503778.2503784)**
 
-## Contents
-* [Three programming models and toy example programs](#three-programming-models-and-toy-example-programs)
-* [Design](#design)
-* [More realistic example user programs](#more-realistic-example-user-programs)
-* [Tradeoffs and alternatives](#tradeoffs-and-alternatives)
+## 목차
+* [세 가지 프로그래밍 모델과 간단한 예제 프로그램](#세-가지-프로그래밍-모델과-간단한-예제-프로그램)
+* [설계](#설계)
+* [좀 더 현실적인 사용자 프로그램 예제](#좀-더-현실적인-사용자-프로그램-예제)
+* [절충점과 대안](#절충점과-대안)
 
 
-## Three programming models and toy example programs
+## 세 가지 프로그래밍 모델과 간단한 예제 프로그램
 
-Here’s a toy example of a **stateful global** PRNG like the one often used in Numpy programs:
+다음은 NumPy 프로그램에서 흔히 쓰이는 것과 같은 **상태를 가진 전역** PRNG의 간단한 예입니다:
 
 ```python
 def foo(): return bar() + baz()
@@ -35,9 +35,9 @@ def main():
   return foo()
 ```
 
-To achieve reproducibility here we would need to control the order of evaluation for bar() and baz() even though there is no explicit data dependence from one to the other. This kind of sequencing requirement stemming from reproducibility (#2) violates parallelizability (#5) and doesn’t fit with JAX or XLA’s functional semantics (#6) in which subexpressions can be evaluated in any order. Even if we didn’t require reproducibility and thus allowed any evaluation order, parallelization across calls (#5) would still be made difficult by the need to update shared state. Moreover, because the same PRNG state would need to be accessed and maintained in both Python and any compiled code, this model would likely lead to engineering challenges to achieve compilation invariance (#3) and scaling to multiple replicas (#6). Finally, the expressiveness is limited (#1) because there is no way for foo() to call bar() or baz() without affecting its own (implicit) PRNG state.
+여기서 재현성을 얻으려면 bar()와 baz() 사이에 명시적인 데이터 의존성이 없는데도 두 함수의 평가 순서를 제어해야 합니다. 재현성(#2) 때문에 생기는 이런 순서 요구는 병렬화 가능성(#5)을 해치고, 하위 표현식을 어떤 순서로든 평가할 수 있는 JAX나 XLA의 함수형 의미론(#6)과도 맞지 않습니다. 재현성을 요구하지 않고 어떤 평가 순서든 허용하더라도, 공유 상태를 갱신해야 하므로 여러 호출에 걸친 병렬화(#5)는 여전히 어렵습니다. 게다가 Python과 컴파일된 코드 양쪽에서 같은 PRNG 상태에 접근하고 이를 유지해야 하므로, 이 모델에서는 컴파일 불변성(#3)을 달성하고 여러 레플리카로 확장하는(#6) 데 엔지니어링상의 어려움이 따를 가능성이 높습니다. 마지막으로, foo()가 자신의 (암묵적인) PRNG 상태에 영향을 주지 않고 bar()나 baz()를 호출할 방법이 없으므로 표현력(#1)도 제한됩니다.
 
-Whether the model supports vectorization (#4) depends on some additional details. In Numpy, PRNG vectorization is limited by a *sequential-equivalent guarantee*:
+이 모델이 벡터화(#4)를 지원하는지는 몇 가지 추가적인 세부 사항에 달려 있습니다. NumPy에서 PRNG 벡터화는 *순차적 동등성 보장* 때문에 제한됩니다:
 
 ```python
 In [1]: rng = np.random.RandomState(0)
@@ -51,9 +51,9 @@ In [4]: np.stack([rng.randn() for _ in range(2)])
 Out[4]: array([1.76405235, 0.40015721])
 ```
 
-To allow for vectorization (#4) within primitive PRNG function calls that generate arrays (e.g. to rand() with a shape argument), we drop this sequential-equivalent guarantee. This vectorization can be supported by any of the three programming models discussed in this section, though it motivates the implementation in terms of a counter-based PRNG as described in the next section.
+배열을 생성하는 프리미티브 PRNG 함수 호출(예: 형태 인자를 받는 rand() 호출) 안에서 벡터화(#4)를 할 수 있도록, 우리는 이 순차적 동등성 보장을 포기합니다. 이 벡터화는 이 절에서 다루는 세 가지 프로그래밍 모델 모두에서 지원할 수 있지만, 다음 절에서 설명할 카운터 기반 PRNG로 구현하게 되는 동기가 됩니다.
 
-The stateful PRNG user programming model is not promising. Here’s an example of a functional model but lacking a key ingredient that we call splitting:
+상태를 가진 PRNG를 쓰는 사용자 프로그래밍 모델은 유망하지 않습니다. 다음은 함수형 모델이지만, 우리가 분할(splitting)이라고 부르는 핵심 요소가 빠진 예입니다:
 
 ```python
 def foo(rng_1):
@@ -73,13 +73,13 @@ def main():
   foo(RandomState(0))
 ```
 
-This model explicitly threads the PRNG state through all functions (primitive or non-primitive) that generate random values: that is, every random function must both accept and return the state. Now there is an explicit data dependence between the call to baz() and the call to bar() in foo(), so the data flow (and hence sequencing) is made explicit and fits with JAX’s existing semantics (#7), unlike in the previous model. This explicit threading can also make the semantics invariant to compilation boundaries (#3).
+이 모델은 난수 값을 생성하는 모든 함수(프리미티브든 아니든)에 PRNG 상태를 명시적으로 엮어 전달합니다. 즉, 난수를 다루는 모든 함수가 상태를 인자로 받고 반환해야 합니다. 이제 foo() 안에서 baz() 호출과 bar() 호출 사이에 명시적인 데이터 의존성이 있으므로 데이터 흐름(따라서 실행 순서)이 명시적으로 드러나며, 앞의 모델과 달리 JAX의 기존 의미론(#7)과 맞습니다. 이렇게 상태를 명시적으로 전달하면 의미론이 컴파일 경계에 대해 불변이 되도록 할 수도 있습니다(#3).
 
-Explicit threading is inconvenient for the programmer. But worse, it hasn’t actually improved the expressiveness (#1): there is still no way for foo() to call into bar() or baz() while maintaining its own PRNG state. Without knowledge of their callers or the subroutines they call, functions must defensively pass in and return the rng state everywhere. Moreover, it also doesn’t improve the prospects for parallelization (#5) or scaling to multiple replicas (#6) because everything is still sequential, even if the sequencing is made explicit in the functional programming sense.
+상태를 명시적으로 전달하는 일은 프로그래머에게 불편합니다. 더 큰 문제는 표현력(#1)이 실제로 나아지지 않았다는 점입니다. foo()가 자신의 PRNG 상태를 유지하면서 bar()나 baz()를 호출할 방법은 여전히 없습니다. 함수는 자신을 호출하는 쪽이나 자신이 호출하는 서브루틴에 대해 알지 못하므로, 어디에서나 방어적으로 rng 상태를 넘겨받고 반환해야 합니다. 또한 함수형 프로그래밍의 의미에서 순서가 명시적으로 드러났을 뿐 모든 것이 여전히 순차적이므로, 병렬화(#5)나 여러 레플리카로의 확장(#6) 가능성도 나아지지 않습니다.
 
-In short, making the code functional by explicitly threading state isn’t enough to achieve our expressiveness (#1) and performance (#5, #6) goals.
+요컨대 상태를 명시적으로 전달해 코드를 함수형으로 만드는 것만으로는 표현력(#1)과 성능(#5, #6) 목표를 달성할 수 없습니다.
 
-The key problem in both the previous models is that there’s too much sequencing. To reduce the amount of sequential dependence we use **functional [splittable](https://dl.acm.org/doi/10.1145/2503778.2503784) PRNGs**. Splitting is a mechanism to ‘fork’ a new PRNG state into two PRNG states while maintaining the usual desirable PRNG properties (the two new streams are computationally parallelizable and produce independent random values, i.e. they behave like [multistreams](https://thesalmons.org/john/random123/papers/random123sc11.pdf)).
+앞의 두 모델에 공통된 핵심 문제는 순서 제약이 너무 많다는 것입니다. 순차적 의존성을 줄이기 위해 우리는 **함수형 [분할 가능](https://dl.acm.org/doi/10.1145/2503778.2503784) PRNG를** 사용합니다. 분할은 PRNG가 갖춰야 할 일반적인 성질을 유지하면서 새로운 PRNG 상태를 두 개의 PRNG 상태로 '포크'하는 메커니즘입니다(새로 만들어진 두 스트림은 계산상 병렬화할 수 있고 독립적인 난수 값을 생성합니다. 즉 [멀티스트림(multistream)](https://thesalmons.org/john/random123/papers/random123sc11.pdf)처럼 동작합니다).
 
 ```python
 def foo(rng_1):
@@ -96,16 +96,16 @@ def main():
   foo(RandomState(0))
 ```
 
-Some points to notice:
+몇 가지 눈여겨볼 점은 다음과 같습니다:
 
-1. there is no sequential dependence between the calls to bar() and baz() and they can be evaluated in either order without affecting the value of the result, which solves the remaining performance goals (#5, #6),
-2. functions do not need to return updated versions of PRNGs and it is straightforward to call a random subroutine without affecting existing PRNG states, improving the expressiveness (#1) from the other functional model.
+1. bar() 호출과 baz() 호출 사이에 순차적 의존성이 없으므로 결과 값에 영향을 주지 않고 어떤 순서로든 평가할 수 있습니다. 이로써 남은 성능 목표(#5, #6)가 해결됩니다.
+2. 함수가 갱신된 PRNG를 반환할 필요가 없고, 기존 PRNG 상태에 영향을 주지 않으면서 난수 서브루틴을 간단히 호출할 수 있습니다. 따라서 앞의 함수형 모델보다 표현력(#1)이 좋아집니다.
 
-The example doesn’t show it, but as a consequence of the choice (2) the only way to advance the PRNG state is to call split(). That is, we have two ways to achieve (1), and they differ in whether they burden the user program with explicit calls to split(), as in the above example, or instead burden the user program with explicit threading. We prefer the former, i.e. the version with explicit splitting, because we can easily implement the explicit-threading version in terms of it.
+예제에는 드러나지 않지만, (2)를 선택한 결과로 PRNG 상태를 진행시키는 유일한 방법은 split()을 호출하는 것입니다. 즉, (1)을 달성하는 방법은 두 가지이며, 위 예제처럼 사용자 프로그램에 split()을 명시적으로 호출하는 부담을 지우느냐, 아니면 상태를 명시적으로 전달하는 부담을 지우느냐가 다릅니다. 우리는 전자, 즉 명시적으로 분할하는 방식을 선호합니다. 이 방식을 사용하면 명시적으로 전달하는 방식도 쉽게 구현할 수 있기 때문입니다.
 
-## Design
+## 설계
 
-We can use the *counter-based PRNG* design, and in particular the Threefry hash function, as described in [Parallel random numbers: as easy as 1, 2, 3](https://thesalmons.org/john/random123/papers/random123sc11.pdf). We use the counter to achieve efficient vectorization: for a given key we can generate an array of values in a vectorized fashion by mapping the hash function over a range of integers [k + 1, …, k + sample_size]. We use the key together with the hash function to implement [splittable PRNGs](https://dl.acm.org/doi/10.1145/2503778.2503784): that is, splitting is a way to generate two new keys from an existing one.
+[Parallel random numbers: as easy as 1, 2, 3](https://thesalmons.org/john/random123/papers/random123sc11.pdf)에 설명된 *카운터 기반 PRNG* 설계, 그중에서도 Threefry 해시 함수를 사용할 수 있습니다. 카운터는 효율적인 벡터화를 위해 사용합니다. 주어진 키에 대해 정수 범위 [k + 1, …, k + sample_size]에 해시 함수를 매핑하면 값의 배열을 벡터화된 방식으로 생성할 수 있습니다. 그리고 키를 해시 함수와 함께 사용해 [분할 가능 PRNG](https://dl.acm.org/doi/10.1145/2503778.2503784)를 구현합니다. 즉, 분할은 기존 키 하나에서 새로운 키 두 개를 생성하는 방법입니다.
 
 ```haskell
 type Sample = Int256
@@ -121,13 +121,13 @@ draw_samples :: Key -> Int -> [Sample]
 draw_samples key n = map (hash key) [1..n]
 ```
 
-Surprisingly, drawing a sample is very similar to splitting! The key is the difference in the type of the output (even though the types are identified): in one case the value is to be used in forming random samples of interest (e.g. turning random bits into a Float representing a random normal) while in the other case the value is to be used as a key for further hashing.
+놀랍게도 샘플을 뽑는 일은 분할과 매우 비슷합니다! 핵심은 출력 타입의 차이입니다(두 타입을 동일시하기는 하지만). 한쪽에서는 그 값을 원하는 난수 샘플을 만드는 데 사용하고(예: 난수 비트를 정규 분포 난수를 나타내는 Float으로 변환), 다른 쪽에서는 그 값을 추가 해싱을 위한 키로 사용합니다.
 
-The asymmetry in the hash function arguments, of type Key and Count, is that the latter is trivial and computationally cheap to advance by an arbitrary amount, since we just need to increase the integer value, while the former is only advanced by hashing. That’s why we use the count argument for vectorization.
+해시 함수의 인자인 Key 타입과 Count 타입은 비대칭적입니다. 후자는 정숫값만 증가시키면 되므로 임의의 양만큼 진행시키는 일이 간단하고 계산 비용도 적지만, 전자는 해싱으로만 진행시킬 수 있습니다. 그래서 벡터화에는 카운트 인자를 사용합니다.
 
-## More realistic example user programs
+## 좀 더 현실적인 사용자 프로그램 예제
 
-Here’s what a training loop on the host might look like when the step requires a PRNG (maybe for dropout or for VAE training):
+각 스텝에 PRNG가 필요한 경우(예를 들어 드롭아웃이나 VAE 학습) 호스트에서 실행되는 학습 루프는 다음과 같은 모습일 것입니다:
 
 ```python
 rng = lax.rng.new_rng()
@@ -136,9 +136,9 @@ for i in xrange(num_steps):
   params = compiled_update(rng_input, params, next(batches))
 ```
 
-Notice that we’re burdening the user with explicit splitting of the rng, but the rng does not need to be returned from the code at all.
+사용자에게 rng를 명시적으로 분할하는 부담을 지우기는 하지만, 코드에서 rng를 반환할 필요는 전혀 없다는 점에 주목하세요.
 
-Here’s how we can use this PRNG model with the stax neural net builder library to implement dropout:
+다음은 신경망 빌더 라이브러리인 stax에서 이 PRNG 모델을 사용해 드롭아웃을 구현하는 방법입니다:
 
 ```python
 def Dropout(rate, mode='train'):
@@ -153,7 +153,7 @@ def Dropout(rate, mode='train'):
   return init_fun, apply_fun
 ```
 
-The rng value here is just the key used for the hash, not a special object. The rng argument is passed to every apply_fun, and so it needs to be handled in the serial and parallel combinators with splitting:
+여기서 rng 값은 특별한 객체가 아니라 그저 해시에 사용되는 키입니다. rng 인자는 모든 apply_fun에 전달되므로, 직렬 및 병렬 결합자(combinator)에서 분할을 사용해 처리해야 합니다:
 
 ```python
 def serial(*layers):
@@ -177,17 +177,17 @@ def parallel(*layers):
   return init_fun, apply_fun
 ```
 
-Here we’re using a simple extended version of split that can produce multiple copies.
+여기서는 여러 개의 사본을 만들 수 있도록 split을 간단히 확장한 버전을 사용합니다.
 
-## Tradeoffs and alternatives
+## 절충점과 대안
 
-1. We're not exploiting any device hardware PRNG
-   - We don’t currently have enough control over the hardware PRNG’s state for all backends.
-   - Even if we did, it would be backend-dependent and we might have to introduce sequential dependencies between random calls to ensure deterministic ordering and hence reproducibility.
-   - We don’t know of any workloads for which the software PRNG should become a bottleneck.
-   - We could consider providing an additional API that allows access to a hardware PRNG for users who want to give up other desiderata (like strict reproducibility).
-2. We give up the sequential equivalent guarantee, in which creating a random array in one call produces the same values as creating the flattened array one random element at a time.
-   - This property is likely incompatible with vectorization (a high priority).
-   - We don’t know of any users or examples for which this property is important.
-   - Users could write a layer on top of this API to provide this guarantee.
-3. We can't follow the `numpy.random` API exactly.
+1. 장치의 하드웨어 PRNG는 활용하지 않습니다.
+   - 현재 모든 백엔드에서 하드웨어 PRNG의 상태를 충분히 제어할 수 있는 것은 아닙니다.
+   - 설령 제어할 수 있더라도 백엔드에 종속적이며, 결정론적 순서와 그에 따른 재현성을 보장하려면 난수 호출 사이에 순차적 의존성을 도입해야 할 수도 있습니다.
+   - 소프트웨어 PRNG가 병목이 될 만한 워크로드는 알려진 바가 없습니다.
+   - 다른 요건(엄격한 재현성 등)을 포기하더라도 하드웨어 PRNG를 쓰고 싶은 사용자를 위해, 이에 접근할 수 있는 별도의 API를 제공하는 방안을 고려할 수 있습니다.
+2. 한 번의 호출로 난수 배열을 만들 때와, 평탄화된 배열을 난수 원소 하나씩 만들 때 같은 값이 나온다는 순차적 동등성 보장을 포기합니다.
+   - 이 성질은 (우선순위가 높은) 벡터화와 양립하기 어려울 가능성이 높습니다.
+   - 이 성질이 중요한 사용자나 사례는 알려진 바가 없습니다.
+   - 사용자가 이 API 위에 계층을 하나 작성해 이 보장을 제공할 수도 있습니다.
+3. `numpy.random` API를 정확히 따를 수는 없습니다.

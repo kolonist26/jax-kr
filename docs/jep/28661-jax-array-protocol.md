@@ -1,21 +1,14 @@
-# JEP 28661: Supporting the `__jax_array__` protocol
+# JEP 28661: `__jax_array__` 프로토콜 지원
 
-[@jakevdp](http://github.com/jakevdp), *May 2025*
+[@jakevdp](http://github.com/jakevdp), *2025년 5월*
 
-An occasional user request is for the ability to define custom array-like objects that
-work with jax APIs. JAX currently has a partial implementation of a mechanism that does
-this via a `__jax_array__` method defined on the custom object. This was never intended
-to be a load-bearing public API (see the discussion at {jax-issue}`#4725`), but has
-become essential to packages like Keras and flax, which explicitly document the ability
-to use their custom array objects with jax functions. This JEP proposes a design for
-full, documented support of the `__jax_array__` protocol.
+jax API와 함께 동작하는 사용자 정의 배열 유사 객체를 정의할 수 있게 해 달라는 요청이 이따금 있습니다. JAX에는 현재 사용자 정의 객체에 정의된 `__jax_array__` 메서드를 통해 이를 수행하는 메커니즘이 부분적으로 구현되어 있습니다. 이는 원래 다른 코드가 크게 의존하는 공개 API로 의도한 것이 아니지만({jax-issue}`#4725`의 논의 참고), 사용자 정의 배열 객체를 jax 함수와 함께 사용할 수 있다고 명시적으로 문서화한 Keras와 flax 같은 패키지에는 필수적인 기능이 되었습니다. 이 JEP에서는 `__jax_array__` 프로토콜을 문서화하고 완전하게 지원하기 위한 설계를 제안합니다.
 
-## Levels of array extensibility
-Requests for extensibility of JAX arrays come in a few flavors:
+## 배열 확장성의 레벨
+JAX 배열의 확장성에 대한 요청은 몇 가지 유형으로 나뉩니다:
 
-### Level 1 Extensibility: polymorphic inputs
-What I’ll call "Level 1" extensibility is the desire that JAX APIs accept polymorphic inputs.
-That is, a user desires behavior like this:
+### 레벨 1 확장성: 다형적 입력
+여기서 "레벨 1" 확장성이라고 부르는 것은 JAX API가 다형적 입력을 받기를 바라는 것입니다. 즉 사용자는 다음과 같은 동작을 원합니다:
 
 ```python
 class CustomArray:
@@ -23,22 +16,15 @@ class CustomArray:
   ...
 
 x = CustomArray(np.arange(5))
-result = jnp.sin(x)  # Converts `x` to JAX array and returns a JAX array
+result = jnp.sin(x)  # `x`를 JAX 배열로 변환하고 JAX 배열을 반환합니다
 ```
 
-Under this extensibility model, JAX functions would accept CustomArray objects as inputs,
-implicitly converting them to `jax.Array` objects for the sake of computation.
-This is similar to the functionality offered by NumPy via the `__array__` method, and in
-JAX (in many but not all cases) via the `__jax_array__` method.
+이 확장성 모델에서 JAX 함수는 CustomArray 객체를 입력으로 받아, 계산을 위해 암묵적으로 `jax.Array` 객체로 변환합니다. 이는 NumPy가 `__array__` 메서드로 제공하는 기능, 그리고 JAX가 (전부는 아니지만 많은 경우에) `__jax_array__` 메서드로 제공하는 기능과 비슷합니다.
 
-This is the mode of extensibility that has been requested by the maintainers of `flax.nnx`
-and others. The current implementation is also used by JAX internally for the case of
-symbolic dimensions.
+이는 `flax.nnx` 등의 유지보수 담당자들이 요청한 확장 방식입니다. 현재 구현은 JAX 내부에서도 심볼릭 차원에 사용됩니다.
 
-### Level 2 extensibility: polymorphic outputs
-What I’ll call "Level 2" extensibility is the desire that JAX APIs should not only accept
-polymorphic inputs, but also wrap outputs to match the class of the input.
-That is, a user desires behavior like this:
+### 레벨 2 확장성: 다형적 출력
+여기서 "레벨 2" 확장성이라고 부르는 것은 JAX API가 다형적 입력을 받을 뿐 아니라, 입력의 클래스에 맞게 출력을 감싸 주기를 바라는 것입니다. 즉 사용자는 다음과 같은 동작을 원합니다:
 
 ```python
 class CustomArray:
@@ -46,36 +32,22 @@ class CustomArray:
   ...
 
 x = CustomArray(np.arange(5))
-result = jnp.sin(x)  # returns a new CustomArray
+result = jnp.sin(x)  # 새로운 CustomArray를 반환합니다
 ```
 
-Under this extensibility model, JAX functions would not only accept custom objects
-as inputs, but have some protocol to determine how to correctly re-wrap outputs with
-the same class. In NumPy, this sort of functionality is offered in varying degrees by
-the special `__array_ufunc__`, `__array_wrap__`, and `__array_function__` protocols,
-which allow user-defined objects to customize how NumPy API functions operate on
-arbitrary inputs and map input types to outputs.
-JAX does not currently have any equivalent to these interfaces in NumPy.
+이 확장성 모델에서 JAX 함수는 사용자 정의 객체를 입력으로 받을 뿐 아니라, 같은 클래스로 출력을 올바르게 다시 감싸는 방법을 결정하는 프로토콜도 갖추게 됩니다. NumPy에서는 특별한 `__array_ufunc__`, `__array_wrap__`, `__array_function__` 프로토콜이 이런 기능을 다양한 수준으로 제공합니다. 이 프로토콜들을 사용하면 NumPy API 함수가 임의의 입력에 대해 동작하고 입력 타입을 출력에 매핑하는 방식을 사용자 정의 객체가 직접 지정할 수 있습니다. JAX에는 현재 NumPy의 이러한 인터페이스에 상응하는 것이 없습니다.
 
-This is the mode of extensibility that has been requested by the maintainers of `keras`,
-among others.
+이는 `keras` 등의 유지보수 담당자들이 요청한 확장 방식입니다.
 
-### Level 3 extensibility: subclassing `Array`
+### 레벨 3 확장성: `Array`의 하위 클래스 만들기
 
-What I’ll call "Level 3" extensibility is the desire that the JAX array object itself
-could be subclassable. NumPy provides some APIs that allow this
-(see [Subclassing ndarray](https://numpy.org/devdocs/user/basics.subclassing.html)) but
-this sort of approach would take some extra thought in JAX due to the need for
-representing array objects abstractly via tracing.
+여기서 "레벨 3" 확장성이라고 부르는 것은 JAX 배열 객체 자체의 하위 클래스를 만들 수 있기를 바라는 것입니다. NumPy는 이를 가능하게 하는 API를 몇 가지 제공합니다([ndarray 하위 클래스 만들기](https://numpy.org/devdocs/user/basics.subclassing.html) 참고). 하지만 JAX에서는 트레이싱(tracing)을 통해 배열 객체를 추상적으로 표현해야 하므로, 이런 접근 방식에는 좀 더 고민이 필요합니다.
 
-This mode of extensibility has occasionally been requested by users who want to add
-special metadata to JAX arrays, such as units of measurement.
+이 확장 방식은 측정 단위 같은 특별한 메타데이터를 JAX 배열에 추가하고 싶어 하는 사용자들이 이따금 요청해 왔습니다.
 
-## Synopsis
+## 개요
 
-For the sake of this proposal, we will stick with the simplest, level 1 extensibility
-model. The proposed interface is the one currently non-uniformly supported by a number
-of JAX APIs, the `__jax_array__` method. Its usage looks something like this:
+이 제안에서는 가장 단순한 레벨 1 확장성 모델만 다룹니다. 제안하는 인터페이스는 현재 여러 JAX API가 일관되지 않게 지원하고 있는 `__jax_array__` 메서드입니다. 사용법은 다음과 같습니다:
 
 ```python
 import jax
@@ -97,19 +69,16 @@ print(repr(result))
 # Array([0, 2, 4, 6, 8], dtype=int32)
 ```
 
-We may revisit other extensibility levels in the future.
+다른 레벨의 확장성은 나중에 다시 검토할 수 있습니다.
 
-## Design challenges
+## 설계상의 과제
 
-JAX presents some interesting design challenges related to this kind of extensibility,
-which have not been fully explored previously. We’ll discuss them in turn here:
+이런 종류의 확장성과 관련해 JAX에는 아직 충분히 탐구되지 않은 흥미로운 설계 과제가 몇 가지 있습니다. 여기서 차례로 논의하겠습니다:
 
-### Priority of `__jax_array__` vs. PyTree flattening
-JAX already has a supported mechanism for registering custom objects, namely pytree
-registration (see [Custom pytree nodes](https://docs.jax.dev/en/latest/custom_pytrees.html#pytrees-custom-pytree-nodes)).
-If we also support __jax_array__, which one should take precedence?
+### `__jax_array__`와 PyTree 평탄화의 우선순위
+JAX에는 이미 사용자 정의 객체를 등록하는 지원 메커니즘인 pytree 등록이 있습니다([사용자 정의 pytree 노드](https://docs.jax.dev/en/latest/custom_pytrees.html#pytrees-custom-pytree-nodes) 참고). __jax_array__도 지원한다면 어느 쪽이 우선해야 할까요?
 
-To put this more concretely, what should be the result of this code?
+좀 더 구체적으로, 다음 코드의 결과는 무엇이어야 할까요?
 
 ```python
 @jax.jit
@@ -119,96 +88,51 @@ def f(x):
 f(CustomArray(...))
 ```
 
-If we choose to prioritize `__jax_array__` at the JIT boundary, then the output of this
-function would be:
+JIT 경계에서 `__jax_array__`를 우선하기로 하면 이 함수의 출력은 다음과 같습니다:
 ```
 is JAX array: True
 ```
-That is, at the JIT boundary, the `CustomArray` object would be converted into a
-`__jax_array__`, and its shape and dtype would be used to construct a standard JAX
-tracer for the function.
+즉 JIT 경계에서 `CustomArray` 객체가 `__jax_array__`로 변환되고, 그 형태(shape)와 dtype을 사용해 함수에 대한 표준 JAX 트레이서(tracer)가 만들어집니다.
 
-If we choose to prioritize pytree flattening at the JIT boundary, then the output of
-this function would be:
+JIT 경계에서 pytree 평탄화를 우선하기로 하면 이 함수의 출력은 다음과 같습니다:
 ```
 type(x)=CustomArray
 ```
-That is, at the JIT boundary, the `CustomArray` object is flattened, and then unflattened
-before being passed to the JIT-compiled function for tracing. If `CustomArray` has been
-registered as a pytree, it will generally contain traced arrays as its attributes, and
-when x is passed to any JAX API that supports `__jax_array__`, these traced attributes
-will be converted to a single traced array according to the logic specified in the method.
+즉 JIT 경계에서 `CustomArray` 객체는 평탄화되었다가, 트레이싱을 위해 JIT 컴파일되는 함수에 전달되기 전에 다시 원래 구조로 복원됩니다. `CustomArray`가 pytree로 등록되어 있다면 일반적으로 트레이싱된 배열을 속성으로 갖게 됩니다. 그리고 `__jax_array__`를 지원하는 JAX API에 x를 전달하면, 이 트레이싱된 속성들은 메서드에 지정된 로직에 따라 트레이싱된 배열 하나로 변환됩니다.
 
-There are deeper consequences here for how other transformations like vmap and grad work
-when encountering custom objects: for example, if we prioritize pytree flattening, vmap
-would operate over the dimensions of the flattened contents of the custom object, while
-if we prioritize `__jax_array__`, vmap would operate over the converted array dimensions.
+이는 vmap과 grad 같은 다른 변환이 사용자 정의 객체를 만났을 때 동작하는 방식에도 더 깊은 영향을 미칩니다. 예를 들어 pytree 평탄화를 우선하면 vmap은 사용자 정의 객체를 평탄화한 내용물의 차원에 대해 동작하고, `__jax_array__`를 우선하면 vmap은 변환된 배열의 차원에 대해 동작합니다.
 
-This also has consequences when it comes to JIT invariance: consider a function like this:
+JIT 불변성에도 영향을 미칩니다. 다음과 같은 함수를 생각해 봅시다:
 ```python
 def f(x):
   if isinstance(x, CustomArray):
     return x.custom_method()
   else:
-    # do something else
+    # 다른 작업을 합니다
     ...
 
 result1 = f(x)
 result2 = jax.jit(f)(x)
 ```
-If `jit` consumes `x` via pytree flattening, the results should agree for a well-specified
-flattening rule. If `jit` consumes `x` via `__jax_array__`, the results will differ because
-`x` is no longer a CustomArray within the JIT-compiled version of the function.
+`jit`이 pytree 평탄화를 통해 `x`를 받아들인다면, 평탄화 규칙이 잘 정의되어 있을 때 결과는 일치해야 합니다. `jit`이 `__jax_array__`를 통해 `x`를 받아들인다면, JIT 컴파일된 버전의 함수 안에서는 `x`가 더 이상 CustomArray가 아니므로 결과가 달라집니다.
 
-#### Synopsis
-As of JAX v0.6.0, transformations prioritize `__jax_array__` when it is available. This status
-quo can lead to confusion around lack of JIT invariance, and the current implementation in practice
-leads to subtle bugs in the case of automatic differentiation, where the forward and backward pass
-do not treat inputs consistently.
+#### 요약
+JAX v0.6.0 기준으로 변환은 `__jax_array__`를 사용할 수 있으면 이를 우선합니다. 이러한 현 상태는 JIT 불변성이 성립하지 않아 혼란을 일으킬 수 있습니다. 또한 현재 구현은 실제로 자동 미분에서 순방향 패스와 역방향 패스가 입력을 일관되게 취급하지 않아 미묘한 버그로 이어집니다.
 
-Because the pytree extensibility mechanism already exists for the case of customizing
-transformations, it seems most straightforward if transformations act only via this
-mechanism: that is, **we propose to remove `__jax_array__` parsing during abstractification.**
-This approach will preserve object identity through transformations, and give the user the
-most possible flexibility. If the user wants to opt-in to array conversion semantics, that
-is always possible by explicitly casting their input via jnp.asarray, which will trigger the 
-`__jax_array__` protocol.
+변환을 사용자 정의하기 위한 pytree 확장 메커니즘이 이미 있으므로, 변환이 이 메커니즘을 통해서만 동작하게 하는 것이 가장 간단해 보입니다. 즉 **추상화(abstractification) 과정에서 `__jax_array__`를 해석하는 동작을 제거할 것을 제안합니다.** 이 접근 방식은 변환을 거쳐도 객체의 정체성을 보존하며 사용자에게 최대한의 유연성을 제공합니다. 배열 변환 의미론을 선택하고 싶다면 언제든 jnp.asarray로 입력을 명시적으로 변환하면 되고, 그러면 `__jax_array__` 프로토콜이 호출됩니다.
 
-### Which APIs should support `__jax_array__`?
-JAX has a number of different levels of API, from the level of explicit primitive binding
-(e.g. `jax.lax.add_p.bind(x, y)`) to the `jax.lax` APIs (e.g. `jax.lax.add(x, y)`) to the
-`jax.numpy` APIs (e.g. `jax.numpy.add(x, y)`). Which of these API categories should handle
-implicit conversion via `__jax_array__`?
+### 어떤 API가 `__jax_array__`를 지원해야 할까요?
+JAX에는 명시적인 프리미티브 바인딩(예: `jax.lax.add_p.bind(x, y)`)에서 `jax.lax` API(예: `jax.lax.add(x, y)`), `jax.numpy` API(예: `jax.numpy.add(x, y)`)에 이르기까지 여러 계층의 API가 있습니다. 이 가운데 어떤 범주의 API가 `__jax_array__`를 통한 암묵적 변환을 처리해야 할까요?
 
-In order to limit the scope of the change and the required testing, I propose that `__jax_array__`
-only be explicitly supported in `jax.numpy` APIs: after all, it is inspired by the` __array__`
-protocol which is supported by the NumPy package. We could always expand this in the future to
-`jax.lax` APIs if needed.
+변경의 범위와 필요한 테스트를 제한하기 위해, `jax.numpy` API에서만 `__jax_array__`를 명시적으로 지원할 것을 제안합니다. 애초에 이 프로토콜은 NumPy 패키지가 지원하는 `__array__` 프로토콜에서 영감을 받은 것이기도 합니다. 필요하다면 나중에 언제든 `jax.lax` API로 확장할 수 있습니다.
 
-This is in line with the current state of the package, where `__jax_array__` handling is mainly
-within the input validation utilities used by `jax.numpy` APIs.
+이는 `__jax_array__` 처리가 주로 `jax.numpy` API에서 사용하는 입력 검증 유틸리티 안에 있는 패키지의 현재 상태와도 일치합니다.
 
-## Implementation
-With these design choices in mind, we plan to implement this as follows:
+## 구현
+이러한 설계 선택을 염두에 두고 다음과 같이 구현할 계획입니다:
 
-- **Adding runtime support to `jax.numpy`**: This is likely the easiest part, as most
-  `jax.numpy` functions use a common internal utility (`ensure_arraylike`) to validate
-  inputs and convert them to array. This utility already supports `__jax_array__`, and
-  so most jax.numpy APIs are already compliant.
-- **Adding test coverage**:  To ensure compliance across the APIs, we should add a new
-  test scaffold that calls every `jax.numpy` API with custom inputs and validates correct
-  behavior.
-- **Deprecating `__jax_array__` during abstractification**: Currently JAX's abstractification
-  pass, used in `jit` and other transformations, does parse the `__jax_array__` protocol,
-  and this is not the behavior we want long-term. We need to deprecate this behavior, and
-  ensure that downstream packages that rely on it can move toward pytree registration or
-  explicit array conversion where necessary.
-- **Adding type annotations**: the type interface for jax.numpy functions is in
-  `jax/numpy/__init__.pyi`, and we’ll need to change each input type from `ArrayLike` to
-  `ArrayLike | SupportsJAXArray`, where the latter is a protocol with a `__jax_array__`
-  method. We cannot add this directly to the `ArrayLike` definition, because `ArrayLike`
-  is used in contexts where `__jax_array__` should not be supported.
-- **Documentation**: once the above support is added, we should add a documentation section
-  on array extensibility that outlines exactly what to expect regarding the `__jax_array__`
-  protocol, with examples of how it can be used in conjunction with pytree registration
-  in order to effectively work with user-defined types.
+- **`jax.numpy`에 런타임 지원 추가**: 아마 가장 쉬운 부분일 것입니다. 대부분의 `jax.numpy` 함수는 공통 내부 유틸리티(`ensure_arraylike`)를 사용해 입력을 검증하고 배열로 변환하기 때문입니다. 이 유틸리티는 이미 `__jax_array__`를 지원하므로 대부분의 jax.numpy API가 이미 요건을 충족합니다.
+- **테스트 커버리지 추가**: API 전반에서 요건을 충족하도록 보장하려면, 모든 `jax.numpy` API를 사용자 정의 입력으로 호출하고 올바르게 동작하는지 검증하는 새로운 테스트 스캐폴드를 추가해야 합니다.
+- **추상화 과정의 `__jax_array__` 지원 중단**: 현재 `jit`을 비롯한 변환에서 사용하는 JAX의 추상화 패스는 `__jax_array__` 프로토콜을 해석하는데, 이는 장기적으로 원하는 동작이 아닙니다. 이 동작을 지원 중단하고, 여기에 의존하는 다운스트림 패키지가 필요에 따라 pytree 등록이나 명시적인 배열 변환으로 옮겨 갈 수 있도록 해야 합니다.
+- **타입 어노테이션 추가**: jax.numpy 함수의 타입 인터페이스는 `jax/numpy/__init__.pyi`에 있으며, 각 입력 타입을 `ArrayLike`에서 `ArrayLike | SupportsJAXArray`로 바꿔야 합니다. 여기서 후자는 `__jax_array__` 메서드가 있는 프로토콜입니다. `ArrayLike`는 `__jax_array__`를 지원하지 말아야 하는 곳에서도 사용되므로, `ArrayLike` 정의에 이를 직접 추가할 수는 없습니다.
+- **문서화**: 위의 지원을 추가한 뒤에는 배열 확장성에 관한 문서 섹션을 추가해야 합니다. 이 섹션에서는 `__jax_array__` 프로토콜에 대해 무엇을 기대할 수 있는지 정확히 설명하고, 사용자 정의 타입을 효과적으로 다루기 위해 이를 pytree 등록과 함께 사용하는 예제를 제공해야 합니다.

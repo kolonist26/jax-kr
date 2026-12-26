@@ -1,23 +1,23 @@
 (stateful-randomness-jep)=
-# JEP 28845: Stateful Randomness in JAX
+# JEP 28845: JAX의 상태를 가진 무작위성
 
-[@jakevdp](http://github.com/jakevdp), *November 2025*
+[@jakevdp](http://github.com/jakevdp), *2025년 11월*
 
-This document explores the addition of an **optional** stateful pseudo-random number generator (PRNG) for use in JAX; this is meant to be used alongside the classic functional PRNGs described in {ref}`jax-101-random` in cases where statefulness is convenient.
+이 문서에서는 JAX에서 사용할 **선택적인** 상태를 가진(stateful) 의사 난수 생성기(PRNG)를 추가하는 방안을 살펴봅니다. 이는 {ref}`jax-101-random`에 설명된 기존의 함수형 PRNG와 함께, 상태가 있는 편이 편리한 경우에 사용하기 위한 것입니다.
 
-## Background
+## 배경
 
-JAX has always required users to explicitly manage random state as part of its functional programming paradigm (see {ref}`prng-design-jep` for background on this). Although well-motivated, this is a frequently encountered [sharp bit](https://docs.jax.dev/en/latest/notebooks/Common_Gotchas_in_JAX.html#random-numbers) for new users who are accustomed to stateful pseudorandom number APIs.
+JAX는 함수형 프로그래밍 패러다임의 일환으로 사용자가 난수 상태를 명시적으로 관리하도록 항상 요구해 왔습니다(배경은 {ref}`prng-design-jep` 참고). 여기에는 충분한 이유가 있지만, 상태를 가진 의사 난수 API에 익숙한 새로운 사용자들은 이 [날카로운 모서리](https://docs.jax.dev/en/latest/notebooks/Common_Gotchas_in_JAX.html#random-numbers)에 자주 부딪힙니다.
 
-With the recent introduction of limited-scope [mutable refs](https://docs.jax.dev/en/latest/array_refs.html) in JAX, it is now possible to implement a stateful PRNG in JAX that retains most of the performance benefits of the existing functional PRNG, while providing a much more natural API for users familiar with NumPy, Pytorch, and other numerical computing libraries.
+최근 JAX에 제한된 범위의 [가변 ref](https://docs.jax.dev/en/latest/array_refs.html)가 도입되면서, 이제 기존 함수형 PRNG의 성능상 이점을 대부분 유지하면서도 NumPy, Pytorch 및 다른 수치 계산 라이브러리에 익숙한 사용자에게 훨씬 자연스러운 API를 제공하는, 상태를 가진 PRNG를 JAX에서 구현할 수 있게 되었습니다.
 
-This JAX Enhancement Proposal (or [JEP](https://docs.jax.dev/en/latest/jep/index.html)) proposes the introduction of a Stateful PRNG API into {mod}`jax.experimental.random`, with a goal of eventual inclusino into {mod}`jax.random` itself.
+이 JAX 개선 제안([JEP](https://docs.jax.dev/en/latest/jep/index.html))에서는 상태를 가진 PRNG API를 {mod}`jax.experimental.random`에 도입할 것을 제안하며, 궁극적으로는 {mod}`jax.random` 자체에 포함하는 것을 목표로 합니다.
 
-## API Design
+## API 설계
 
-To align with best practices developed within the larger numerical Python community, we propose for the stateful PRNG API to align with To align with NumPy’s most recent PRNG API iteration, found in {class}`numpy.random.Generator`, and typically created using the {func}`numpy.random.default_rng` function. A full draft of the proposed implementation can be found at {jax-issue}`#28845`, but here we summarize the main features of the implementation.
+더 넓은 수치 계산 Python 커뮤니티에서 발전해 온 모범 사례에 맞추기 위해, 상태를 가진 PRNG API를 NumPy의 최신 PRNG API에 맞출 것을 제안합니다. NumPy의 이 API는 {class}`numpy.random.Generator`에 있으며, 보통 {func}`numpy.random.default_rng` 함수로 생성합니다. 제안하는 구현의 전체 초안은 {jax-issue}`#28845`에서 볼 수 있으며, 여기서는 구현의 주요 특징을 요약합니다.
 
-A simplified version of the stateful PRNG Generator code looks like this (function and argument names follow the {mod}`numpy.random` APIs):
+상태를 가진 PRNG 생성기 코드를 단순화하면 다음과 같습니다(함수와 인자의 이름은 {mod}`numpy.random` API를 따릅니다):
 
 ```python
 def stateful_rng(seed: ArrayLike) -> StatefulPRNG:
@@ -35,24 +35,24 @@ class StatefulPRNG:
   def key(self) -> jax.Array:
     """Generate a new jax PRNG key"""
     key = jax.random.fold_in(self.base_key, self.counter[...])
-    jax.ref.addupdate(self.counter, ..., 1)  # increment counter
+    jax.ref.addupdate(self.counter, ..., 1)  # 카운터를 증가시킵니다
     return key
 
   def random(self, size: Sequence[int], dtype: DType = float):
     """Return random floats in the half-open interval [0, 1)"""
     return random.uniform(self.key(), shape=size, dtype=dtype)
 
-  # uniform(), normal(), integers(), and others implemented similarly.
+  # uniform(), normal(), integers() 등도 비슷하게 구현합니다.
 ```
 
-With this implementation exposed in the {mod}`jax.experimental.random` namespace, usage is virtually identical to that of {func}`numpy.random.default_rng`:
+이 구현을 {mod}`jax.experimental.random` 네임스페이스에 노출하면, 사용법은 {func}`numpy.random.default_rng`와 사실상 똑같습니다:
 
 ```python
 >>> from jax.experimental.random import stateful_rng
 >>> rng = stateful_rng(1701)
 >>> rng.random((5,))
 Array([0.09609699, 0.26730824, 0.5619041 , 0.24421775, 0.7715055 ], dtype=float32)
->>> rng.random((5,))  # state is updated -> new random draws!
+>>> rng.random((5,))  # 상태가 갱신됨 -> 새로운 난수가 나옵니다!
 Array([0.8131045 , 0.33873856, 0.88808906, 0.96005905, 0.7616446 ], dtype=float32)
 
 >>> import numpy as np
@@ -64,11 +64,11 @@ array([0.09419469, 0.36753944, 0.06388928, 0.96431608, 0.35200998])
 
 ```
 
-Because the statefulness in {class}`jax.experimental.random.StatefulPRNG` is tracked via mutable refs, the random state will correctly update even if the generator is used in transformations like {func}`jax.jit`, which typically require pure functional semantics.
+{class}`jax.experimental.random.StatefulPRNG`의 상태는 가변 ref를 통해 관리되므로, 일반적으로 순수 함수 의미론을 요구하는 {func}`jax.jit` 같은 변환 안에서 생성기를 사용하더라도 난수 상태가 올바르게 갱신됩니다.
 
-### Interaction with `vmap` and `shard_map`
+### `vmap` 및 `shard_map`과의 상호작용
 
-The proposed stateful RNG design is based on refs, and so under `vmap` and `shard_map` it inherits the limitations of refs. So, for example, you cannot directly use an un-mapped `rng` within a vmapped function:
+제안하는 상태를 가진 RNG 설계는 ref를 기반으로 하므로, `vmap`과 `shard_map`에서는 ref의 제약을 그대로 물려받습니다. 예를 들어 매핑되지 않은 `rng`를 vmap이 적용된 함수 안에서 직접 사용할 수 없습니다:
 
 ```python
 rng = stateful_rng(0)
@@ -84,7 +84,7 @@ Exception: performing an addupdate operation with vmapped value on an unbatched
            an argument to the vmapped function?
 ```
 
-For this reason we need the ability to split the generator in order to pass it to mapped or sharded code. For this we add a `split` method to the `StatefulPRNG` class that looks like this:
+따라서 매핑되거나 샤딩된 코드에 생성기를 전달하려면 생성기를 분할할 수 있어야 합니다. 이를 위해 `StatefulPRNG` 클래스에 다음과 같은 `split` 메서드를 추가합니다:
 
 ```python
 class StatefulPRNG:
@@ -97,7 +97,7 @@ class StatefulPRNG:
     )
 ```
 
-With this method present, the stateful rng can be explicitly split and passed to a vmapped function:
+이 메서드가 있으면 상태를 가진 rng를 명시적으로 분할하여 vmap이 적용된 함수에 전달할 수 있습니다:
 
 ```python
 rng = jax.experimental.random.stateful_rng(0)
@@ -109,37 +109,37 @@ result = jax.vmap(f)(jnp.arange(5), rng.split(5))
 print(result)  # [0.07174575 1.0163325  2.0435536  3.4391735  4.534091  ]
 ```
 
-A similar approach would work for sharded computations, though `split` would likely have to grow a `sharding` argument.
+샤딩된 계산에도 비슷한 접근 방식을 쓸 수 있지만, `split`에 `sharding` 인자를 추가해야 할 가능성이 큽니다.
 
-This splitting brings up the question of what to do if a user attempts to generate random numbers directly from a split generator, like `rng.split(10).uniform()`. For this we follow the precedent of classic stateless `jax.random` APIs when receiving batched keys, and raise an informative error.
+이렇게 분할을 도입하면, 사용자가 `rng.split(10).uniform()`처럼 분할된 생성기에서 직접 난수를 생성하려고 할 때 어떻게 해야 하는지가 문제가 됩니다. 이 경우에는 배치 처리된 키를 받았을 때 기존의 상태가 없는 `jax.random` API가 보이는 선례를 따라, 유용한 정보를 담은 오류를 발생시킵니다.
 
-## Statistical Considerations
+## 통계적 고려 사항
 
-In the proposed design, the random state is tracked via a base key along with an integer counter that increments each time a key is generated. We chose this approach rather than mutating the key itself in order to avoid the pitfalls of iterative splits (see INSERT_REF_HERE); in particular it means that the stateful generator will always fully explore the 32-bit or 64-bit space of keys before looping back to zero and repeating the initial key.
+제안하는 설계에서 난수 상태는 기본 키(base key)와, 키를 생성할 때마다 증가하는 정수 카운터로 관리합니다. 키 자체를 변경하는 대신 이 접근 방식을 선택한 것은 반복적인 분할의 함정을 피하기 위해서입니다(INSERT_REF_HERE 참고). 특히 이는 상태를 가진 생성기가 다시 0으로 돌아가 처음 키를 반복하기 전에 항상 32비트 또는 64비트 키 공간을 완전히 탐색한다는 뜻입니다.
 
-## Advantages
+## 장점
 
-The main advantage of this approach is familiarity: many users are familiar with NumPy, and familiar with its stateful RNG utilities. This would let them start using JAX more directly, without the learning curve of the unfamiliar functional PRNG API.
+이 접근 방식의 주된 장점은 친숙함입니다. 많은 사용자가 NumPy에 익숙하고, NumPy의 상태를 가진 RNG 유틸리티에도 익숙합니다. 따라서 낯선 함수형 PRNG API를 익히는 과정 없이 더 곧바로 JAX를 사용하기 시작할 수 있습니다.
 
-This does not just affect JAX users: for convenience, even JAX developers tend to context switch and use stateful NumPy APIs outside of transformations, where the functional PRNG is not necessary. This leads to confusion on the part of JAX users (see for example [this github discussion](https://github.com/jax-ml/jax/issues/30881)). Having a JAX-native stateful API would make it more convenient to always use JAX PRNGs in live demos and written tutorials.
+이는 JAX 사용자에게만 해당하는 이야기가 아닙니다. JAX 개발자들조차 함수형 PRNG가 필요 없는 변환 바깥에서는 편의를 위해 맥락을 전환해 상태를 가진 NumPy API를 사용하는 경향이 있습니다. 이는 JAX 사용자에게 혼란을 줍니다(예를 들어 [이 github 토론](https://github.com/jax-ml/jax/issues/30881) 참고). JAX 자체에 상태를 가진 API가 있으면 라이브 데모와 글로 된 튜토리얼에서 항상 JAX PRNG를 사용하기가 더 편리해질 것입니다.
 
-Another pitfall of functional PRNGs is the possibility of accidental key reuse. Users unfamiliar with the need for explicit state may use keys multiple times, inadvertently generating statistically dependent random values (see for example [this StackOverflow question](https://stackoverflow.com/q/76135488)). By encouraging new JAX users to use a stateful PRNG, we avoid this silent trap.
+함수형 PRNG의 또 다른 함정은 실수로 키를 재사용할 가능성입니다. 명시적인 상태가 필요하다는 점에 익숙하지 않은 사용자는 키를 여러 번 사용하여 의도치 않게 통계적으로 종속된 난수 값을 생성할 수 있습니다(예를 들어 [이 StackOverflow 질문](https://stackoverflow.com/q/76135488) 참고). 새로운 JAX 사용자에게 상태를 가진 PRNG를 사용하도록 권장하면 이런 조용한 함정을 피할 수 있습니다.
 
-Finally, the API affords the ability to call `rng.key()` in order to create a standard functional PRNG key, which can then be used in the typical functional mode: this is an easy onramp to explicitly-managed state in cases where it is warranted.
+마지막으로, 이 API에서는 `rng.key()`를 호출해 표준 함수형 PRNG 키를 만들 수 있으며, 이 키는 일반적인 함수형 방식으로 사용할 수 있습니다. 명시적으로 상태를 관리해야 하는 경우에 그 방식으로 쉽게 넘어갈 수 있는 진입로가 되는 셈입니다.
 
-## Limitations
+## 제약 사항
 
-Implementing a stateful PRNG key via mutable refs comes with a few inherent limitations; in particular:
+상태를 가진 PRNG 키를 가변 ref로 구현하는 데는 몇 가지 본질적인 제약이 따릅니다. 구체적으로는 다음과 같습니다:
 
-**Sequential dependence restricts the compiler:** Programs using such keys impose an inherent sequential dependence within the program, meaning that the compiler would not have the freedom to reorder operations that depend on pseudorandom values. The pitfall in this case is silent: it would be up to the user to recognize where this may become an issue, and instead switch to batched execution modes over pre-generated sequences of keys or values. Note, however, that this sequential dependence pitfall also exists when users follow the current usage recommendations in the JAX docs: [https://docs.jax.dev/en/latest/jax.random.html\#basic-usage](https://docs.jax.dev/en/latest/jax.random.html#basic-usage).
+**순차적 의존성은 컴파일러를 제약합니다:** 이런 키를 사용하는 프로그램에는 본질적으로 순차적 의존성이 생기므로, 컴파일러가 의사 난수 값에 의존하는 연산의 순서를 자유롭게 바꿀 수 없습니다. 이 경우의 함정은 조용합니다. 이것이 문제가 될 수 있는 지점을 알아차리고, 미리 생성한 키나 값의 시퀀스에 대한 배치 실행 방식으로 전환하는 것은 사용자의 몫입니다. 다만 이러한 순차적 의존성의 함정은 사용자가 JAX 문서의 현재 사용 권장 사항을 따를 때도 존재한다는 점에 유의하세요: [https://docs.jax.dev/en/latest/jax.random.html\#basic-usage](https://docs.jax.dev/en/latest/jax.random.html#basic-usage).
 
-**Sequential dependence restricts the user:** Similarly, just as the compiler cannot reorder operations without changing the randomness, this sequential dependence also means the user cannot easily refactor code without changing the specific random draws. One potential example of this: suppose a stateful RNG is used within a neural network, and the user decides to swap an internal layer with one that has different random draws: this would consume a key and affect the random draws of all subsequent layers.
+**순차적 의존성은 사용자를 제약합니다:** 마찬가지로, 컴파일러가 난수를 바꾸지 않고는 연산의 순서를 바꿀 수 없듯이, 사용자도 이 순차적 의존성 때문에 구체적으로 뽑히는 난수를 바꾸지 않고는 코드를 쉽게 리팩터링할 수 없습니다. 한 가지 예로, 신경망 안에서 상태를 가진 RNG를 사용하는데 내부 레이어 하나를 난수를 다르게 뽑는 레이어로 교체하기로 했다고 해 봅시다. 그러면 키가 소비되어 이후 모든 레이어에서 뽑히는 난수에 영향을 미칩니다.
 
-**Incompatiblity with remat:** Because mutable refs rely on JAX’s effect system, these APIs would not be usable in places where effects are not supported. In particular, this means that in JAX’s current implementation, stateful keys would not be compatible with `remat`, which might limit their usefulness within neural network implementations. The pitfall in this case is loud: attempting to use a mutable ref within remat will lead to an explicit error. There is a possibility that a future redesign of `remat` could remove this incompatibility (see {jax-issue}`#33018` for some progress on this).
+**remat과 호환되지 않습니다:** 가변 ref는 JAX의 효과 시스템(effect system)에 의존하므로, 효과가 지원되지 않는 곳에서는 이 API를 사용할 수 없습니다. 특히 현재 JAX 구현에서 상태를 가진 키는 `remat`과 호환되지 않으며, 이 때문에 신경망 구현에서의 유용성이 제한될 수 있습니다. 이 경우의 함정은 요란합니다. remat 안에서 가변 ref를 사용하려고 하면 명시적인 오류가 발생합니다. 향후 `remat`을 다시 설계하면 이 비호환성이 사라질 가능성도 있습니다(이에 관한 진행 상황은 {jax-issue}`#33018` 참고).
 
-**Refs cannot be return values:** Mutable refs cannot be present in the return values of transformed JAX functions, and the proposed stateful RNG object would inherit this limitation. This is also an explicit limitation: attempting to return a `StatefulPRNG` from a transformed function would lead to an explicit error.
+**ref는 반환값이 될 수 없습니다:** 변환된 JAX 함수의 반환값에는 가변 ref가 있을 수 없으며, 제안하는 상태를 가진 RNG 객체도 이 제약을 물려받습니다. 이 역시 명시적인 제약입니다. 변환된 함수에서 `StatefulPRNG`를 반환하려고 하면 명시적인 오류가 발생합니다.
 
-## Evaluation
+## 평가
 
-Our judgment is that the advantages of the stateful PRNG API potentially outweigh the limitations, and that we should introduce a new experimental {func}`~jax.experimental.random.stateful_rng` API in the {mod}`jax.experimental.random` module for now.
-Once we get a feel for the usefulness of this, we may evenutally graduate this API to the {mod}`jax.random` module, perhaps with a `default_rng` alias in {mod}`jax.numpy.random`.
+상태를 가진 PRNG API의 장점이 제약보다 클 수 있으며, 일단은 {mod}`jax.experimental.random` 모듈에 새로운 실험적 {func}`~jax.experimental.random.stateful_rng` API를 도입해야 한다는 것이 저희의 판단입니다.
+이 API가 얼마나 유용한지 감을 잡고 나면, 궁극적으로 {mod}`jax.random` 모듈로 승격할 수도 있으며, {mod}`jax.numpy.random`에 `default_rng` 별칭을 둘 수도 있습니다.

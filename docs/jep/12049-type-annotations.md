@@ -1,27 +1,27 @@
-# Type Annotation Roadmap for JAX
+# JAX의 타입 어노테이션 로드맵
 
-- *Author: jakevdp*
+- *작성자: jakevdp*
 
-- *Date: August 2022*
+- *날짜: 2022년 8월*
 
-## Background
+## 배경
 
-Python 3.0 introduced optional function annotations ([PEP 3107](https://peps.python.org/pep-3107/)), which were later codified for use in static type checking around the release of Python 3.5 ([PEP 484](https://peps.python.org/pep-0484/)).
-To some degree, type annotations and static type checking have become an integral part of many Python development workflows, and to this end we have added annotations in a number of places throughout the JAX API.
-The current state of type annotations in JAX is a bit patchwork, and efforts to add more have been hampered by more fundamental design questions.
-This doc attempts to summarize those issues and generate a roadmap for the goals and non-goals of type annotations in JAX.
+Python 3.0에서 선택적 함수 어노테이션([PEP 3107](https://peps.python.org/pep-3107/))이 도입되었고, 이는 이후 Python 3.5가 릴리스될 무렵 정적 타입 검사에 사용할 수 있도록 표준화되었습니다([PEP 484](https://peps.python.org/pep-0484/)).
+타입 어노테이션과 정적 타입 검사는 이제 많은 Python 개발 워크플로에서 어느 정도 필수적인 요소가 되었으며, 이에 따라 JAX API 곳곳에도 어노테이션을 추가해 왔습니다.
+현재 JAX의 타입 어노테이션은 다소 누더기 같은 상태이고, 어노테이션을 더 추가하려는 노력은 보다 근본적인 설계 문제에 가로막혀 왔습니다.
+이 문서에서는 그러한 문제를 정리하고, JAX 타입 어노테이션의 목표와 목표가 아닌 것에 대한 로드맵을 만들고자 합니다.
 
-Why do we need such a roadmap? Better/more comprehensive type annotations are a frequent request from users, both internally and externally.
-In addition, we frequently receive pull requests from external users (for example, [PR #9917](https://github.com/jax-ml/jax/pull/9917), [PR #10322](https://github.com/jax-ml/jax/pull/10322)) seeking to improve JAX's type annotations: it's not always clear to the JAX team member reviewing the code whether such contributions are beneficial, particularly when they introduce complex Protocols to address the challenges inherent to full-fledged annotation of JAX's use of Python.
-This document details JAX's goals and recommendations for type annotations within the package.
+이런 로드맵이 왜 필요할까요? 더 나은, 더 포괄적인 타입 어노테이션은 내부와 외부를 막론하고 사용자들이 자주 요청하는 사항입니다.
+또한 JAX의 타입 어노테이션을 개선하려는 외부 사용자의 풀 리퀘스트도 자주 들어옵니다(예: [PR #9917](https://github.com/jax-ml/jax/pull/9917), [PR #10322](https://github.com/jax-ml/jax/pull/10322)). 그런데 코드를 리뷰하는 JAX 팀원으로서는 이런 기여가 유익한지 항상 분명하지는 않습니다. JAX가 Python을 사용하는 방식을 온전히 어노테이션하는 데 따르는 어려움을 해결하려고 복잡한 프로토콜(Protocol)을 도입하는 경우에는 특히 그렇습니다.
+이 문서에서는 패키지 내 타입 어노테이션에 대한 JAX의 목표와 권장 사항을 자세히 설명합니다.
 
-## Why type annotations?
+## 왜 타입 어노테이션인가?
 
-There are a number of reasons that a Python project might wish to annotate their code-base; we'll summarize them in this document as Level 1, Level 2, and Level 3.
+Python 프로젝트가 코드베이스에 어노테이션을 달고자 하는 이유는 여러 가지입니다. 이 문서에서는 이를 레벨 1, 레벨 2, 레벨 3으로 정리합니다.
 
-### Level 1: Annotations as documentation
+### 레벨 1: 문서로서의 어노테이션
 
-When originally introduced in [PEP 3107](https://peps.python.org/pep-3107/), type annotations were motivated partly by the ability to use them as concise, inline documentation of function parameter types and return types. JAX has long utilized annotations in this manner; an example is the common pattern of creating type names aliased to `Any`. An example can be found in `lax/slicing.py` [[source](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/lax/slicing.py#L47-L58)]:
+[PEP 3107](https://peps.python.org/pep-3107/)에서 처음 도입될 당시, 타입 어노테이션의 동기 중 하나는 함수의 매개변수 타입과 반환 타입을 코드 안에서 간결하게 문서화하는 데 사용할 수 있다는 점이었습니다. JAX는 오래전부터 어노테이션을 이런 방식으로 활용해 왔습니다. `Any`의 별칭으로 타입 이름을 만드는 흔한 패턴이 그 예입니다. `lax/slicing.py`에서 예를 찾아볼 수 있습니다 [[소스](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/lax/slicing.py#L47-L58)]:
 
 ```python
 Array = Any
@@ -33,96 +33,96 @@ def slice(operand: Array, start_indices: Sequence[int],
   ...
 ```
 
-For the purposes of static type checking, this use of `Array = Any` for array type annotations puts no constraint on the argument values (`Any` is equivalent to no annotation at all), but it does serve as a form of useful in-code documentation for the developer.
+정적 타입 검사의 관점에서 보면, 배열 타입 어노테이션에 이렇게 `Array = Any`를 사용하는 것은 인자 값에 아무런 제약도 두지 않습니다(`Any`는 어노테이션이 아예 없는 것과 같습니다). 하지만 개발자에게는 코드 안에 있는 유용한 문서 역할을 합니다.
 
-For the sake of generated documentation, the name of the alias gets lost (the [HTML docs](https://docs.jax.dev/en/latest/_autosummary/jax.lax.slice.html) for `jax.lax.slice` report operand as type `Any`), so the documentation benefit does not go beyond the source code (though we could enable some `sphinx-autodoc` options to improve this: See [autodoc_type_aliases](https://www.sphinx-doc.org/en/master/usage/extensions/autodoc.html#confval-autodoc_type_aliases)).
+생성된 문서에서는 별칭의 이름이 사라지므로(`jax.lax.slice`의 [HTML 문서](https://docs.jax.dev/en/latest/_autosummary/jax.lax.slice.html)에는 operand의 타입이 `Any`로 표시됩니다), 문서로서의 이점은 소스 코드를 벗어나지 못합니다(다만 몇 가지 `sphinx-autodoc` 옵션을 활성화하면 이를 개선할 수 있습니다. [autodoc_type_aliases](https://www.sphinx-doc.org/en/master/usage/extensions/autodoc.html#confval-autodoc_type_aliases)를 참고하세요).
 
-A benefit of this level of type annotation is that it is never wrong to annotate a value with `Any`, so it will provide a concrete benefit to developers and users in the form of documentation, without added complexity of satisfying the stricter needs of any particular static type checker.
+이 레벨의 타입 어노테이션이 가진 이점은 값에 `Any`를 어노테이션하는 것이 결코 틀릴 수 없다는 점입니다. 따라서 특정 정적 타입 검사기의 더 엄격한 요구를 충족해야 하는 복잡함 없이도, 문서라는 형태로 개발자와 사용자에게 구체적인 이점을 제공합니다.
 
-### Level 2: Annotations for intelligent autocomplete
-Many modern IDEs take advantage of type annotations as inputs to [intelligent code completion](https://en.wikipedia.org/wiki/Intelligent_code_completion) systems. One example of this is the [Pylance](https://marketplace.visualstudio.com/items?itemName=ms-python.vscode-pylance) extension for VSCode, which uses Microsoft's [pyright](https://github.com/microsoft/pyright) static type checker as a source of information for VSCode's [IntelliSense](https://code.visualstudio.com/docs/editor/intellisense) completions.
+### 레벨 2: 지능형 자동 완성을 위한 어노테이션
+많은 최신 IDE는 타입 어노테이션을 [지능형 코드 완성](https://en.wikipedia.org/wiki/Intelligent_code_completion) 시스템의 입력으로 활용합니다. 한 예로 VSCode용 [Pylance](https://marketplace.visualstudio.com/items?itemName=ms-python.vscode-pylance) 확장은 Microsoft의 정적 타입 검사기인 [pyright](https://github.com/microsoft/pyright)를 VSCode의 [IntelliSense](https://code.visualstudio.com/docs/editor/intellisense) 자동 완성을 위한 정보원으로 사용합니다.
 
-This use of type checking requires going further than the simple aliases used above; for example, knowing that the `slice` function returns an alias of `Any` named `Array` does not add any useful information to the code completion engine. However, were we to annotate the function with a `DeviceArray` return type, the autocomplete would know how to populate the namespace of the result, and thus be able to suggest more relevant autocompletions during the course of development.
+타입 검사를 이런 용도로 쓰려면 위에서 사용한 단순한 별칭보다 더 나아가야 합니다. 예를 들어 `slice` 함수가 `Array`라는 이름의 `Any` 별칭을 반환한다는 사실은 코드 완성 엔진에 아무런 유용한 정보도 주지 못합니다. 하지만 함수에 `DeviceArray` 반환 타입을 어노테이션하면, 자동 완성 기능은 결과의 네임스페이스를 어떻게 채워야 할지 알 수 있고, 따라서 개발하는 동안 더 적절한 자동 완성을 제안할 수 있습니다.
 
-JAX has begun to add this level of type annotation in a few places; one example is the `jnp.ndarray` return type within the `jax.random` package [[source](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/random.py#L359)]:
+JAX는 몇몇 곳에서 이 레벨의 타입 어노테이션을 추가하기 시작했습니다. 한 예가 `jax.random` 패키지에 있는 `jnp.ndarray` 반환 타입입니다 [[소스](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/random.py#L359)]:
 
 ```python
 def shuffle(key: KeyArray, x: Array, axis: int = 0) -> jnp.ndarray:
   ...
 ```
 
-In this case `jnp.ndarray` is an abstract base class that forward-declares the attributes and methods of JAX arrays ([see source](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/numpy/ndarray.py#L41)), and so Pylance in VSCode can offer the full set of autocompletions on results from this function. Here is a screenshot showing the result:
+여기서 `jnp.ndarray`는 JAX 배열의 속성과 메서드를 전방 선언하는 추상 기반 클래스이므로([소스 참고](https://github.com/jax-ml/jax/blob/2bc3e39cd9104071ee39dacac22abd51b94eb27e/jax/_src/numpy/ndarray.py#L41)), VSCode의 Pylance는 이 함수의 결과에 대해 모든 자동 완성 항목을 제공할 수 있습니다. 다음은 그 결과를 보여 주는 스크린샷입니다:
 
-![VSCode Intellisense Screenshot](../_static/vscode-completion.png)
+![VSCode Intellisense 스크린샷](../_static/vscode-completion.png)
 
-Listed in the autocomplete field are all methods and attributes declared by the abstract `ndarray` class.
-We'll discuss further below why it was necessary to create this abstract class rather than annotating with `DeviceArray` directly.
+자동 완성 목록에는 추상 클래스 `ndarray`가 선언한 모든 메서드와 속성이 나타납니다.
+`DeviceArray`를 직접 어노테이션하지 않고 이 추상 클래스를 만들어야 했던 이유는 아래에서 더 설명합니다.
 
-### Level 3: Annotations for static type-checking
+### 레벨 3: 정적 타입 검사를 위한 어노테이션
 
-These days, static type-checking often is the first thing people think of when considering the purpose of type annotations in Python code.
-While Python does not do any runtime checking of types, several mature static type checking tools exist that can do this as part of a CI test suite.
-The most important ones for JAX are the following:
+오늘날 Python 코드에서 타입 어노테이션의 목적을 생각할 때 사람들이 가장 먼저 떠올리는 것은 대개 정적 타입 검사입니다.
+Python은 런타임에 타입을 검사하지 않지만, CI 테스트 모음의 일부로 이를 수행할 수 있는 성숙한 정적 타입 검사 도구가 여럿 있습니다.
+JAX에 가장 중요한 도구는 다음과 같습니다:
 
-- [python/mypy](https://github.com/python/mypy) is more or less the standard in the open Python world. JAX currently runs mypy on a subset of source files within the Github Actions CI checks.
-- [google/pytype](https://github.com/google/pytype) is Google's static type checker, and projects which depend on JAX within Google frequently use this.
-- [microsoft/pyright](https://github.com/microsoft/pyright) is important as the static type checker used within VSCode for the Pylance completions mentioned previously.
+- [python/mypy](https://github.com/python/mypy)는 공개 Python 생태계에서 사실상 표준에 가깝습니다. JAX는 현재 Github Actions CI 검사에서 일부 소스 파일에 대해 mypy를 실행합니다.
+- [google/pytype](https://github.com/google/pytype)은 Google의 정적 타입 검사기로, Google 내부에서 JAX에 의존하는 프로젝트들이 자주 사용합니다.
+- [microsoft/pyright](https://github.com/microsoft/pyright)는 앞서 언급한 Pylance 자동 완성을 위해 VSCode 안에서 사용되는 정적 타입 검사기라는 점에서 중요합니다.
 
-Full static type checking is the strictest of all the type annotation applications, because it will surface an error any time your type annotations are not precisely correct.
-On the one hand, this is nice because your static type analysis may catch faulty type annotations (for example, a case where a `DeviceArray` method is missing from the `jnp.ndarray` abstract class).
+완전한 정적 타입 검사는 타입 어노테이션의 활용 방식 가운데 가장 엄격합니다. 타입 어노테이션이 정확히 맞지 않을 때마다 오류를 드러내기 때문입니다.
+한편으로 이는 좋은 점입니다. 정적 타입 분석이 잘못된 타입 어노테이션을 잡아낼 수 있기 때문입니다(예를 들어 `DeviceArray`의 메서드가 추상 클래스 `jnp.ndarray`에 빠져 있는 경우).
 
-On the other hand, this strictness can make the type checking process very brittle in packages that often rely on duck-typing rather than strict type-safe APIs.
-You'll currently find code comments like `#type: ignore` (for mypy) or `#pytype: disable` (for pytype) peppered throughout the JAX codebase in several hundred places.
-These typically represent cases where typing problems have arisen; they may be inaccuracies in JAX type annotations, or inaccuracies in the static type checker's ability to correctly follow the control flow in the code.
-On occasion, they are due to real & subtle bugs in the behavior of pytype or mypy.
-In rare cases, they may be due to the fact that JAX uses Python patterns that are difficult or even impossible to express in terms of Python's static type annotation syntax.
+다른 한편으로 이러한 엄격함은, 타입에 엄격하고 안전한 API보다 덕 타이핑(duck-typing)에 자주 의존하는 패키지에서 타입 검사 과정을 매우 깨지기 쉽게 만들 수 있습니다.
+현재 JAX 코드베이스에는 `#type: ignore`(mypy용)나 `#pytype: disable`(pytype용) 같은 코드 주석이 수백 군데에 흩어져 있습니다.
+이런 주석은 보통 타입 관련 문제가 발생한 곳을 나타냅니다. JAX 타입 어노테이션이 부정확한 경우일 수도 있고, 정적 타입 검사기가 코드의 제어 흐름을 올바르게 따라가지 못한 경우일 수도 있습니다.
+때로는 pytype이나 mypy의 동작에 실제로 존재하는 미묘한 버그 때문이기도 합니다.
+드물게는 JAX가 Python의 정적 타입 어노테이션 문법으로 표현하기 어렵거나 심지어 불가능한 Python 패턴을 사용하기 때문일 수도 있습니다.
 
-## Type annotation challenges for JAX
+## JAX 타입 어노테이션의 과제
 
-JAX currently has type annotations that are a mixture of different styles, and aimed at all three levels of type annotation discussed above.
-Partly, this comes from the fact that JAX's source code poses a number of unique challenges for Python's type annotation system. We'll outline them here.
+현재 JAX의 타입 어노테이션은 여러 스타일이 섞여 있으며, 위에서 논의한 세 가지 레벨을 모두 겨냥하고 있습니다.
+이렇게 된 데에는 JAX의 소스 코드가 Python의 타입 어노테이션 시스템에 여러 독특한 과제를 던진다는 점도 한몫합니다. 여기서는 그 과제들을 개괄합니다.
 
-### Challenge 1: pytype, mypy and developer friction
+### 과제 1: pytype, mypy, 그리고 개발자의 불편
 
-One challenge JAX currently faces is that package development must satisfy the constraints of two different static type checking systems, `pytype` (used by internal CI and internal Google projects) and `mypy` (used by external CI and external dependencies).
-Although the two type checkers have broad overlap in their behavior, each presents its own unique corner cases, as evidenced by the numerous `#type: ignore` and `#pytype: disable` statements throughout the JAX codebase.
+JAX가 현재 직면한 과제 중 하나는 패키지를 개발할 때 서로 다른 두 정적 타입 검사 시스템의 제약을 모두 충족해야 한다는 점입니다. 하나는 `pytype`(내부 CI와 Google 내부 프로젝트에서 사용)이고, 다른 하나는 `mypy`(외부 CI와 외부 의존 프로젝트에서 사용)입니다.
+두 타입 검사기의 동작은 넓은 범위에서 겹치지만, 각각 고유한 예외적 상황이 있습니다. JAX 코드베이스 곳곳에 있는 수많은 `#type: ignore`와 `#pytype: disable` 구문이 이를 잘 보여 줍니다.
 
-This creates friction in development: internal contributors may iterate until tests pass, only to find that on export their pytype-approved code falls afoul of mypy.
-For external contributors, it's often the opposite: a recent example is {jax-issue}`#9596` which had to be rolled-back after it failed internal Google pytype checks.
-Each time we move a type annotation from Level 1 (`Any` everywhere) to Level 2 or 3 (stricter annotations), it introduces more potential for such frustrating developer experiences.
+이는 개발 과정에 마찰을 일으킵니다. 내부 기여자는 테스트가 통과할 때까지 수정을 반복하고 나서, 정작 외부로 내보낼 때가 되어서야 pytype을 통과한 코드가 mypy에 걸린다는 사실을 알게 될 수 있습니다.
+외부 기여자의 경우에는 정반대인 일이 많습니다. 최근의 예로 {jax-issue}`#9596`은 Google 내부의 pytype 검사에 실패하여 롤백해야 했습니다.
+타입 어노테이션을 레벨 1(모든 곳에 `Any`)에서 레벨 2나 3(더 엄격한 어노테이션)으로 옮길 때마다, 이런 답답한 개발 경험이 생길 가능성이 커집니다.
 
-### Challenge 2: array duck-typing
+### 과제 2: 배열 덕 타이핑
 
-One particular challenge for annotating JAX code is its heavy use of duck-typing. An input to a function marked `Array` in general could be one of many different types: a JAX `DeviceArray`, a NumPy `np.ndarray`, a NumPy scalar, a Python scalar, a Python sequence, an object with an `__array__` attribute, an object with a `__jax_array__` attribute, or any flavor of `jax.Tracer`.
-For this reason, simple annotations like `def func(x: DeviceArray)` will not be sufficient, and will lead to false positives for many valid uses.
-This means that type annotations for JAX functions will not be short or trivial, but we would have to effectively develop a set of JAX-specific typing extensions similar to those in the [`numpy.typing` package](https://github.com/numpy/numpy/blob/main/numpy/_typing/_array_like.py).
+JAX 코드에 어노테이션을 달 때 특히 어려운 점은 덕 타이핑을 많이 사용한다는 것입니다. `Array`로 표시된 함수 입력은 일반적으로 여러 타입 중 하나일 수 있습니다. JAX `DeviceArray`, NumPy `np.ndarray`, NumPy 스칼라, Python 스칼라, Python 시퀀스, `__array__` 속성을 가진 객체, `__jax_array__` 속성을 가진 객체, 또는 온갖 종류의 `jax.Tracer`가 모두 가능합니다.
+이런 이유로 `def func(x: DeviceArray)` 같은 단순한 어노테이션으로는 충분하지 않으며, 유효한 사용 사례 다수에서 거짓 양성(false positive)을 일으킬 것입니다.
+이는 JAX 함수의 타입 어노테이션이 짧거나 간단할 수 없으며, 사실상 [`numpy.typing` 패키지](https://github.com/numpy/numpy/blob/main/numpy/_typing/_array_like.py)에 있는 것과 비슷한 JAX 전용 타입 확장을 개발해야 한다는 뜻입니다.
 
-### Challenge 3: transformations and decorators
+### 과제 3: 변환과 데코레이터
 
-JAX's Python API relies heavily on function transformations ({func}`~jax.jit`, {func}`~jax.vmap`, {func}`~jax.grad`, etc.), and this type of API poses a particular challenge for static type analysis.
-Flexible annotation for decorators has been a [long-standing issue](https://github.com/python/mypy/issues/1927) in the mypy package, which was only recently resolved by the introduction of `ParamSpec`, discussed in [PEP 612](https://peps.python.org/pep-0612/) and added in Python 3.10.
-Because JAX follows [NEP 29](https://numpy.org/neps/nep-0029-deprecation_policy.html), it cannot rely on Python 3.10 features until sometime after mid-2024.
-In the meantime, Protocols can be used as a partial solution to this (JAX added this for jit and other methods in {jax-issue}`#9950`) and ParamSpec is possible to use via the `typing_extensions` package (a prototype is in {jax-issue}`#9999`) though this currently reveals fundamental bugs in mypy (see [python/mypy#12593](https://github.com/python/mypy/issues/12593)).
-All that to say: it's not yet clear that the API of JAX's function transforms can be suitably annotated within the current constraints of Python type annotation tools.
+JAX의 Python API는 함수 변환({func}`~jax.jit`, {func}`~jax.vmap`, {func}`~jax.grad` 등)에 크게 의존하며, 이런 유형의 API는 정적 타입 분석에 특히 까다로운 과제입니다.
+데코레이터를 유연하게 어노테이션하는 문제는 mypy 패키지의 [오랜 이슈](https://github.com/python/mypy/issues/1927)였으며, [PEP 612](https://peps.python.org/pep-0612/)에서 논의되고 Python 3.10에 추가된 `ParamSpec`이 도입되면서 최근에야 해결되었습니다.
+JAX는 [NEP 29](https://numpy.org/neps/nep-0029-deprecation_policy.html)를 따르므로, 2024년 중반이 지나고 나서야 Python 3.10의 기능에 의존할 수 있습니다.
+그때까지는 프로토콜을 부분적인 해결책으로 사용할 수 있습니다(JAX는 {jax-issue}`#9950`에서 jit을 비롯한 메서드에 이를 추가했습니다). `typing_extensions` 패키지를 통해 ParamSpec을 사용하는 것도 가능하지만(프로토타입은 {jax-issue}`#9999`에 있습니다), 현재로서는 이렇게 하면 mypy의 근본적인 버그가 드러납니다([python/mypy#12593](https://github.com/python/mypy/issues/12593) 참고).
+요컨대 현재 Python 타입 어노테이션 도구의 제약 안에서 JAX의 함수 변환 API에 적절한 어노테이션을 달 수 있을지는 아직 분명하지 않습니다.
 
-### Challenge 4: array annotation lack of granularity
+### 과제 4: 세밀하지 못한 배열 어노테이션
 
-Another challenge here is common to all array-oriented APIs in Python, and has been part of the JAX discussion for several years (see {jax-issue}`#943`).
-Type annotations have to do with the Python class or type of an object, whereas in array-based languages often the attributes of the class are more important.
-In the case of NumPy, JAX, and similar packages, often we would wish to annotate particular array shapes and data types.
+또 다른 과제는 Python의 모든 배열 지향 API에 공통된 것으로, JAX에서도 몇 년째 논의되어 왔습니다({jax-issue}`#943` 참고).
+타입 어노테이션은 객체의 Python 클래스나 타입에 관한 것인데, 배열 기반 언어에서는 클래스의 속성이 더 중요한 경우가 많습니다.
+NumPy, JAX 및 유사한 패키지에서는 특정한 배열 형태(shape)와 데이터 타입을 어노테이션하고 싶을 때가 많습니다.
 
-For example, the arguments to the `jnp.linspace` function must be scalar values, but in JAX scalars are represented by zero-dimensional arrays.
-So in order for annotations to not raise false positives, we must allow these arguments to be *arbitrary* arrays.
-Another example is the second argument to `jax.random.choice`, which must have `dtype=int` when `shape=()`.
-Python has a plan to enable type annotations with this level of granularity via Variadic Type Generics (see [PEP 646](https://peps.python.org/pep-0646/), slated for Python 3.11) but like `ParamSpec`, support for this feature will take a while to stabilize.
+예를 들어 `jnp.linspace` 함수의 인자는 스칼라 값이어야 하지만, JAX에서 스칼라는 0차원 배열로 표현됩니다.
+따라서 어노테이션이 거짓 양성을 일으키지 않게 하려면 이 인자로 *임의의* 배열을 허용해야 합니다.
+또 다른 예는 `jax.random.choice`의 두 번째 인자로, `shape=()`일 때 반드시 `dtype=int`여야 합니다.
+Python은 가변 타입 제네릭(Variadic Type Generics)을 통해 이 정도로 세밀한 타입 어노테이션을 가능하게 할 계획이지만([PEP 646](https://peps.python.org/pep-0646/) 참고, Python 3.11에 도입 예정), `ParamSpec`과 마찬가지로 이 기능에 대한 지원이 안정화되기까지는 시간이 걸릴 것입니다.
 
-There are some third-party projects that may help in the meantime, in particular [google/jaxtyping](https://github.com/google/jaxtyping), but this uses non-standard annotations and may not be suitable for annotating the core JAX library itself.
-All told, the array-type-granularity challenge is less of an issue than the other challenges, because the main effect is that array-like annotations will be less specific than they otherwise could be.
+그때까지 도움이 될 만한 서드파티 프로젝트가 몇 가지 있으며, 특히 [google/jaxtyping](https://github.com/google/jaxtyping)이 그렇습니다. 하지만 이 프로젝트는 비표준 어노테이션을 사용하므로 JAX 핵심 라이브러리 자체에 어노테이션을 다는 데는 적합하지 않을 수 있습니다.
+전반적으로 보면 배열 타입의 세밀함 문제는 다른 과제들보다 덜 심각합니다. 주된 영향은 배열과 유사한 값(array-like)에 대한 어노테이션이 그렇지 않았을 때보다 덜 구체적이 된다는 정도이기 때문입니다.
 
-### Challenge 5: imprecise APIs inherited from NumPy
+### 과제 5: NumPy에서 물려받은 부정확한 API
 
-A large part of JAX’s user-facing API is inherited from NumPy within the {mod}`jax.numpy` submodule.
-NumPy’s API was developed years before static type checking became part of the Python language, and follows Python’s historic recommendations to use a [duck-typing](https://docs.python.org/3/glossary.html#term-duck-typing)/[EAFP](https://docs.python.org/3/glossary.html#term-EAFP) coding style, in which strict type-checking at runtime is discouraged. As a concrete example of this, consider the {func}`numpy.tile` function, which is defined like this:
+사용자에게 노출되는 JAX API의 상당 부분은 NumPy에서 물려받은 것으로, {mod}`jax.numpy` 하위 모듈에 있습니다.
+NumPy의 API는 정적 타입 검사가 Python 언어의 일부가 되기 몇 년 전에 개발되었으며, [덕 타이핑](https://docs.python.org/3/glossary.html#term-duck-typing)/[EAFP](https://docs.python.org/3/glossary.html#term-EAFP) 코딩 스타일을 사용하라는 Python의 오랜 권장 사항을 따릅니다. 이 스타일에서는 런타임의 엄격한 타입 검사를 권장하지 않습니다. 구체적인 예로, 다음과 같이 정의된 {func}`numpy.tile` 함수를 살펴보세요:
 
 ```python
 def tile(A, reps):
@@ -134,203 +134,200 @@ def tile(A, reps):
   ...
 ```
 
-Here the *intent* is that `reps` would contain either an `int` or a sequence of `int` values, but the *implementation* allows `tup` to be any iterable.
-When adding annotations to this kind of duck-typed code, we could take one of two routes:
-1. We may choose to annotate the *intent* of the function's API, which here might be something like `reps: Union[int, Sequence[int]]`.
-2. Conversely, we may choose to annotate the *implementation* of the function, which here might look something like `reps: Union[ConvertibleToInt, Iterable[ConvertibleToInt]]` where `ConvertibleToInt` is a special protocol that covers the exact mechanism by which our function converts the inputs to integers (i.e. via `__int__`, via `__index__`, via `__array__`, etc.). Note also here that in a strict sense, `Iterable` is not sufficient here because there are objects in Python that duck-type as iterables but do not satisfy a static type check against `Iterable` (namely, an object that is iterable via `__getitem__` rather than `__iter__`.)
+여기서 *의도*는 `reps`가 `int` 또는 `int` 값의 시퀀스를 담는 것이지만, *구현*은 `tup`이 어떤 이터러블이든 될 수 있도록 허용합니다.
+이런 덕 타이핑 코드에 어노테이션을 추가할 때는 두 가지 길 중 하나를 택할 수 있습니다:
+1. 함수 API의 *의도*를 어노테이션할 수 있습니다. 여기서는 `reps: Union[int, Sequence[int]]` 정도가 될 것입니다.
+2. 반대로 함수의 *구현*을 어노테이션할 수도 있습니다. 여기서는 `reps: Union[ConvertibleToInt, Iterable[ConvertibleToInt]]`와 비슷할 것입니다. 이때 `ConvertibleToInt`는 함수가 입력을 정수로 변환하는 정확한 메커니즘(즉 `__int__`, `__index__`, `__array__` 등을 통한 변환)을 포괄하는 특별한 프로토콜입니다. 또한 엄밀히 말하면 여기서 `Iterable`만으로는 충분하지 않다는 점에도 유의하세요. Python에는 덕 타이핑으로는 이터러블처럼 동작하지만 `Iterable`에 대한 정적 타입 검사는 통과하지 못하는 객체(구체적으로는 `__iter__`가 아니라 `__getitem__`을 통해 순회할 수 있는 객체)가 있기 때문입니다.
 
-The advantage of #1, annotating intent, is that the annotations are more useful to the user in communicating the API contract; while for the developer the flexibility leaves room for refactoring when necessary. The down-side (particularly for gradually-typed APIs like JAX's) is that it's quite likely that user code exists which runs correctly, but would be flagged as incorrect by a type checker.
-Gradual typing of an existing duck-typed API means that the current annotation is implicitly `Any`, so changing this to a stricter type may present to users as a breaking change.
+의도를 어노테이션하는 1번의 장점은 API 계약을 전달한다는 면에서 사용자에게 더 유용하고, 개발자에게는 필요할 때 리팩터링할 여지를 남겨 준다는 것입니다. 단점은 (특히 JAX처럼 점진적으로 타입이 추가되는 API에서) 올바르게 실행되는데도 타입 검사기가 잘못되었다고 표시할 사용자 코드가 이미 존재할 가능성이 상당히 높다는 것입니다.
+기존의 덕 타이핑 API에 점진적으로 타입을 추가한다는 것은 현재의 어노테이션이 암묵적으로 `Any`라는 뜻이므로, 이를 더 엄격한 타입으로 바꾸면 사용자에게는 호환성을 깨는 변경으로 비칠 수 있습니다.
 
-Broadly speaking, annotating intent better serves Level 1 type checking, while annotating implementation better serves Level 3, while Level 2 is more of a mixed bag (both intent and implementation are important when it comes to annotations in IDEs).
+대체로 의도를 어노테이션하는 방식은 레벨 1 타입 검사에 더 적합하고, 구현을 어노테이션하는 방식은 레벨 3에 더 적합합니다. 레벨 2는 둘이 섞여 있습니다(IDE의 어노테이션에서는 의도와 구현이 모두 중요합니다).
 
-## JAX type annotation roadmap
+## JAX 타입 어노테이션 로드맵
 
-With this framing (Level 1/2/3) and JAX-specific challenges in mind, we can begin to develop our roadmap for implementing consistent type annotations across the JAX project.
+이러한 틀(레벨 1/2/3)과 JAX 고유의 과제를 염두에 두고, JAX 프로젝트 전반에 일관된 타입 어노테이션을 구현하기 위한 로드맵을 세울 수 있습니다.
 
-### Guiding Principles
+### 기본 원칙
 
-For JAX type annotation, we will be guided by the following principles:
+JAX의 타입 어노테이션은 다음 원칙을 따릅니다:
 
-#### Purpose of type annotations
+#### 타입 어노테이션의 목적
 
-We would like to support full, *Level 1, 2, and 3* type annotation as far as possible. In particular, this means that we should have restrictive type annotations on both inputs and outputs to public API functions.
+가능한 한 *레벨 1, 2, 3* 타입 어노테이션을 모두 온전히 지원하고자 합니다. 특히 이는 공개 API 함수의 입력과 출력 모두에 제한적인 타입 어노테이션이 있어야 한다는 뜻입니다.
 
-#### Annotate for intent
+#### 의도를 어노테이션하기
 
-JAX type annotations should in general indicate the **intent** of APIs, rather than the implementation, so that the annotations become useful to communicate the contract of the API. This means that at times inputs that are valid at runtime may not be recognized as valid by the static type checker (one example might be an arbitrary iterator passed in place of a shape that is annotated as `Shape = Sequence[int]`).
+JAX 타입 어노테이션은 일반적으로 API의 구현이 아니라 **의도**를 나타내야 하며, 그래야 어노테이션이 API의 계약을 전달하는 데 유용해집니다. 이는 런타임에 유효한 입력을 정적 타입 검사기가 유효하다고 인식하지 못할 때도 있다는 뜻입니다(`Shape = Sequence[int]`로 어노테이션된 형태 자리에 임의의 이터레이터를 전달하는 경우가 한 예입니다).
 
-#### Inputs should be permissively-typed
+#### 입력의 타입은 관대하게
 
-Inputs to JAX functions and methods should be typed as permissively as is reasonable: for example, while shapes are typically tuples, functions that accept a shape should accept arbitrary sequences. Similarly, functions that accept a dtype need not require an instance of class `np.dtype`, but rather any dtype-convertible object. This might include strings, built-in scalar types, or scalar object constructors such as `np.float64` and `jnp.float64`. In order to make this as uniform as possible across the package, we will add a {mod}`jax.typing` module with common type specifications, starting with broad categories such as:
+JAX 함수와 메서드의 입력 타입은 합리적인 범위에서 가능한 한 관대해야 합니다. 예를 들어 형태는 보통 튜플이지만, 형태를 받는 함수는 임의의 시퀀스를 받아야 합니다. 마찬가지로 dtype을 받는 함수는 `np.dtype` 클래스의 인스턴스를 요구할 필요 없이, dtype으로 변환할 수 있는 모든 객체를 받으면 됩니다. 여기에는 문자열, 내장 스칼라 타입, 또는 `np.float64`와 `jnp.float64` 같은 스칼라 객체 생성자가 포함될 수 있습니다. 패키지 전반에서 이를 가능한 한 일관되게 만들기 위해, 공통 타입 명세를 담은 {mod}`jax.typing` 모듈을 추가할 것입니다. 먼저 다음과 같은 넓은 범주부터 시작합니다:
 
-- `ArrayLike` would be a union of anything that can be implicitly converted into an array: for example, jax arrays, numpy arrays, JAX tracers, and python or numpy scalars
-- `DTypeLike` would be a union of anything that can be implicitly converted into a dtype: for example, numpy dtypes, numpy dtype objects, jax dtype objects, strings, and built-in types.
-- `ShapeLike` would be a union of anything that could be converted into a shape: for example, sequences of integer or integer-like objects.
-- etc.
-  
-Note that these will in general be simpler than the equivalent protocols used in {mod}`numpy.typing`. For example, in the case of `DTypeLike`, JAX does not support structured dtypes, so JAX can use a simpler implementation. Similarly, in `ArrayLike`, JAX generally does not support list or tuple inputs in place of arrays, so the type definition will be simpler than the NumPy analog.
+- `ArrayLike`는 배열로 암묵적으로 변환될 수 있는 모든 것의 유니언입니다. 예를 들어 jax 배열, numpy 배열, JAX 트레이서(tracer), python 또는 numpy 스칼라가 있습니다.
+- `DTypeLike`는 dtype으로 암묵적으로 변환될 수 있는 모든 것의 유니언입니다. 예를 들어 numpy dtype, numpy dtype 객체, jax dtype 객체, 문자열, 내장 타입이 있습니다.
+- `ShapeLike`는 형태로 변환될 수 있는 모든 것의 유니언입니다. 예를 들어 정수 또는 정수와 유사한 객체의 시퀀스가 있습니다.
+- 기타 등등.
 
-#### Outputs should be strictly-typed
+이들은 일반적으로 {mod}`numpy.typing`에서 사용하는 대응 프로토콜보다 단순할 것입니다. 예를 들어 `DTypeLike`의 경우 JAX는 구조화된 dtype을 지원하지 않으므로 더 간단한 구현을 사용할 수 있습니다. 마찬가지로 `ArrayLike`의 경우 JAX는 일반적으로 배열 자리에 리스트나 튜플 입력을 지원하지 않으므로, 타입 정의가 NumPy의 대응물보다 단순해집니다.
 
-Conversely, outputs of functions and methods should be typed as strictly as possible: for example, for a JAX function that returns an array, the output should be annotated with something similar to `jnp.ndarray` rather than `ArrayLike`. Functions returning a dtype should always be annotated `np.dtype`, and functions returning a shape should always be `Tuple[int]` or a strictly-typed NamedShape equivalent. For this purpose, we will implement in {mod}`jax.typing` several strictly-typed analogs of the permissive types mentioned above, namely:
+#### 출력의 타입은 엄격하게
 
-- `Array` or `NDArray` (see below) for type annotation purposes is effectively equivalent to `Union[Tracer, jnp.ndarray]` and should be used to annotate array outputs.
-- `DType` is an alias of `np.dtype`, perhaps with the ability to also represent key types and other generalizations used within JAX.
-- `Shape` is essentially `Tuple[int, ...]`, perhaps with some additional flexibility to account for dynamic shapes.
-- `NamedShape` is an extension of `Shape` that allows for named shapes as used internally in JAX.
-- etc.
+반대로 함수와 메서드의 출력 타입은 가능한 한 엄격해야 합니다. 예를 들어 배열을 반환하는 JAX 함수의 출력은 `ArrayLike`가 아니라 `jnp.ndarray`와 비슷한 것으로 어노테이션해야 합니다. dtype을 반환하는 함수에는 항상 `np.dtype`을 어노테이션해야 하고, 형태를 반환하는 함수에는 항상 `Tuple[int]` 또는 이에 상응하는 엄격한 타입의 NamedShape를 어노테이션해야 합니다. 이를 위해 위에서 언급한 관대한 타입에 대응하는 엄격한 타입 몇 가지를 {mod}`jax.typing`에 구현할 것입니다. 구체적으로는 다음과 같습니다:
 
-We will also explore whether the current implementation of `jax.numpy.ndarray` can be dropped in favor of making `ndarray` an alias of `Array` or similar.
+- `Array` 또는 `NDArray`(아래 참고)는 타입 어노테이션의 목적에서는 사실상 `Union[Tracer, jnp.ndarray]`와 같으며, 배열 출력을 어노테이션하는 데 사용해야 합니다.
+- `DType`은 `np.dtype`의 별칭이며, 키 타입을 비롯해 JAX 내부에서 사용하는 다른 일반화된 타입도 나타낼 수 있게 할 수도 있습니다.
+- `Shape`는 본질적으로 `Tuple[int, ...]`이며, 동적 형태를 고려해 약간의 유연성을 더할 수도 있습니다.
+- `NamedShape`는 `Shape`의 확장으로, JAX 내부에서 사용하는 이름 있는 형태를 허용합니다.
+- 기타 등등.
 
-#### Err toward simplicity
+또한 현재의 `jax.numpy.ndarray` 구현을 없애고 `ndarray`를 `Array` 또는 이와 비슷한 것의 별칭으로 만들 수 있는지도 살펴볼 것입니다.
 
-Aside from common typing protocols gathered in `jax.typing`, we should err on the side of simplicity. We should avoid constructing overly-complex protocols for arguments passed to API functions, and instead use simple unions such as `Union[simple_type, Any]` in the case that the full type specification of the API cannot be succinctly specified. This is a compromise that achieves the goals of Level 1 and 2 annotations, while punting on Level 3 in favor of avoiding unnecessary complexity.
+#### 되도록 단순하게
 
-#### Avoid unstable typing mechanisms
+`jax.typing`에 모아 둔 공통 타입 프로토콜을 제외하면, 되도록 단순한 쪽을 택해야 합니다. API 함수에 전달되는 인자를 위해 지나치게 복잡한 프로토콜을 만드는 일은 피하고, API의 전체 타입 명세를 간결하게 표현할 수 없는 경우에는 `Union[simple_type, Any]` 같은 간단한 유니언을 사용해야 합니다. 이는 불필요한 복잡성을 피하기 위해 레벨 3은 미뤄 두고, 레벨 1과 레벨 2 어노테이션의 목표를 달성하는 절충안입니다.
 
-In order to not add undue development friction (due to the internal/external CI differences), we would like to be conservative in the type annotation constructs we use: in particular, when it comes to recently-introduced mechanisms such as `ParamSpec` ([PEP 612](https://peps.python.org/pep-0612/)) and Variadic Type Generics ([PEP 646](https://peps.python.org/pep-0646/)), we would like to wait until support in mypy and other tools matures and stabilizes before relying on them.
+#### 불안정한 타입 메커니즘 피하기
 
-One impact of this is that for the time being, when functions are decorated by JAX transformations like `jit`, `vmap`, `grad`, etc. JAX will effectively **strip all annotations** from the decorated function. 
-While this is unfortunate, at the time of this writing mypy has a laundry-list of incompatibilities with the potential solution offered by `ParamSpec` (see [`ParamSpec` mypy bug tracker](https://github.com/python/mypy/issues?q=is%3Aissue+is%3Aopen++label%3Atopic-paramspec+)), and we therefore judge it as not ready for full adoption in JAX at this time.
-We will revisit this question in the future once support for such features stabilizes.
+(내부 CI와 외부 CI의 차이로 인해) 개발 과정에 지나친 마찰이 더해지지 않도록, 사용할 타입 어노테이션 구문은 보수적으로 고르고자 합니다. 특히 `ParamSpec`([PEP 612](https://peps.python.org/pep-0612/))이나 가변 타입 제네릭([PEP 646](https://peps.python.org/pep-0646/))처럼 최근에 도입된 메커니즘은 mypy를 비롯한 도구의 지원이 성숙하고 안정될 때까지 기다렸다가 사용하고자 합니다.
 
-Similarly, for the time being we will avoid adding the more complex & granular array type annotations offered by the [jaxtyping](http://github.com/google/jaxtyping) project. This is a decision we could revisit at a future date.
+그 영향 중 하나로, 당분간은 함수를 `jit`, `vmap`, `grad` 등의 JAX 변환으로 데코레이트하면 JAX가 사실상 데코레이트된 함수에서 **모든 어노테이션을 제거하게** 됩니다.
+아쉬운 일이지만, 이 글을 쓰는 시점에 mypy에는 `ParamSpec`이 제공하는 잠재적 해결책과의 비호환성 문제가 산더미처럼 쌓여 있습니다([`ParamSpec` mypy 버그 트래커](https://github.com/python/mypy/issues?q=is%3Aissue+is%3Aopen++label%3Atopic-paramspec+) 참고). 따라서 현시점에서는 JAX에 전면적으로 도입할 준비가 되지 않았다고 판단합니다.
+이러한 기능에 대한 지원이 안정되면 이 문제를 다시 검토할 것입니다.
 
-### `Array` Type Design Considerations
+마찬가지로 당분간은 [jaxtyping](http://github.com/google/jaxtyping) 프로젝트가 제공하는 더 복잡하고 세밀한 배열 타입 어노테이션도 추가하지 않을 것입니다. 이 결정은 나중에 다시 검토할 수 있습니다.
 
-As mentioned above, type annotation of arrays in JAX poses a unique challenge because of JAX's extensive use of duck-typing, i.e. passing and returning `Tracer` objects in place actual arrays within jax transformations.
-This becomes increasingly confusing because objects used for type annotation often overlap with objects used for runtime instance checking, and may or may not correspond to the actual type hierarchy of the objects in question.
-For JAX, we need to provide duck-typed objects for use in two contexts: **static type annotations** and **runtime instance checks**.
+### `Array` 타입 설계 시 고려 사항
 
-The following discussion will assume that `jax.Array` is the runtime type on-device arrays, which is not yet the case but will be once the work in {jax-issue}`#12016` is complete.
+앞서 언급했듯이 JAX에서 배열의 타입 어노테이션은 독특한 과제입니다. JAX가 덕 타이핑을 폭넓게 사용하기 때문입니다. 즉 jax 변환 안에서는 실제 배열 대신 `Tracer` 객체를 전달하고 반환합니다.
+타입 어노테이션에 사용하는 객체는 런타임 인스턴스 검사에 사용하는 객체와 겹치는 경우가 많고, 해당 객체의 실제 타입 계층 구조와 일치할 수도 있고 그렇지 않을 수도 있어서 상황은 더욱 혼란스러워집니다.
+JAX에서는 **정적 타입 어노테이션**과 **런타임 인스턴스 검사**라는 두 가지 맥락에서 사용할 덕 타이핑 객체를 제공해야 합니다.
 
-#### Static type annotations
-We need to provide an object that can be used for duck-typed type annotations.
-Assuming for the moment that we call this object `ArrayAnnotation`, we need a solution which satisfies `mypy` and `pytype` for a case like the following:
+아래 논의에서는 `jax.Array`가 장치에 있는 배열의 런타임 타입이라고 가정합니다. 아직은 그렇지 않지만, {jax-issue}`#12016`의 작업이 완료되면 그렇게 됩니다.
+
+#### 정적 타입 어노테이션
+덕 타이핑 방식의 타입 어노테이션에 사용할 수 있는 객체를 제공해야 합니다.
+일단 이 객체를 `ArrayAnnotation`이라고 부르기로 하면, 다음과 같은 경우에 `mypy`와 `pytype`을 모두 만족시키는 해결책이 필요합니다:
 ```python
 @jit
 def f(x: ArrayAnnotation) -> ArrayAnnotation:
   assert isinstance(x, core.Tracer)
   return x
 ```
-This could be accomplished via a number of approaches, for example:
+이는 여러 가지 접근 방식으로 구현할 수 있습니다. 예를 들면 다음과 같습니다:
 
-- Use a type union: `ArrayAnnotation = Union[Array, Tracer]`
-- Create an interface file that declares `Tracer` and `Array` should be treated as subclasses of `ArrayAnnotation`.
-- Restructure `Array` and `Tracer` so that `ArrayAnnotation` is a true base class of both.
+- 타입 유니언을 사용합니다: `ArrayAnnotation = Union[Array, Tracer]`
+- `Tracer`와 `Array`를 `ArrayAnnotation`의 하위 클래스로 취급해야 한다고 선언하는 인터페이스 파일을 만듭니다.
+- `ArrayAnnotation`이 `Array`와 `Tracer` 모두의 진짜 기반 클래스가 되도록 둘의 구조를 바꿉니다.
 
-#### Runtime instance checks
-We also must provide an object that can be used for duck-typed runtime `isinstance` checks.
-Assuming for the moment that we call this object `ArrayInstance`, we need a solution that passes the following runtime check:
+#### 런타임 인스턴스 검사
+덕 타이핑 방식의 런타임 `isinstance` 검사에 사용할 수 있는 객체도 제공해야 합니다.
+일단 이 객체를 `ArrayInstance`라고 부르기로 하면, 다음 런타임 검사를 통과하는 해결책이 필요합니다:
 ```python
 def f(x):
   return isinstance(x, ArrayInstance)
 x = jnp.array([1, 2, 3])
-assert f(x)       # x will be an array
-assert jit(f)(x)  # x will be a tracer
+assert f(x)       # x는 배열입니다
+assert jit(f)(x)  # x는 트레이서입니다
 ```
-Again, there are a couple mechanisms that could be used for this:
+여기에도 사용할 수 있는 메커니즘이 몇 가지 있습니다:
 
-- override `type(ArrayInstance).__instancecheck__` to return `True` for both `Array` and `Tracer` objects; this is how `jnp.ndarray` is currently implemented ([source](https://github.com/jax-ml/jax/blob/jax-v0.3.17/jax/_src/numpy/ndarray.py#L24-L49)).
-- define `ArrayInstance` as an abstract base class and dynamically register it to `Array` and `Tracer`
-- restructure `Array` and `Tracer` so that `ArrayInstance` is a true base class of both `Array` and `Tracer`
+- `type(ArrayInstance).__instancecheck__`를 재정의하여 `Array`와 `Tracer` 객체 모두에 대해 `True`를 반환하게 합니다. 현재 `jnp.ndarray`가 이런 방식으로 구현되어 있습니다([소스](https://github.com/jax-ml/jax/blob/jax-v0.3.17/jax/_src/numpy/ndarray.py#L24-L49)).
+- `ArrayInstance`를 추상 기반 클래스로 정의하고 `Array`와 `Tracer`에 동적으로 등록합니다.
+- `ArrayInstance`가 `Array`와 `Tracer` 모두의 진짜 기반 클래스가 되도록 `Array`와 `Tracer`의 구조를 바꿉니다.
 
-A decision we need to make is whether `ArrayAnnotation` and `ArrayInstance` should be the same or different objects. There is some precedent here; for example in the core Python language spec, `typing.Dict` and `typing.List` exist for the sake of annotation, while the built-in `dict` and `list` serve the purposes of instance checks.
-However, `Dict` and `List` are [deprecated](https://peps.python.org/pep-0585/#implementation) in newer Python versions in favor of using `dict` and `list` for both annotation and instance checks.
+결정해야 할 것은 `ArrayAnnotation`과 `ArrayInstance`를 같은 객체로 할지, 다른 객체로 할지입니다. 여기에는 선례가 있습니다. 예를 들어 Python 핵심 언어 명세에서 `typing.Dict`와 `typing.List`는 어노테이션을 위해 존재하고, 내장 `dict`와 `list`는 인스턴스 검사 용도로 쓰입니다.
+하지만 최신 Python 버전에서는 어노테이션과 인스턴스 검사 모두에 `dict`와 `list`를 사용하는 쪽으로 바뀌면서 `Dict`와 `List`가 [지원 중단 예정(deprecated)](https://peps.python.org/pep-0585/#implementation)이 되었습니다.
 
-#### Following NumPy's lead
+#### NumPy의 선례 따르기
 
-In NumPy's case, `np.typing.NDArray` serves the purpose of type annotations, while `np.ndarray` serves the purpose of instance checks (as well as array type identity).
-Given this, it may be reasonable to conform to NumPy's precedent and implement the following:
+NumPy의 경우 `np.typing.NDArray`는 타입 어노테이션 용도로, `np.ndarray`는 인스턴스 검사 용도로(그리고 배열 타입 자체를 나타내는 용도로) 쓰입니다.
+이를 고려하면 NumPy의 선례에 맞춰 다음과 같이 구현하는 것도 합리적일 수 있습니다:
 
-- `jax.Array` is the actual type of on-device arrays.
-- `jax.typing.NDArray` is the object used for duck-typed array annotations.
-- `jax.numpy.ndarray` is the object used for duck-typed array instance checks.
+- `jax.Array`는 장치에 있는 배열의 실제 타입입니다.
+- `jax.typing.NDArray`는 덕 타이핑 방식의 배열 어노테이션에 사용하는 객체입니다.
+- `jax.numpy.ndarray`는 덕 타이핑 방식의 배열 인스턴스 검사에 사용하는 객체입니다.
 
-This might feel somewhat natural to NumPy power-users, however this trifurcation would likely be a source of confusion: the choice of which to use for instance checks and annotations is not immediately clear.
+NumPy를 능숙하게 쓰는 사용자에게는 이 방식이 어느 정도 자연스럽게 느껴질 수도 있습니다. 하지만 이렇게 셋으로 나누면 혼란을 일으킬 가능성이 큽니다. 인스턴스 검사와 어노테이션에 각각 무엇을 사용해야 하는지 바로 알기 어렵기 때문입니다.
 
-#### Unifying instance checks and annotation
+#### 인스턴스 검사와 어노테이션 통합하기
 
-Another approach would be to unify type checking and annotation via override mechanisms mentioned above.
+또 다른 접근 방식은 위에서 언급한 재정의 메커니즘을 통해 타입 검사와 어노테이션을 통합하는 것입니다.
 
-##### Option 1: Partial unification
-A partial unification might look like this:
+##### 옵션 1: 부분 통합
+부분 통합은 다음과 같은 모습일 수 있습니다:
 
-- `jax.Array` is the actual type of on-device arrays.
-- `jax.typing.Array` is the object used for duck-typed array annotations (via `.pyi` interfaces on `Array` and `Tracer`).
-- `jax.typing.Array` is also the object used duck-typed instance checks (via an `__isinstance__` override in its metaclass)
+- `jax.Array`는 장치에 있는 배열의 실제 타입입니다.
+- `jax.typing.Array`는 덕 타이핑 방식의 배열 어노테이션에 사용하는 객체입니다(`Array`와 `Tracer`에 대한 `.pyi` 인터페이스를 통해).
+- `jax.typing.Array`는 덕 타이핑 방식의 인스턴스 검사에도 사용하는 객체입니다(메타클래스의 `__isinstance__` 재정의를 통해).
 
-In this approach, `jax.numpy.ndarray` would become a simple alias `jax.typing.Array` for backward compatibility.
+이 접근 방식에서 `jax.numpy.ndarray`는 하위 호환성을 위한 `jax.typing.Array`의 단순한 별칭이 됩니다.
 
 
-##### Option 2: Full unification via overrides
-Alternatively, we could opt for full unification via overrides:
+##### 옵션 2: 재정의를 통한 완전 통합
+또는 재정의를 통한 완전 통합을 택할 수도 있습니다:
 
-- `jax.Array` is the actual type of on-device arrays.
-- `jax.Array` is also the object used for duck-typed array annotations (via a `.pyi` interface on `Tracer`)
-- `jax.Array` is also the object used for duck-typed instance checks (via an `__isinstance__` override in its metaclass)
+- `jax.Array`는 장치에 있는 배열의 실제 타입입니다.
+- `jax.Array`는 덕 타이핑 방식의 배열 어노테이션에도 사용하는 객체입니다(`Tracer`에 대한 `.pyi` 인터페이스를 통해).
+- `jax.Array`는 덕 타이핑 방식의 인스턴스 검사에도 사용하는 객체입니다(메타클래스의 `__isinstance__` 재정의를 통해).
 
-Here, `jax.numpy.ndarray` would become a simple alias `jax.Array` for backward compatibility.
+여기서 `jax.numpy.ndarray`는 하위 호환성을 위한 `jax.Array`의 단순한 별칭이 됩니다.
 
-##### Option 3: Full unification via class hierarchy
-Finally, we could opt for full unification via restructuring of the class hierarchy and replacing duck-typing with OOP object hierarchies:
+##### 옵션 3: 클래스 계층 구조를 통한 완전 통합
+마지막으로, 클래스 계층 구조를 재구성하고 덕 타이핑을 OOP 객체 계층 구조로 대체하여 완전히 통합할 수도 있습니다:
 
-- `jax.Array` is the actual type of on-device arrays
-- `jax.Array` is also the object used for array type annotations, by ensuring that `Tracer` inherits from `jax.Array`
-- `jax.Array` is also the object used for instance checks, via the same mechanism
+- `jax.Array`는 장치에 있는 배열의 실제 타입입니다.
+- `jax.Array`는 배열 타입 어노테이션에도 사용하는 객체입니다. `Tracer`가 `jax.Array`를 상속하게 하면 됩니다.
+- `jax.Array`는 같은 메커니즘을 통해 인스턴스 검사에도 사용하는 객체입니다.
 
-Here `jnp.ndarray` could be an alias for `jax.Array`.
-This final approach is in some senses the most pure, but it is somewhat forced from an OOP design standpoint (`Tracer` *is an* `Array`?).
+여기서 `jnp.ndarray`는 `jax.Array`의 별칭이 될 수 있습니다.
+이 마지막 접근 방식은 어떤 의미에서는 가장 순수하지만, OOP 설계 관점에서는 다소 억지스럽습니다(`Tracer`는 `Array`*이다*?).
 
-##### Option 4: Partial unification via class hierarchy
-We could make the class hierarchy more sensible by making `Tracer` and the class for
-on-device arrays inherit from a common base class. So, for example:
+##### 옵션 4: 클래스 계층 구조를 통한 부분 통합
+`Tracer`와 장치에 있는 배열의 클래스가 공통 기반 클래스를 상속하게 하면 클래스 계층 구조를 더 합리적으로 만들 수 있습니다. 예를 들면 다음과 같습니다:
 
-- `jax.Array` is a base class for `Tracer` as well as the actual type of on-device arrays,
-  which might be `jax._src.ArrayImpl` or similar.
-- `jax.Array` is the object used for array type annotations
-- `jax.Array` is also the object used for instance checks
+- `jax.Array`는 `Tracer`의 기반 클래스이자, 장치에 있는 배열의 실제 타입(`jax._src.ArrayImpl` 또는 이와 비슷한 것)의 기반 클래스입니다.
+- `jax.Array`는 배열 타입 어노테이션에 사용하는 객체입니다.
+- `jax.Array`는 인스턴스 검사에도 사용하는 객체입니다.
 
-Here `jnp.ndarray` would be an alias for `Array`.
-This may be purer from an OOP perspective, but compared to Options 2 and 3 it drops the notion
-that `type(x) is jax.Array` will evaluate to True.
+여기서 `jnp.ndarray`는 `Array`의 별칭이 됩니다.
+OOP 관점에서는 이 방식이 더 순수할 수 있지만, 옵션 2와 3에 비해 `type(x) is jax.Array`가 True로 평가된다는 개념은 포기하게 됩니다.
 
-##### Evaluation
+##### 평가
 
-Considering the overall strengths and weaknesses of each potential approach:
+각 접근 방식의 전반적인 장단점을 고려하면 다음과 같습니다:
 
-- From a user perspective, the unified approaches (options 2 and 3) are arguably best, because they remove the cognitive overhead involved in remembering which objects to use for instance checks or annotations: `jax.Array` is all you need to know.
-- However, both options 2 and 3 introduce some strange and/or confusing behavior. Option 2 depends on potentially confusing overrides of instance checks, which are [not well supported](https://github.com/pybind/pybind11/issues/2696) for classes defined in pybind11. Option 3 requires `Tracer` to be a subclass array. This breaks the inheritance model, because it would require `Tracer` objects to carry all the baggage of `Array` objects (data buffers, sharding, devices, etc.)
-- Option 4 is purer in an OOP sense, and avoids the need for any overrides of typical instance check or type annotation behavior. The tradeoff is that the actual type of on-device arrays becomes something separate (here `jax._src.ArrayImpl`). But the vast majority of users would never have to touch this private implementation directly.
+- 사용자 관점에서는 통합된 접근 방식(옵션 2와 3)이 가장 좋다고 할 수 있습니다. 인스턴스 검사나 어노테이션에 어떤 객체를 사용해야 하는지 기억해야 하는 인지적 부담을 없애 주기 때문입니다. `jax.Array`만 알면 됩니다.
+- 하지만 옵션 2와 3은 모두 이상하거나 혼란스러운 동작을 유발합니다. 옵션 2는 혼란을 줄 수 있는 인스턴스 검사 재정의에 의존하는데, pybind11로 정의한 클래스에서는 이 기능이 [잘 지원되지 않습니다](https://github.com/pybind/pybind11/issues/2696). 옵션 3은 `Tracer`가 배열의 하위 클래스여야 합니다. 그러면 `Tracer` 객체가 `Array` 객체의 모든 짐(데이터 버퍼, 샤딩, 장치 등)을 떠안아야 하므로 상속 모델이 깨집니다.
+- 옵션 4는 OOP 측면에서 더 순수하며, 일반적인 인스턴스 검사나 타입 어노테이션 동작을 재정의할 필요가 전혀 없습니다. 대신 장치에 있는 배열의 실제 타입이 별개의 것(여기서는 `jax._src.ArrayImpl`)이 된다는 단점이 있습니다. 하지만 대다수 사용자는 이 비공개 구현을 직접 다룰 일이 전혀 없을 것입니다.
 
-There are different tradeoffs here, but after discussion we've landed on Option 4 as our way forward.
+각각 다른 장단점이 있지만, 논의 끝에 옵션 4로 나아가기로 결정했습니다.
 
-### Implementation Plan
+### 구현 계획
 
-To move forward with type annotations, we will do the following:
+타입 어노테이션 작업을 진행하기 위해 다음을 수행할 것입니다:
 
-1. Iterate on this JEP doc until developers and stakeholders are bought-in.
+1. 개발자와 이해관계자가 동의할 때까지 이 JEP 문서를 반복해서 다듬습니다.
 
-2. Create a private `jax._src.typing` (not providing any public APIs for now) and put in it the first level of simple types mentioned above:
+2. 비공개 `jax._src.typing`을 만들고(당분간 공개 API는 제공하지 않습니다), 위에서 언급한 첫 단계의 간단한 타입을 넣습니다:
 
-   - Alias `Array = Any` for the time being, as this will take a bit more thought.
-   - `ArrayLike`: a Union of types valid as inputs to normal `jax.numpy` functions
-   - `DType` / `DTypeLike` (Note: numpy uses camel-cased `DType`; we should follow this convention for ease of use)
+   - 당분간은 `Array = Any`로 별칭을 둡니다. 이 부분은 조금 더 고민이 필요하기 때문입니다.
+   - `ArrayLike`: 일반적인 `jax.numpy` 함수의 입력으로 유효한 타입의 유니언
+   - `DType` / `DTypeLike` (참고: numpy는 카멜 케이스인 `DType`을 사용합니다. 사용 편의를 위해 이 관례를 따라야 합니다)
    - `Shape` / `NamedShape` / `ShapeLike`
 
-   The beginnings of this are done in {jax-issue}`#12300`.
+   이 작업은 {jax-issue}`#12300`에서 시작되었습니다.
 
-3. Begin work on a `jax.Array` base class that follows Option 4 from the previous section. Initially this will be defined in Python, and use the dynamic registration mechanism currently found in the `jnp.ndarray` implementation to ensure correct behavior of `isinstance` checks. A `pyi` override for each tracer and array-like class would ensure correct behavior for type annotations. `jnp.ndarray` could then be make into an alias of `jax.Array`
+3. 앞 섹션의 옵션 4를 따르는 `jax.Array` 기반 클래스 작업을 시작합니다. 처음에는 Python으로 정의하고, 현재 `jnp.ndarray` 구현에 있는 동적 등록 메커니즘을 사용해 `isinstance` 검사가 올바르게 동작하도록 합니다. 각 트레이서와 배열 유사 클래스에 `pyi` 재정의를 두면 타입 어노테이션이 올바르게 동작할 것입니다. 그러면 `jnp.ndarray`를 `jax.Array`의 별칭으로 만들 수 있습니다.
 
-4. As a test, use these new typing definitions to comprehensively annotate functions within `jax.lax` according to the guidelines above.
+4. 테스트 삼아 이 새로운 타입 정의를 사용해, 위의 지침에 따라 `jax.lax`에 있는 함수들을 포괄적으로 어노테이션합니다.
 
-6. Continue adding additional annotations one module at a time, focusing on public API functions.
+6. 공개 API 함수를 중심으로 한 번에 한 모듈씩 어노테이션을 계속 추가합니다.
 
-5. In parallel, begin re-implementing a `jax.Array` base class in pybind11, so that `ArrayImpl` and `Tracer` can inherit from it. Use a `pyi` definition to ensure static type checkers recognize the appropriate attributes of the class.
+5. 이와 병행하여 `ArrayImpl`과 `Tracer`가 상속할 수 있도록 pybind11로 `jax.Array` 기반 클래스를 다시 구현하기 시작합니다. `pyi` 정의를 사용해 정적 타입 검사기가 클래스의 적절한 속성을 인식하도록 합니다.
 
-7. Once `jax.Array` and `jax._src.ArrayImpl` have fully landed, remove these temporary Python implementations.
+7. `jax.Array`와 `jax._src.ArrayImpl`이 완전히 반영되면 이러한 임시 Python 구현을 제거합니다.
 
-8. When all is finalized, create a public `jax.typing` module that makes the above types available to users, along with documentation of annotation best practices for code using JAX.
+8. 모든 것이 확정되면 위의 타입들을 사용자에게 제공하는 공개 `jax.typing` 모듈을 만들고, JAX를 사용하는 코드의 어노테이션 모범 사례에 대한 문서도 함께 제공합니다.
 
-We will track this work in {jax-issue}`#12049`, from which this JEP gets its number.
+이 작업은 {jax-issue}`#12049`에서 관리하며, 이 JEP의 번호도 여기서 따온 것입니다.

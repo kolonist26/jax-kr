@@ -1,62 +1,47 @@
-# Omnistaging
-_mattjj@_
-_Sept 25 2020_
+# 옴니스테이징
+*mattjj@*
+*2020년 9월 25일*
 
-This is more of an upgrade guide than a design doc.
+이 문서는 설계 문서라기보다는 업그레이드 가이드에 가깝습니다.
 
-## Contents
+## 목차
 
-* [tl;dr](#tldr)
-* [What is "omnistaging" and why is it useful?](#what-is-omnistaging-and-why-is-it-useful)
-* [What issues can arise when omnistaging is switched on?](#what-issues-can-arise-when-omnistaging-is-switched-on)
-  * [Using `jax.numpy` for shape computations](#using-jaxnumpy-for-shape-computations)
-  * [Side-effects](#side-effects)
-  * [Small numerical differences based on XLA optimizations](#small-numerical-differences-based-on-xla-optimizations)
-  * [Dependence on JAX internal APIs that changed](#dependence-on-jax-internal-apis-that-changed)
-  * [Triggering XLA compile time bugs](#triggering-xla-compile-time-bugs)
+* [요약](#요약)
+* ["옴니스테이징"이란 무엇이며 왜 유용한가요?](#옴니스테이징이란-무엇이며-왜-유용한가요)
+* [옴니스테이징을 켜면 어떤 문제가 생길 수 있나요?](#옴니스테이징을-켜면-어떤-문제가-생길-수-있나요)
+  * [형태 계산에 `jax.numpy` 사용하기](#형태-계산에-jaxnumpy-사용하기)
+  * [부수 효과](#부수-효과)
+  * [XLA 최적화에 따른 작은 수치 차이](#xla-최적화에-따른-작은-수치-차이)
+  * [변경된 JAX 내부 API에 대한 의존](#변경된-jax-내부-api에-대한-의존)
+  * [XLA 컴파일 타임 버그 유발](#xla-컴파일-타임-버그-유발)
 
-## tl;dr
+## 요약
 
-### What's going on?
+### 무슨 일이 있었나요?
 
-A change to JAX's tracing infrastructure called “omnistaging”
-([jax-ml/jax#3370](https://github.com/jax-ml/jax/pull/3370)) was switched on in
-jax==0.2.0. This change improves memory performance, trace execution time, and
-simplifies jax internals, but may cause some existing code to break. Breakage is
-usually a result of buggy code, so long-term it’s best to fix the bugs, but
-omnistaging can also be disabled as a temporary workaround. And we're happy to
-help you with fixes!
+"옴니스테이징(omnistaging)"이라는 JAX 트레이싱 인프라의 변경 사항([jax-ml/jax#3370](https://github.com/jax-ml/jax/pull/3370))이 jax==0.2.0에서 켜졌습니다. 이 변경은 메모리 성능과 트레이스 실행 시간을 개선하고 jax 내부를 단순화하지만, 일부 기존 코드를 깨뜨릴 수 있습니다. 코드가 깨지는 것은 대개 버그가 있는 코드 때문이므로 장기적으로는 버그를 고치는 것이 가장 좋지만, 임시 해결책으로 옴니스테이징을 비활성화할 수도 있습니다. 수정에 도움이 필요하면 기꺼이 돕겠습니다!
 
-### How do I know if omnistaging broke my code?
+### 옴니스테이징 때문에 코드가 깨졌는지 어떻게 알 수 있나요?
 
-The easiest way to tell if omnistaging is responsible is to disable omnistaging
-and see if the issues go away. See the [What issues can arise when omnistaging
-is switched on?](#what-issues-can-arise-when-omnistaging-is-switched-on) section
-below.
+옴니스테이징이 원인인지 알아보는 가장 쉬운 방법은 옴니스테이징을 비활성화하고 문제가 사라지는지 확인하는 것입니다. 아래의 [옴니스테이징을 켜면 어떤 문제가 생길 수 있나요?](#옴니스테이징을-켜면-어떤-문제가-생길-수-있나요) 절을 참고하세요.
 
-### How can I disable omnistaging for now?
+### 당분간 옴니스테이징을 비활성화하려면 어떻게 하나요?
 
-*Note: this applies to JAX versions 0.2.0 through 0.2.11; omnistaging cannot be
-disabled in JAX versions 0.2.12 and higher*
+*참고: 이 내용은 JAX 버전 0.2.0부터 0.2.11까지 적용됩니다. JAX 버전 0.2.12 이상에서는 옴니스테이징을 비활성화할 수 없습니다.*
 
-It is temporarily possible to disable omnistaging by
-1. setting the shell environment variable `JAX_OMNISTAGING` to something falsey;
-2. setting the boolean flag `jax_omnistaging` to something falsey if your code
-   parses flags with absl;
-3. using this statement near the top of your main file:
+다음 방법으로 옴니스테이징을 임시로 비활성화할 수 있습니다.
+1. 셸 환경 변수 `JAX_OMNISTAGING`을 거짓으로 취급되는 값으로 설정합니다.
+2. 코드에서 absl로 플래그를 파싱한다면 불리언 플래그 `jax_omnistaging`을 거짓으로 취급되는 값으로 설정합니다.
+3. 메인 파일의 맨 위 근처에 다음 문장을 사용합니다:
 ```python
 jax.config.disable_omnistaging()
 ```
 
-### How do I fix bugs exposed by omnistaging?
+### 옴니스테이징으로 드러난 버그는 어떻게 고치나요?
 
-By far the most common issue with omnistaging is using `jax.numpy` to compute
-shape values or other trace-time constants. See the code block below for a quick
-example, and for full details along with other issues see the section [What
-issues can arise when omnistaging is switched
-on?](#what-issues-can-arise-when-omnistaging-is-switched-on).
+옴니스테이징에서 단연 가장 흔한 문제는 `jax.numpy`로 형태 값이나 그 밖의 트레이싱 시점 상수를 계산하는 것입니다. 간단한 예는 아래 코드 블록을 보세요. 자세한 내용과 다른 문제는 [옴니스테이징을 켜면 어떤 문제가 생길 수 있나요?](#옴니스테이징을-켜면-어떤-문제가-생길-수-있나요) 절을 참고하세요.
 
-Instead of this:
+다음과 같이 하는 대신:
 
 ```python
 @jit
@@ -66,7 +51,7 @@ def f(x):
     ...
 ```
 
-do this:
+이렇게 하세요:
 
 ```python
 import numpy as np
@@ -78,35 +63,20 @@ def f(x):
     ...
 ```
 
-Instead of thinking of `jax.numpy` as a drop-in replacement for `numpy`, it's
-now better to think of using `jax.numpy` operations only when you want to perform a
-computation on an accelerator (like your GPU).
+`jax.numpy`를 `numpy` 대신 그대로 끼워 쓸 수 있는 대체품으로 생각하기보다는, 이제는 (GPU 같은) 가속기에서 계산을 수행하고 싶을 때만 `jax.numpy` 연산을 사용한다고 생각하는 편이 좋습니다.
 
 
-## What is "omnistaging" and why is it useful?
+## "옴니스테이징"이란 무엇이며 왜 유용한가요?
 
-Omnistaging is the name for a JAX core upgrade aimed at staging out more
-computation from op-by-op Python to XLA, and avoiding any "trace-time constant
-folding" in `jit`, `pmap`, and control flow primitives. As a result, omnistaging
-improves JAX's memory performance (sometimes dramatically) both by reducing
-fragmentation during tracing and by producing fewer large compile-time constants
-for XLA. It can also improve tracing performance by eliminating op-by-op
-execution at tracing time. Further, omnistaging simplifies JAX core internals,
-fixing many outstanding bugs and setting the stage for important upcoming
-features.
+옴니스테이징은 연산을 하나씩 실행하는(op-by-op) Python에서 XLA로 더 많은 계산을 스테이징하고, `jit`, `pmap`, 제어 흐름 프리미티브에서 "트레이싱 시점 상수 폴딩"을 피하기 위한 JAX 코어 업그레이드의 이름입니다. 그 결과 옴니스테이징은 트레이싱 중의 단편화를 줄이고 XLA에 전달되는 큰 컴파일 타임 상수를 줄여 JAX의 메모리 성능을 (때로는 극적으로) 개선합니다. 또한 트레이싱 시점에 연산을 하나씩 실행하는 일을 없애 트레이싱 성능도 개선할 수 있습니다. 나아가 JAX 코어 내부를 단순화해 오랫동안 남아 있던 많은 버그를 고치고, 앞으로 나올 중요한 기능의 토대를 마련합니다.
 
-The name "omnistaging" means staging out everything possible.
+"옴니스테이징"이라는 이름은 스테이징할 수 있는 모든 것을 스테이징한다는 뜻입니다.
 
-### Toy example
+### 간단한 예
 
-JAX transformations like `jit` and `pmap` stage out computations to XLA. That
-is, we apply them to functions comprising multiple primitive operations so that
-rather being executed one at a time from Python the operations are all part of
-one end-to-end optimized XLA computation.
+`jit`과 `pmap` 같은 JAX 변환은 계산을 XLA로 스테이징합니다. 즉, 여러 프리미티브 연산으로 이루어진 함수에 이런 변환을 적용하면 연산이 Python에서 하나씩 실행되는 대신, 처음부터 끝까지 최적화된 하나의 XLA 계산에 모두 포함됩니다.
 
-But exactly which operations get staged out? Until omnistaging, JAX staged out
-computation based on data dependence only. Here's an example function, followed
-by the XLA HLO program it stages out _before_ the omnistaging change:
+그런데 정확히 어떤 연산이 스테이징될까요? 옴니스테이징 이전까지 JAX는 데이터 의존성만을 기준으로 계산을 스테이징했습니다. 다음은 예제 함수와, 옴니스테이징 변경 *이전에* 이 함수에서 스테이징되던 XLA HLO 프로그램입니다:
 
 ```python
 from jax import jit
@@ -130,10 +100,9 @@ ENTRY jit_f.6 {
 }
 ```
 
-Notice that the `add` operation is not staged out. Instead, we only see a
-multiply.
+`add` 연산이 스테이징되지 않았다는 점에 주목하세요. 곱셈만 보입니다.
 
-Here's the HLO generated from this function _after_ the omnistaging change:
+다음은 옴니스테이징 변경 *이후에* 이 함수에서 생성된 HLO입니다:
 
 ```
 ENTRY jit_f.8 {
@@ -147,10 +116,9 @@ ENTRY jit_f.8 {
 }
 ```
 
-### Slightly less toy example
+### 조금 덜 간단한 예
 
-Here's a less toy example which can arise in practice when we want to create
-boolean masks:
+다음은 불리언 마스크를 만들 때 실제로 마주칠 수 있는, 조금 덜 간단한 예입니다:
 
 ```python
 import jax.numpy as jnp
@@ -159,13 +127,13 @@ from jax import lax
 @jit
 def select_tril(x):
   mask = jnp.arange(x.shape[0])[:, None] > jnp.arange(x.shape[1])
-  return lax.select(mask, x, jnp.zeros_like(x))  # lax.select is like jnp.where
+  return lax.select(mask, x, jnp.zeros_like(x))  # lax.select는 jnp.where와 비슷합니다
 
 x = np.arange(12).reshape((3, 4))
 select_tril(x)
 ```
 
-_Before_ omnistaging:
+옴니스테이징 *이전*:
 
 ```
 ENTRY jit_select_tril.8 {
@@ -179,32 +147,13 @@ ENTRY jit_select_tril.8 {
 }
 ```
 
-The `select` operation is staged out, but the operations for constructing the
-constant `mask` are not. Rather than being staged out, the operations that
-construct `mask` are executed op-by-op at Python tracing time, and XLA only sees
-a compile time constant `constant.1` representing the value of `mask`. That’s
-unfortunate, because if we had staged out the operations for constructing
-`mask`, XLA could have fused them into the `select` and avoided materializing
-the result at all. As a result we end up wasting memory with a potentially-large
-constant, wasting time dispatching multiple un-fused op-by-op XLA computations,
-and potentially even fragmenting memory.
+`select` 연산은 스테이징되었지만 상수 `mask`를 만드는 연산은 스테이징되지 않았습니다. `mask`를 만드는 연산은 스테이징되는 대신 Python 트레이싱 시점에 하나씩 실행되고, XLA는 `mask`의 값을 나타내는 컴파일 타임 상수 `constant.1`만 보게 됩니다. 이는 아쉬운 일입니다. `mask`를 만드는 연산을 스테이징했다면 XLA가 이를 `select`에 융합해 결과를 아예 구체화하지 않을 수 있었기 때문입니다. 결국 상당히 클 수도 있는 상수로 메모리를 낭비하고, 융합되지 않은 여러 XLA 계산을 하나씩 디스패치하느라 시간을 낭비하며, 메모리 단편화까지 일으킬 수 있습니다.
 
-(The `broadcast` that corresponds to the construction of the zeros array for
-`jnp.zeros_like(x)` is staged out because JAX is lazy about very simple
-expressions from [jax-ml/jax#1668](https://github.com/jax-ml/jax/pull/1668). After
-omnistaging, we can remove that lazy sublanguage and simplify JAX internals.)
+(`jnp.zeros_like(x)`의 영 배열을 만드는 것에 해당하는 `broadcast`가 스테이징된 것은, [jax-ml/jax#1668](https://github.com/jax-ml/jax/pull/1668) 이후로 JAX가 아주 단순한 표현식을 지연 처리하기 때문입니다. 옴니스테이징 이후에는 이 지연 하위 언어를 제거해 JAX 내부를 단순화할 수 있습니다.)
 
-The reason the creation of `mask` is not staged out is that, before omnistaging,
-`jit` operates based on data dependence. That is, `jit` stages out only those
-operations in a function that have a data dependence on an argument. Control
-flow primitives and `pmap` behave similarly. In the case of `select_tril`, the
-operations to construct the constant `mask` do not have a data dependence on the
-argument x, so they are not staged out; only the `lax.select` call has a data
-dependence.
+`mask`를 만드는 연산이 스테이징되지 않은 이유는 옴니스테이징 이전의 `jit`이 데이터 의존성에 따라 동작하기 때문입니다. 즉, `jit`은 함수의 연산 가운데 인자에 데이터 의존성이 있는 것만 스테이징합니다. 제어 흐름 프리미티브와 `pmap`도 비슷하게 동작합니다. `select_tril`의 경우 상수 `mask`를 만드는 연산은 인자 x에 데이터 의존성이 없으므로 스테이징되지 않습니다. `lax.select` 호출에만 데이터 의존성이 있습니다.
 
-With omnistaging all `jax.numpy` calls in the dynamic context of a
-`jit`-transformed function are staged out to XLA. That is, after omnistaging the
-computation XLA sees for `select_tril` is
+옴니스테이징을 사용하면 `jit`으로 변환된 함수의 동적 컨텍스트에 있는 모든 `jax.numpy` 호출이 XLA로 스테이징됩니다. 즉, 옴니스테이징 이후 XLA가 보는 `select_tril`의 계산은 다음과 같습니다.
 
 ```
 ENTRY jit_select_tril.16 {
@@ -226,17 +175,13 @@ ENTRY jit_select_tril.16 {
 }
 ```
 
-## What issues can arise when omnistaging is switched on?
+## 옴니스테이징을 켜면 어떤 문제가 생길 수 있나요?
 
-As a consequence of staging out all `jax.numpy` operations from Python to XLA
-when in the dynamic context of a `jit` or `pmap`, some code that worked
-previously can start raising loud errors. As explained below, these behaviors
-were already buggy before omnistaging, but omnistaging makes them into hard
-errors.
+`jit`이나 `pmap`의 동적 컨텍스트에서 모든 `jax.numpy` 연산이 Python에서 XLA로 스테이징되므로, 이전에는 동작하던 일부 코드에서 확실한 오류가 발생하기 시작할 수 있습니다. 아래에서 설명하듯 이런 동작에는 옴니스테이징 이전에도 이미 버그가 있었지만, 옴니스테이징은 이를 명백한 오류로 만듭니다.
 
-### Using `jax.numpy` for shape computations
+### 형태 계산에 `jax.numpy` 사용하기
 
-#### Example
+#### 예
 ```
 from jax import jit
 import jax.numpy as jnp
@@ -249,7 +194,7 @@ def ex1(x):
 ex1(jnp.ones((3, 4)))
 ```
 
-#### Error message
+#### 오류 메시지
 
 ```
 [... full traceback ...]
@@ -271,37 +216,23 @@ See https://docs.jax.dev/en/latest/faq.html#abstract-tracer-value-encountered-wh
 Encountered tracer value: Traced<ShapedArray(int32[])>with<DynamicJaxprTrace(level=0/1)>
 ```
 
-#### Explanation
+#### 설명
 
-With omnistaging, we can't use `jax.numpy` for shape computations as in the use
-of `jnp.prod` above because in the dynamic context of a jit function those
-operations will be staged out of Python as values to be computed at execution
-time, yet we need them to be compile-time (and hence trace-time) constants.
+옴니스테이징에서는 위의 `jnp.prod`처럼 형태 계산에 `jax.numpy`를 사용할 수 없습니다. jit 함수의 동적 컨텍스트에서 이런 연산은 실행 시점에 계산될 값으로 Python 밖으로 스테이징되지만, 형태 계산에는 컴파일 타임(따라서 트레이싱 시점) 상수가 필요하기 때문입니다.
 
-Before omnistaging, this code wouldn't have raised an error, but it was a common
-performance bug: the `jnp.prod` computation would have been executed on the
-device at tracing time, meaning extra compilation, transfers, synchronization,
-allocations, and potentially memory fragmentation.
+옴니스테이징 이전에는 이 코드가 오류를 일으키지 않았지만, 이는 흔한 성능 버그였습니다. `jnp.prod` 계산이 트레이싱 시점에 장치에서 실행되어 추가적인 컴파일, 전송, 동기화, 할당이 발생하고 메모리 단편화까지 일어날 수 있었습니다.
 
 
-#### Solution
+#### 해결책
 
-The solution is simply to use the original `numpy` for shape calculations like
-these. Not only do we avoid the error, but also we keep the computations on the
-host (and with lower overheads).
+해결책은 이런 형태 계산에 원래의 `numpy`를 사용하는 것입니다. 그러면 오류를 피할 수 있을 뿐 아니라 계산을 (더 낮은 오버헤드로) 호스트에 유지할 수 있습니다.
 
-This issue was common enough in code that we tried to make the error
-message especially good. In addition to the stack trace showing where an
-abstract tracer value caused a problem (the `jnp.reshape` line in the full stack
-trace, on omni.py:10), we also explain why this value became a tracer in the
-first place by pointing to the upstream primitive operation that caused it to
-become an abstract tracer (the `reduce_prod` from `jnp.prod` on omni.py:9) and to
-which `jit`-decorated function the tracer belongs (`ex1` on omni.py:6).
+이 문제는 코드에서 아주 흔했기 때문에 오류 메시지를 특히 잘 만들려고 노력했습니다. 추상 트레이서 값이 문제를 일으킨 위치를 보여 주는 스택 트레이스(전체 스택 트레이스에서 omni.py:10의 `jnp.reshape` 줄)에 더해, 애초에 이 값이 트레이서가 된 이유도 설명합니다. 값을 추상 트레이서로 만든 상위 프리미티브 연산(omni.py:9의 `jnp.prod`에서 나온 `reduce_prod`)과, 트레이서가 속한 `jit` 데코레이터가 붙은 함수(omni.py:6의 `ex1`)를 짚어 줍니다.
 
 
-### Side-effects
+### 부수 효과
 
-#### Example
+#### 예
 
 ```python
 from jax import jit
@@ -322,24 +253,19 @@ print(init())  # 0.48648298
 print(init())  # 0.48648298  !!
 ```
 
-That last call has repeated randomness but no hard error, because we aren't
-re-executing the Python. But if we look at `key`, we see an escaped tracer _when
-omnistaging is on_:
+마지막 호출은 난수가 반복되지만, Python을 다시 실행하지 않으므로 명백한 오류는 발생하지 않습니다. 하지만 `key`를 살펴보면, *옴니스테이징이 켜져 있을 때는* 탈출한 트레이서가 보입니다:
 ```python
 print(key) # Traced<ShapedArray(uint32[2])>with<DynamicJaxprTrace(level=0/1)>
 ```
-Before omnistaging, the `random.split` call would not be staged out and so we
-wouldn't get an escaped tracer. The code would still be buggy in that the jitted
-function wouldn't be reproducing the semantics of the original function (because
-of the repeated use of the same PRNG key), ultimately due to the side effect.
+옴니스테이징 이전에는 `random.split` 호출이 스테이징되지 않으므로 탈출한 트레이서가 생기지 않았습니다. 그렇더라도 이 코드에는 여전히 버그가 있습니다. (같은 PRNG 키를 반복해서 사용하므로) JIT 컴파일된 함수가 원래 함수의 의미론을 재현하지 못하며, 근본적인 원인은 부수 효과입니다.
 
-With omnistaging on, if we touch `key` again, we'll get an escaped tracer error:
+옴니스테이징이 켜진 상태에서 `key`를 다시 건드리면 탈출한 트레이서 오류가 발생합니다:
 
 ```python
 random.normal(key, ())
 ```
 
-#### Error message
+#### 오류 메시지
 
 ```
 [... full stack trace …]
@@ -349,38 +275,24 @@ jax.core.UnexpectedTracerError: Encountered an unexpected tracer. Perhaps this t
 The functions being transformed should not save traced values to global state. Detail: tracer created on line example.py:8 (init).
 ```
 
-#### Explanation
+#### 설명
 
-The second largest category of omnistaging issues we found had to do with
-side-effecting code. This code already voided the JAX warranty by transforming
-effectful functions, but due to pre-omnistaging "trace-time constant folding"
-behavior, some side effecting functions could nevertheless behave correctly.
-Omnistaging catches more of these errors.
+우리가 발견한 옴니스테이징 문제 중 두 번째로 큰 부류는 부수 효과가 있는 코드와 관련이 있었습니다. 이런 코드는 부수 효과가 있는 함수를 변환했다는 점에서 이미 JAX의 보증 범위를 벗어났지만, 옴니스테이징 이전의 "트레이싱 시점 상수 폴딩" 동작 덕분에 일부 함수는 부수 효과가 있어도 올바르게 동작할 수 있었습니다. 옴니스테이징은 이런 오류를 더 많이 잡아냅니다.
 
-#### Solution
+#### 해결책
 
-The solution is to identify JAX-transformed functions that rely on side effects,
-and to rewrite them not to be effectful.
+해결책은 부수 효과에 의존하는 JAX 변환 함수를 찾아내고, 부수 효과가 없도록 다시 작성하는 것입니다.
 
 
-### Small numerical differences based on XLA optimizations
+### XLA 최적화에 따른 작은 수치 차이
 
-Because with omnistaging more computations are being staged out to XLA, rather
-than some being executed at trace time, that can have the effect of reordering
-floating point operations. As a result, we've seen numerical behaviors change in
-a way that causes tests with overly tight tolerances to fail when omnistaging is
-switched on.
+옴니스테이징에서는 일부 계산이 트레이싱 시점에 실행되는 대신 더 많은 계산이 XLA로 스테이징되므로, 부동소수점 연산의 순서가 바뀔 수 있습니다. 그 결과 옴니스테이징을 켰을 때 수치적 동작이 달라져, 허용 오차가 지나치게 빡빡한 테스트가 실패하는 사례가 있었습니다.
 
 
-### Dependence on JAX internal APIs that changed
+### 변경된 JAX 내부 API에 대한 의존
 
-Omnistaging involved some big revisions to JAX's core code, including removing
-or changing internal functions. Any code that relies on such internal
-JAX APIs can break when omnistaging is switched on, either with build errors
-(from pytype) or runtime errors.
+옴니스테이징에는 내부 함수의 제거나 변경을 비롯해 JAX 코어 코드에 대한 큰 폭의 수정이 포함되었습니다. 이런 JAX 내부 API에 의존하는 코드는 옴니스테이징을 켜면 (pytype의) 빌드 오류나 런타임 오류로 깨질 수 있습니다.
 
-### Triggering XLA compile time bugs
+### XLA 컴파일 타임 버그 유발
 
-Because omnistaging involves staging out more code to XLA, we've seen it trigger
-pre-existing XLA compile-time bugs on some backends. The best thing to do with
-these is to report them so we can work with the XLA teams on fixes.
+옴니스테이징은 더 많은 코드를 XLA로 스테이징하므로, 일부 백엔드에서 기존에 있던 XLA 컴파일 타임 버그를 유발하는 사례가 있었습니다. 이런 경우에는 XLA 팀과 함께 수정할 수 있도록 버그를 신고해 주시는 것이 가장 좋습니다.
